@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 찾기 상태, 매치 커서 클램핑·순환, 정규식 컴파일 오류, 포커스 논스 소비, `Ctrl+F`/`Enter`/`Esc` 단축키 처리를 담당하는 단일 **편집기 영역** 찾기 세션 **모듈**이 구현된다.
 - [ ] **문서 편집기**(4개 **에디터 모드**), **Diff 뷰어**, **스냅샷 뷰어**가 중복 `standaloneState` 및 `onRegisterSelectionReader` 콜백 없이 얇은 매치 추출/선택 읽기 **어댑터**만 연결한다.

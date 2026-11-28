@@ -6,7 +6,7 @@
 
 **Blocked by:** 02-generic-main-ipc-dispatcher
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 인메모리 테스트 하네스에 중복 구현된 텍스트 인코딩(UTF-8/EUC-KR/CP949) 및 경로 검증 로직이 프로덕션 공유 코어 **모듈**을 직접 재사용하도록 교체된다.
 - [ ] 인메모리 하네스가 선언적 IPC 계약 타입에 맞춰 정합성을 컴파일 타임에 검증받는다.
