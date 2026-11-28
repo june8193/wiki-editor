@@ -3,6 +3,7 @@ import { DocumentBufferStore } from '@shared/documentBufferStore'
 import { DEFAULT_SEARCH_MATCH_OPTIONS } from '@shared/search'
 import type { MarkdownHeading } from '../editor/MarkdownTocEngine'
 import { PaneTabStore, type PaneId } from './PaneTabStore'
+import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
 import {
   PaneNavigationCoordinator,
   resolveDocumentJumpHighlights
@@ -416,6 +417,508 @@ describe('PaneNavigationCoordinator', () => {
       canGoBack: false,
       canGoForward: false
     })
+
+    coordinator.dispose()
+  })
+
+  it('captures current pane entry uniformly across document, diff, and snapshot tabs', () => {
+    const { coordinator, tabStore, openDocument } = setupNavigation()
+    const doc = openDocument('C:/wiki/a.ts', 'line1\nline2\nline3')
+    tabStore.updateTabViewState('primary', doc.tab.id, {
+      cursor: { selectionStart: 8, selectionEnd: 8 }
+    })
+
+    expect(coordinator.captureCurrentPaneEntry('primary')).toEqual({
+      kind: 'document',
+      tabId: doc.tab.id,
+      bufferKey: doc.tab.bufferKey,
+      filePath: 'C:/wiki/a.ts',
+      lineNumber: 2,
+      columnStart: 2,
+      columnEnd: 2
+    })
+
+    expect(
+      coordinator.captureCurrentPaneEntry('primary', {
+        tabId: doc.tab.id,
+        lineNumber: 3,
+        columnStart: 1,
+        columnEnd: 4
+      })
+    ).toEqual({
+      kind: 'document',
+      tabId: doc.tab.id,
+      bufferKey: doc.tab.bufferKey,
+      filePath: 'C:/wiki/a.ts',
+      lineNumber: 3,
+      columnStart: 1,
+      columnEnd: 4
+    })
+
+    const diffTab = tabStore.openDiffTab(
+      { kind: 'commit', commitHash: 'abc1234', shortHash: 'abc1234', path: 'src/a.ts', status: 'M' },
+      { paneId: 'primary', workspaceRootPath: 'C:/wiki' }
+    )
+    expect(
+      coordinator.captureCurrentPaneEntry('primary', {
+        tabId: diffTab.id,
+        lineNumber: 12,
+        side: 'old'
+      })
+    ).toEqual({
+      kind: 'diff',
+      tabId: diffTab.id,
+      request: diffTab.diff.request,
+      viewMode: diffTab.diff.viewMode,
+      workspaceRootPath: 'C:/wiki',
+      lineNumber: 12,
+      side: 'old'
+    })
+
+    const snapTab = tabStore.openSnapshotTab(
+      { path: 'src/b.ts', scope: { kind: 'git-ref', ref: 'abc1234', displayRef: 'abc1234' } },
+      { paneId: 'primary', workspaceRootPath: 'C:/wiki' }
+    )
+    expect(
+      coordinator.captureCurrentPaneEntry('primary', {
+        tabId: snapTab.id,
+        lineNumber: 7,
+        columnStart: 2,
+        columnEnd: 9
+      })
+    ).toEqual({
+      kind: 'snapshot',
+      tabId: snapTab.id,
+      request: snapTab.snapshot.request,
+      workspaceRootPath: 'C:/wiki',
+      lineNumber: 7,
+      columnStart: 2,
+      columnEnd: 9
+    })
+
+    coordinator.dispose()
+  })
+
+  it('resolves symbol definitions, candidate popover, references fallback, context menu, and diff/snapshot scope', async () => {
+    const bufferStore = new DocumentBufferStore()
+    const tabStore = new PaneTabStore()
+    const onRevealReferencesSection = vi.fn()
+
+    const files = new Map<string, string>([
+      ['C:/wiki/src/caller.ts', 'import { greet } from "./defs"\ngreet()\nunknownSym()\n'],
+      ['C:/wiki/src/defs.ts', 'export function greet() {\n  return "hi"\n}\n'],
+      ['C:/wiki/src/other.ts', 'greet()\nrefOnly()\n'],
+      ['C:/wiki/src/dup1.ts', 'export function multi() {}\n'],
+      ['C:/wiki/src/dup2.ts', 'export function multi() {}\n']
+    ])
+
+    const openDocument = (filePath: string, content: string, paneId?: PaneId): OpenedWorkspaceDocument => {
+      const name = filePath.split('/').pop() ?? filePath
+      const buffer = bufferStore.openBuffer({
+        kind: 'workspace',
+        path: filePath,
+        name,
+        content
+      })
+      const tab = tabStore.openTab(buffer.key, { paneId, mode: 'raw' })
+      return { paneId: paneId ?? tabStore.getSnapshot().activePaneId, tab, buffer }
+    }
+
+    const coordinator = new PaneNavigationCoordinator({
+      tabStore,
+      bufferStore,
+      openWorkspaceFile: async (target, targetPaneId, _name, isCancelled) => {
+        if (isCancelled?.()) return null
+        const filePath = typeof target === 'string' ? target : target.path
+        const content = files.get(filePath) ?? ''
+        return openDocument(filePath, content, targetPaneId)
+      },
+      searchSymbols: async ({ symbolName }) => {
+        if (symbolName === 'greet') {
+          return [
+            {
+              path: 'src/defs.ts',
+              lineNumber: 1,
+              columnStart: 16,
+              columnEnd: 21,
+              lineText: 'export function greet() {',
+              kind: 'definition',
+              symbolKind: 'function',
+              symbolName: 'greet'
+            },
+            {
+              path: 'src/other.ts',
+              lineNumber: 1,
+              columnStart: 0,
+              columnEnd: 5,
+              lineText: 'greet()',
+              kind: 'reference',
+              symbolKind: 'unknown',
+              symbolName: 'greet'
+            }
+          ]
+        }
+        if (symbolName === 'multi') {
+          return [
+            {
+              path: 'src/dup1.ts',
+              lineNumber: 1,
+              columnStart: 16,
+              columnEnd: 21,
+              lineText: 'export function multi() {}',
+              kind: 'definition',
+              symbolKind: 'function',
+              symbolName: 'multi'
+            },
+            {
+              path: 'src/dup2.ts',
+              lineNumber: 1,
+              columnStart: 16,
+              columnEnd: 21,
+              lineText: 'export function multi() {}',
+              kind: 'definition',
+              symbolKind: 'function',
+              symbolName: 'multi'
+            }
+          ]
+        }
+        if (symbolName === 'refOnly') {
+          return [
+            {
+              path: 'src/other.ts',
+              lineNumber: 2,
+              columnStart: 0,
+              columnEnd: 7,
+              lineText: 'refOnly()',
+              kind: 'reference',
+              symbolKind: 'unknown',
+              symbolName: 'refOnly'
+            }
+          ]
+        }
+        return []
+      },
+      readWorkspaceFile: async (absPath) => files.get(absPath) ?? '',
+      readGitBlobSnapshot: async (_root, req) => ({
+        content: files.get(`C:/wiki/${req.path}`) ?? '',
+        isBinary: false
+      })
+    })
+
+    coordinator.setRuntimeContext({
+      workspaceRootPath: 'C:/wiki',
+      diffsByKey: {
+        'commit:abc1234::src/caller.ts': {
+          status: 'loaded',
+          diff: {
+            path: 'src/caller.ts',
+            isBinary: false,
+            rawPatch: '@@ -1,2 +1,3 @@\n import { greet } from "./defs"\n+greet()\n'
+          } as never
+        }
+      },
+      snapshotsByKey: {},
+      openSnapshotTab: (request, options) => tabStore.openSnapshotTab(request, options),
+      onRevealReferencesSection
+    })
+
+    const caller = openDocument('C:/wiki/src/caller.ts', files.get('C:/wiki/src/caller.ts')!)
+
+    // 1. Single definition jump
+    coordinator.handleSymbolNavigate('primary', caller.tab.id, {
+      symbolName: 'greet',
+      lineNumber: 2,
+      columnStart: 0,
+      columnEnd: 5,
+      clientX: 100,
+      clientY: 200,
+      shiftKey: false
+    })
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().searchJumpRequest?.lineNumber).toBe(1)
+    })
+    expect(tabStore.getActiveTab('primary')?.kind).toBe('document')
+    expect(coordinator.getSnapshot().historyByPane.primary.canGoBack).toBe(true)
+
+    // 2. Multiple definitions -> candidatePopover -> selectCandidate
+    coordinator.handleSymbolNavigate('primary', caller.tab.id, {
+      symbolName: 'multi',
+      lineNumber: 2,
+      columnStart: 0,
+      columnEnd: 5,
+      clientX: 120,
+      clientY: 220,
+      shiftKey: false
+    })
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().candidatePopover?.candidates).toHaveLength(2)
+    })
+    const secondCandidate = coordinator.getSnapshot().candidatePopover!.candidates[1]
+    coordinator.selectCandidate(secondCandidate)
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().candidatePopover).toBeNull()
+    })
+
+    // 3. Not found definition with other reference -> fallback to referencesState
+    coordinator.handleSymbolNavigate('primary', caller.tab.id, {
+      symbolName: 'refOnly',
+      lineNumber: 3,
+      columnStart: 0,
+      columnEnd: 7,
+      clientX: 50,
+      clientY: 60,
+      shiftKey: false
+    })
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().referencesState.status).toBe('loaded')
+    })
+    expect(coordinator.getSnapshot().referencesState.fallbackNotice).toContain('참조')
+    expect(onRevealReferencesSection).toHaveBeenCalled()
+
+    // Clicking a reference match jumps and updates activeMatchKey while keeping list open
+    const refMatch = coordinator.getSnapshot().referencesState.matches[0]
+    coordinator.getSnapshot().referencesState.onSelectMatch?.(refMatch)
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().referencesState.activeMatchKey).toBeTruthy()
+    })
+
+    // 4. Not found definition and no other references -> notFoundTooltip
+    coordinator.handleSymbolNavigate('primary', caller.tab.id, {
+      symbolName: 'unknownSym',
+      lineNumber: 3,
+      columnStart: 0,
+      columnEnd: 10,
+      clientX: 10,
+      clientY: 20,
+      shiftKey: false
+    })
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().notFoundTooltip?.symbolName).toBe('unknownSym')
+    })
+    coordinator.dismissTooltip()
+    expect(coordinator.getSnapshot().notFoundTooltip).toBeNull()
+
+    // 5. Context menu open, clamp, and execute
+    coordinator.handleSymbolContextMenu('primary', caller.tab.id, {
+      symbolName: 'greet',
+      lineNumber: 2,
+      columnStart: 0,
+      columnEnd: 5,
+      clientX: 300,
+      clientY: 400,
+      shiftKey: false
+    })
+    expect(coordinator.getSnapshot().contextMenu).toEqual({
+      symbolName: 'greet',
+      x: 300,
+      y: 400
+    })
+    coordinator.clampContextMenuPosition(280, 380)
+    expect(coordinator.getSnapshot().contextMenu?.x).toBe(280)
+    coordinator.runContextMenuFindReferences()
+    expect(coordinator.getSnapshot().contextMenu).toBeNull()
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().referencesState.symbolName).toBe('greet')
+    })
+
+    // 6. Commit Diff tab Ctrl+click outside hunk -> opens snapshot tab with commit scope
+    const diffTab = tabStore.openDiffTab(
+      { kind: 'commit', commitHash: 'abc1234', shortHash: 'abc1234', path: 'src/caller.ts', status: 'M' },
+      { paneId: 'primary', workspaceRootPath: 'C:/wiki' }
+    )
+    coordinator.handleSymbolNavigate('primary', diffTab.id, {
+      symbolName: 'greet',
+      lineNumber: 2,
+      columnStart: 0,
+      columnEnd: 5,
+      side: 'new',
+      clientX: 10,
+      clientY: 20,
+      shiftKey: false
+    })
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().snapshotJumpRequest).not.toBeNull()
+    })
+    const activeAfterDiffJump = tabStore.getActiveTab('primary')
+    expect(activeAfterDiffJump?.kind).toBe('snapshot')
+    if (activeAfterDiffJump?.kind === 'snapshot') {
+      expect(activeAfterDiffJump.snapshot.request.scope).toEqual({
+        kind: 'git-ref',
+        ref: 'abc1234',
+        displayRef: 'abc1234'
+      })
+    }
+
+    // 7. Workspace switch clears symbol navigation states
+    coordinator.resetForWorkspaceSwitch()
+    const resetSnap = coordinator.getSnapshot()
+    expect(resetSnap.candidatePopover).toBeNull()
+    expect(resetSnap.notFoundTooltip).toBeNull()
+    expect(resetSnap.contextMenu).toBeNull()
+    expect(resetSnap.referencesState.status).toBe('idle')
+
+    coordinator.dispose()
+  })
+
+  it('resolves active palette scope and jumps to palette matches across working-tree, diff, and snapshot tabs', async () => {
+    const { coordinator, tabStore, openDocument } = setupNavigation()
+    const commitDiffReq = {
+      kind: 'commit' as const,
+      commitHash: 'abc1234',
+      shortHash: 'abc1234',
+      path: 'src/a.ts',
+      status: 'M' as const
+    }
+    coordinator.setRuntimeContext({
+      workspaceRootPath: 'C:/wiki',
+      diffsByKey: {
+        [formatGitDiffTabKey(commitDiffReq)]: {
+          status: 'loaded',
+          diff: {
+            path: 'src/a.ts',
+            isBinary: false,
+            rawPatch: '@@ -1,1 +1,2 @@\n const x = 1\n+const y = 2\n'
+          } as never
+        }
+      },
+      openSnapshotTab: (request, options) => tabStore.openSnapshotTab(request, options),
+      getActiveDiffChangedFiles: () => new Set(['src/b.ts'])
+    })
+
+    openDocument('C:/wiki/src/a.ts', 'const x = 1\n')
+    const docScope = coordinator.resolveActivePaletteScope()
+    expect(docScope.scope).toEqual({ kind: 'working-tree' })
+    expect(docScope.scopeLabel).toBe('워킹트리')
+    expect(docScope.currentFilePath).toBe('src/a.ts')
+
+    // Jump in working-tree scope
+    coordinator.jumpToPaletteMatch(
+      {
+        path: 'src/defs.ts',
+        lineNumber: 5,
+        columnStart: 9,
+        columnEnd: 14,
+        lineText: 'function hello() {}'
+      },
+      docScope,
+      false
+    )
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().searchJumpRequest?.lineNumber).toBe(5)
+    })
+    expect(coordinator.getSnapshot().historyByPane.primary.canGoBack).toBe(true)
+
+    // Diff tab scope
+    const diffTab = tabStore.openDiffTab(
+      { kind: 'commit', commitHash: 'abc1234', shortHash: 'abc1234', path: 'src/a.ts', status: 'M' },
+      { paneId: 'primary', workspaceRootPath: 'C:/wiki' }
+    )
+    const diffScope = coordinator.resolveActivePaletteScope()
+    expect(diffScope.scope).toEqual({ kind: 'git-ref', ref: 'abc1234', displayRef: 'abc1234' })
+    expect(diffScope.changedFilePaths).toEqual(new Set(['src/a.ts', 'src/b.ts']))
+    expect(diffScope.diffTabId).toBe(diffTab.id)
+    expect(diffScope.isInCurrentDiffHunk?.('src/a.ts', 2)).toBe(true)
+    expect(diffScope.isInCurrentDiffHunk?.('src/a.ts', 1)).toBe(false)
+
+    // Jump to line inside diff hunk -> diffJumpRequest
+    coordinator.jumpToPaletteMatch(
+      {
+        path: 'src/a.ts',
+        lineNumber: 2,
+        columnStart: 6,
+        columnEnd: 7,
+        lineText: 'const y = 2'
+      },
+      diffScope,
+      false
+    )
+    expect(coordinator.getSnapshot().diffJumpRequest?.lineNumber).toBe(2)
+
+    // Jump to another file in commit scope -> opens snapshot tab
+    coordinator.jumpToPaletteMatch(
+      {
+        path: 'src/b.ts',
+        lineNumber: 10,
+        columnStart: 0,
+        columnEnd: 4,
+        lineText: 'export const b = 1'
+      },
+      diffScope,
+      true
+    )
+    expect(coordinator.getSnapshot().snapshotJumpRequest?.lineNumber).toBe(10)
+    const snapTab = tabStore.getActiveTab('primary')
+    expect(snapTab?.kind).toBe('snapshot')
+
+    // Snapshot tab scope
+    const snapScope = coordinator.resolveActivePaletteScope()
+    expect(snapScope.scope).toEqual({ kind: 'git-ref', ref: 'abc1234', displayRef: 'abc1234' })
+    expect(snapScope.currentFilePath).toBe('src/b.ts')
+
+    coordinator.dispose()
+  })
+
+  it('handles markdown link navigation for same-doc headings, relative files, external URLs, and stale cancellation', async () => {
+    const bufferStore = new DocumentBufferStore()
+    const tabStore = new PaneTabStore()
+    const openExternalUrl = vi.fn().mockResolvedValue(true)
+    const reportErrorBanner = vi.fn()
+
+    let resolveSlowOpen!: (doc: OpenedWorkspaceDocument | null) => void
+    const slowOpenPromise = new Promise<OpenedWorkspaceDocument | null>((resolve) => {
+      resolveSlowOpen = resolve
+    })
+
+    const openDoc = (filePath: string, content: string, paneId?: PaneId): OpenedWorkspaceDocument => {
+      const name = filePath.split('/').pop() ?? filePath
+      const buffer = bufferStore.openBuffer({ kind: 'workspace', path: filePath, name, content })
+      const tab = tabStore.openTab(buffer.key, { paneId, mode: 'raw' })
+      return { paneId: paneId ?? tabStore.getSnapshot().activePaneId, tab, buffer }
+    }
+
+    const coordinator = new PaneNavigationCoordinator({
+      tabStore,
+      bufferStore,
+      openWorkspaceFile: async (target, targetPaneId) => {
+        const filePath = typeof target === 'string' ? target : target.path
+        if (filePath.includes('slow.md')) {
+          return slowOpenPromise
+        }
+        return openDoc(filePath, '# Other\n\n## Target\nBody', targetPaneId)
+      },
+      openExternalUrl,
+      reportErrorBanner
+    })
+    coordinator.setRuntimeContext({ workspaceRootPath: 'C:/wiki' })
+
+    const mainDoc = openDoc('C:/wiki/guide.md', '# Intro\n\n## Details\nBody')
+
+    // 1. Same-doc heading
+    coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, '#details')
+    expect(coordinator.getSnapshot().outlineScrollRequest?.slug).toBe('details')
+    expect(reportErrorBanner).toHaveBeenCalledWith(null)
+
+    // 2. Missing same-doc heading
+    coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, '#missing')
+    expect(reportErrorBanner).toHaveBeenCalledWith('섹션을 찾을 수 없습니다: #missing')
+
+    // 3. External URL
+    coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, 'https://example.com')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com')
+
+    // 4. Relative workspace file with heading
+    coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, './other.md#target')
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot().outlineScrollRequest?.slug).toBe('target')
+    })
+
+    // 5. Stale in-flight workspace file link cancelled on workspace switch
+    coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, './slow.md#target')
+    coordinator.resetForWorkspaceSwitch()
+    const slowDoc = openDoc('C:/wiki/slow.md', '# Slow\n\n## Target\nText')
+    resolveSlowOpen(slowDoc)
+    await Promise.resolve()
+    expect(coordinator.getSnapshot().outlineScrollRequest).toBeNull()
 
     coordinator.dispose()
   })

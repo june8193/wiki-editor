@@ -197,7 +197,16 @@ export function useEditorWorkspace({
     const navigation = new PaneNavigationCoordinator({
       tabStore,
       bufferStore,
-      openWorkspaceFile: syncClient.openWorkspaceFile
+      openWorkspaceFile: syncClient.openWorkspaceFile,
+      searchSymbols: (request) =>
+        wikiApi.workspace.searchSymbols?.(request) ?? Promise.resolve([]),
+      readWorkspaceFile: (absPath) => wikiApi.workspace.readFile(absPath),
+      readGitBlobSnapshot: (rootPath, request) => wikiApi.git.readBlobSnapshot(rootPath, request),
+      openExternalUrl: (url) =>
+        wikiApi.shell?.openExternalUrl
+          ? wikiApi.shell.openExternalUrl(url)
+          : Promise.resolve(false),
+      reportErrorBanner: (message, error) => callbacksRef.current.onError(message, error)
     })
     storesRef.current = { bufferStore, tabStore, syncClient, tabDragController, navigation }
   }

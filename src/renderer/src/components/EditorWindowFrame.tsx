@@ -14,12 +14,7 @@ import {
 import type { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValues'
 import type { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
 import type { OpenedWorkspaceDocument } from '../hooks/useEditorWorkspace'
-import {
-  useMarkdownLinkNavigation,
-  type UseMarkdownLinkNavigationOptions
-} from '../hooks/useMarkdownLinkNavigation'
 import { usePaneDocumentFind } from '../hooks/usePaneDocumentFind'
-import { useSymbolNavigationController } from '../hooks/useSymbolNavigationController'
 import { useWikiApi } from '../hooks/useWikiApi'
 import type { PaneNavigationCoordinator } from '../stores/PaneNavigationCoordinator'
 import { formatGitSnapshotTabKey, getPaneActiveTab, type PaneId } from '../stores/PaneTabStore'
@@ -121,7 +116,7 @@ export interface EditorWindowFrameProps {
     explicitName?: string,
     isCancelled?: () => boolean
   ) => Promise<OpenedWorkspaceDocument | null>
-  reportErrorBanner: UseMarkdownLinkNavigationOptions['reportErrorBanner']
+  reportErrorBanner: (message: string | null, error?: unknown) => void
   imageTransferContextValue?: ImageTransferContextValue
   initialRightSidebarCollapsed?: boolean
   errorMessage: string | null
@@ -284,52 +279,61 @@ export function EditorWindowFrame({
 
   const navState = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot)
 
-  const handleNavigateMarkdownLink = useMarkdownLinkNavigation({
-    panes: paneWorkspaceProps.layout.panes,
-    buffers: paneWorkspaceProps.buffers,
-    workspaceRootPath,
-    openWorkspaceFile,
-    dispatchHeadingScroll: navigation.dispatchOutlineHeadingScroll,
-    reportErrorBanner
-  })
-
-  const symbolNav = useSymbolNavigationController({
-    layout: paneWorkspaceProps.layout,
-    buffers: paneWorkspaceProps.buffers,
-    diffsByKey: paneWorkspaceProps.diffsByKey,
-    snapshotsByKey: paneWorkspaceProps.snapshotsByKey,
-    workspaceRootPath,
-    navigation,
-    openSnapshotTab: paneWorkspaceProps.actions.onOpenSnapshotTab,
+  useEffect(() => {
+    navigation.setRuntimeContext({
+      workspaceRootPath,
+      diffsByKey: paneWorkspaceProps.diffsByKey,
+      snapshotsByKey: paneWorkspaceProps.snapshotsByKey,
+      openSnapshotTab: paneWorkspaceProps.actions.onOpenSnapshotTab,
+      getActiveDiffChangedFiles,
+      onRevealReferencesSection: handleEnsureReferencesVisible
+    })
+  }, [
     getActiveDiffChangedFiles,
-    onRevealReferencesSection: handleEnsureReferencesVisible,
-    wikiApi
-  })
+    handleEnsureReferencesVisible,
+    navigation,
+    paneWorkspaceProps.actions.onOpenSnapshotTab,
+    paneWorkspaceProps.diffsByKey,
+    paneWorkspaceProps.snapshotsByKey,
+    workspaceRootPath
+  ])
+
+  useEffect(() => {
+    if (!navState.notFoundTooltip) return
+    const timer = window.setTimeout(() => navigation.dismissTooltip(), 2500)
+    const clear = (): void => navigation.dismissTooltip()
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        navigation.dismissTooltip()
+      }
+    }
+    window.addEventListener('mousedown', clear)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('mousedown', clear)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [navState.notFoundTooltip, navigation])
 
   const paneActions = useMemo<PaneInteractionActions>(
     () => ({
       ...paneWorkspaceProps.actions,
-      onNavigateLink: handleNavigateMarkdownLink,
-      onSymbolNavigate: symbolNav.handleSymbolNavigate,
-      onSymbolContextMenu: symbolNav.handleSymbolContextMenu,
-      onFindReferences: symbolNav.handleFindReferences,
+      onNavigateLink: navigation.navigateMarkdownLink,
+      onSymbolNavigate: navigation.handleSymbolNavigate,
+      onSymbolContextMenu: navigation.handleSymbolContextMenu,
+      onFindReferences: navigation.handleFindReferences,
       onGoBack: (paneId) => void navigation.goBack(paneId),
       onGoForward: (paneId) => void navigation.goForward(paneId)
     }),
-    [
-      handleNavigateMarkdownLink,
-      navigation,
-      paneWorkspaceProps.actions,
-      symbolNav.handleFindReferences,
-      symbolNav.handleSymbolNavigate,
-      symbolNav.handleSymbolContextMenu
-    ]
+    [navigation, paneWorkspaceProps.actions]
   )
 
   const activePaneId = paneWorkspaceProps.layout.activePaneId
   const isShortcutDisabled = effectiveShortcutDisabled
   const isOtherModalOpen = Boolean(paneWorkspaceProps.isShortcutDisabled) && !isSymbolPaletteOpen
-  const resolveActivePaletteScope = symbolNav.resolveActivePaletteScope
+  const resolveActivePaletteScope = navigation.resolveActivePaletteScope
   useEffect(() => {
     const handleSymbolPaletteShortcut = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || !isSymbolSearchShortcut(event)) return
@@ -517,7 +521,7 @@ export function EditorWindowFrame({
                   }
                 }}
                 referencesProps={{
-                  state: symbolNav.referencesState
+                  state: navState.referencesState
                 }}
               />
             </aside>
@@ -560,29 +564,29 @@ export function EditorWindowFrame({
       {manualModalSlot}
 
       <SymbolCandidatePopover
-        popover={symbolNav.candidatePopover}
-        notFoundNotice={symbolNav.notFoundTooltip}
-        onSelectCandidate={symbolNav.selectCandidate}
-        onDismiss={symbolNav.dismissPopover}
+        popover={navState.candidatePopover}
+        notFoundNotice={navState.notFoundTooltip}
+        onSelectCandidate={navigation.selectCandidate}
+        onDismiss={navigation.dismissPopover}
       />
 
       <SymbolContextMenu
-        menu={symbolNav.contextMenu}
-        onGoToDefinition={symbolNav.runContextMenuGoToDefinition}
-        onFindReferences={symbolNav.runContextMenuFindReferences}
-        onDismiss={symbolNav.dismissContextMenu}
-        onClampPosition={symbolNav.clampContextMenuPosition}
+        menu={navState.contextMenu}
+        onGoToDefinition={navigation.runContextMenuGoToDefinition}
+        onFindReferences={navigation.runContextMenuFindReferences}
+        onDismiss={navigation.dismissContextMenu}
+        onClampPosition={navigation.clampContextMenuPosition}
       />
 
       {isSymbolPaletteOpen && (
         <SymbolSearchPalette
           isOpen={isSymbolPaletteOpen}
-          scopeInfo={symbolNav.resolveActivePaletteScope()}
+          scopeInfo={navigation.resolveActivePaletteScope()}
           searchSymbols={(request) =>
             wikiApi.workspace.searchSymbols?.(request) ?? Promise.resolve([])
           }
           onSelectMatch={(match, pinned) => {
-            symbolNav.jumpToPaletteMatch(match, symbolNav.resolveActivePaletteScope(), pinned)
+            navigation.jumpToPaletteMatch(match, navigation.resolveActivePaletteScope(), pinned)
           }}
           onClose={() => updateSymbolPaletteOpen(false)}
         />

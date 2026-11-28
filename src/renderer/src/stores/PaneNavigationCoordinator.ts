@@ -1,4 +1,5 @@
 import type { DocumentBufferStore } from '@shared/documentBufferStore'
+import { toErrorMessage } from '@shared/errors'
 import type {
   DocumentJumpHighlightTarget,
   DocumentSearchJumpRequest,
@@ -7,11 +8,26 @@ import type {
   WorkspaceSearchLineMatch
 } from '@shared/search'
 import type { GitDiffRequest, GitDiffViewMode } from '@shared/git'
-import type { DocumentSymbolItem, GitBlobSnapshotRequest } from '@shared/symbol'
-import { getWorkspacePathKey, type WorkspaceEntry } from '@shared/workspace'
-import type { DiffJumpRequest } from '../components/GitDiffViewer'
+import type {
+  CodeSourceScope,
+  DocumentSymbolItem,
+  GitBlobSnapshotRequest,
+  SymbolCandidateMatch,
+  SymbolQueryRequest
+} from '@shared/symbol'
+import { getWorkspacePathKey, joinWorkspacePath, type WorkspaceEntry } from '@shared/workspace'
+import type { DiffJumpRequest, GitDiffContentState } from '../components/GitDiffViewer'
+import {
+  formatReferenceMatchKey,
+  IDLE_REFERENCES_STATE,
+  type ReferencesSearchState
+} from '../components/ReferencesSection'
+import type { SnapshotContentState } from '../components/SnapshotViewer'
+import type { SymbolNotFoundTooltipState } from '../components/SymbolCandidatePopover'
+import type { SymbolContextMenuViewState } from '../components/SymbolContextMenu'
 import { isImageDocument, isMarkdownDocument } from '../editor/editorModes'
-import type { MarkdownHeading } from '../editor/MarkdownTocEngine'
+import { resolveMarkdownLinkTarget } from '../editor/MarkdownLinkNavigation'
+import { findMarkdownHeadingBySlug, type MarkdownHeading } from '../editor/MarkdownTocEngine'
 import type {
   OutlineActiveHeadingReport,
   OutlineContextTarget,
@@ -19,12 +35,26 @@ import type {
 } from '../editor/outlineScrollSpy'
 import type { PreviewJumpHighlightQuery } from '../editor/previewSearchHighlight'
 import type { RawJumpHighlightRequest } from '../editor/rawSearchHighlight'
+import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
 import {
+  normalizeRepoPath,
+  resolveDiffLineScope,
+  resolveSymbolDefinitions,
+  resolveSymbolReferences
+} from '../editor/symbolNavigation'
+import { loadDiffLanguageParser } from '../utils/diffSyntaxHighlight'
+import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
+import { parseUnifiedDiff } from '../utils/unifiedDiff'
+import {
+  type DiffTabItem,
   type EditorMode,
+  formatGitSnapshotTabKey,
   getPaneActiveTab,
+  type OpenSnapshotTabOptions,
   type PaneId,
   type PaneTabStore,
-  type PaneTabTransition
+  type PaneTabTransition,
+  type SnapshotTabItem
 } from './PaneTabStore'
 import type { OpenedWorkspaceDocument } from './RendererBufferSyncClient'
 
@@ -76,6 +106,61 @@ export interface PaneHistoryAvailability {
   canGoForward: boolean
 }
 
+export interface SymbolNavigationTargetContext {
+  paneId: PaneId
+  originEntry: PaneNavigationEntry
+  scope: CodeSourceScope
+  stashHash?: string
+  pinned: boolean
+  diffTabId?: string
+  diffSide?: 'old' | 'new'
+  isInCurrentDiffHunk?: (repoRelativePath: string, lineNumber: number) => boolean
+}
+
+export interface SymbolCandidatePopoverState {
+  x: number
+  y: number
+  symbolName: string
+  candidates: readonly SymbolCandidateMatch[]
+  context: SymbolNavigationTargetContext
+}
+
+export type { SymbolNotFoundTooltipState }
+
+export interface SymbolPaletteScopeInfo {
+  scope: CodeSourceScope
+  scopeLabel: string
+  stashHash?: string
+  currentFilePath: string
+  changedFilePaths?: ReadonlySet<string>
+  diffTabId?: string
+  diffSide?: 'old' | 'new'
+  isInCurrentDiffHunk?: (repoRelativePath: string, lineNumber: number) => boolean
+  workspaceRootPath: string | null
+}
+
+export interface PaneNavigationRuntimeContext {
+  workspaceRootPath?: string | null
+  diffsByKey?: Record<string, GitDiffContentState>
+  snapshotsByKey?: Record<string, SnapshotContentState>
+  openSnapshotTab?: (
+    request: GitBlobSnapshotRequest,
+    options?: OpenSnapshotTabOptions
+  ) => SnapshotTabItem
+  getActiveDiffChangedFiles?: (request: GitDiffRequest) => ReadonlySet<string> | undefined
+  onRevealReferencesSection?: () => void
+}
+
+export interface CapturePaneEntryOptions {
+  tabId?: string
+  lineNumber?: number
+  columnStart?: number
+  columnEnd?: number
+  side?: 'old' | 'new'
+  workspaceRootPath?: string | null
+  fallbackOrigin?: PaneNavigationEntry | null
+}
+
 export interface PaneNavigationSnapshot {
   searchJumpRequest: DocumentSearchJumpRequest | null
   outlineScrollRequest: OutlineScrollRequest | null
@@ -83,6 +168,10 @@ export interface PaneNavigationSnapshot {
   snapshotJumpRequest: PaneSnapshotJumpRequest | null
   activeHeadingIndex: number | null
   historyByPane: Record<PaneId, PaneHistoryAvailability>
+  candidatePopover: SymbolCandidatePopoverState | null
+  notFoundTooltip: SymbolNotFoundTooltipState | null
+  contextMenu: SymbolContextMenuViewState | null
+  referencesState: ReferencesSearchState
 }
 
 export interface DocumentJumpHighlights {
@@ -100,6 +189,15 @@ export interface PaneNavigationCoordinatorOptions {
     explicitName?: string,
     isCancelled?: () => boolean
   ) => Promise<OpenedWorkspaceDocument | null>
+  searchSymbols?: (request: SymbolQueryRequest) => Promise<SymbolCandidateMatch[]>
+  readWorkspaceFile?: (absolutePath: string) => Promise<string>
+  readGitBlobSnapshot?: (
+    rootPath: string,
+    request: GitBlobSnapshotRequest
+  ) => Promise<{ content: string; isBinary: boolean }>
+  getParserForPath?: (filePath: string) => ReturnType<typeof loadDiffLanguageParser>
+  openExternalUrl?: (url: string) => Promise<boolean>
+  reportErrorBanner?: (message: string | null, error?: unknown) => void
 }
 
 interface NavigationTargetBase {
@@ -132,6 +230,60 @@ interface PinnedOutlineHeadingState {
   context: OutlineContextTarget
   content: string
   index: number
+}
+
+interface SymbolContextMenuInternalState {
+  view: SymbolContextMenuViewState
+  paneId: PaneId
+  tabId: string
+  request: SymbolNavigateRequest
+}
+
+interface ResolvedSymbolRequestContext {
+  rootPath: string
+  originPath: string
+  originContent: string | undefined
+  scope: CodeSourceScope
+  stashHash: string | undefined
+  activeDiffChangedFiles: ReadonlySet<string> | undefined
+  isInCurrentDiffHunk: ((repoRelativePath: string, lineNumber: number) => boolean) | undefined
+  diffTabId?: string
+  diffSide?: 'old' | 'new'
+  context: SymbolNavigationTargetContext
+}
+
+type ActiveReferencesContext = SymbolNavigationTargetContext & { rootPath: string }
+
+function toRepoRelativePath(absoluteOrRelativePath: string, workspaceRootPath: string): string {
+  const normPath = absoluteOrRelativePath.replace(/\\/g, '/')
+  const normRoot = workspaceRootPath.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (normPath.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) {
+    return normPath.slice(normRoot.length + 1)
+  }
+  return normPath.replace(/^\/+/, '')
+}
+
+function formatScopeLabel(scope: CodeSourceScope): string {
+  return scope.kind === 'working-tree' ? '워킹트리' : scope.displayRef
+}
+
+function buildHunkLineChecker(
+  rawPatch: string,
+  targetPath: string,
+  side: 'old' | 'new'
+): (repoRelativePath: string, lineNumber: number) => boolean {
+  const parsed = parseUnifiedDiff(rawPatch)
+  const hunkLineSet = new Set<number>()
+  for (const hunk of parsed.hunks) {
+    for (const line of hunk.lines) {
+      const ln = side === 'old' ? line.oldLineNumber : line.newLineNumber
+      if (ln !== null && line.type !== 'context') {
+        hunkLineSet.add(ln)
+      }
+    }
+  }
+  return (repoRelativePath: string, lineNumber: number): boolean =>
+    repoRelativePath === targetPath && hunkLineSet.has(lineNumber)
 }
 
 const MAX_PANE_HISTORY_ENTRIES = 50
@@ -247,10 +399,20 @@ export class PaneNavigationCoordinator {
   private readonly tabStore: PaneTabStore
   private readonly bufferStore: DocumentBufferStore
   private readonly openWorkspaceFileFn: PaneNavigationCoordinatorOptions['openWorkspaceFile']
+  private readonly searchSymbolsFn?: PaneNavigationCoordinatorOptions['searchSymbols']
+  private readonly readWorkspaceFileFn?: PaneNavigationCoordinatorOptions['readWorkspaceFile']
+  private readonly readGitBlobSnapshotFn?: PaneNavigationCoordinatorOptions['readGitBlobSnapshot']
+  private readonly getParserForPathFn: (
+    filePath: string
+  ) => ReturnType<typeof loadDiffLanguageParser>
+  private readonly openExternalUrlFn?: PaneNavigationCoordinatorOptions['openExternalUrl']
+  private readonly reportErrorBannerFn?: PaneNavigationCoordinatorOptions['reportErrorBanner']
 
   private readonly listeners = new Set<() => void>()
   private readonly unsubscribes: Array<() => void> = []
   private disposed = false
+
+  private runtimeContext: PaneNavigationRuntimeContext = {}
 
   private searchJumpSeq = 0
   private inFlightJump: InFlightJumpRecord | null = null
@@ -275,12 +437,27 @@ export class PaneNavigationCoordinator {
   }
   private lastLocationByTabId = new Map<string, { lineNumber: number; side?: 'old' | 'new' }>()
 
+  private symbolNavSeq = 0
+  private referencesSeq = 0
+  private linkNavigationSeq = 0
+  private activeReferencesContext: ActiveReferencesContext | null = null
+  private candidatePopoverState: SymbolCandidatePopoverState | null = null
+  private notFoundTooltipState: SymbolNotFoundTooltipState | null = null
+  private contextMenuState: SymbolContextMenuInternalState | null = null
+  private referencesSearchState: ReferencesSearchState = IDLE_REFERENCES_STATE
+
   private cachedSnapshot: PaneNavigationSnapshot
 
   constructor(options: PaneNavigationCoordinatorOptions) {
     this.tabStore = options.tabStore
     this.bufferStore = options.bufferStore
     this.openWorkspaceFileFn = options.openWorkspaceFile
+    this.searchSymbolsFn = options.searchSymbols
+    this.readWorkspaceFileFn = options.readWorkspaceFile
+    this.readGitBlobSnapshotFn = options.readGitBlobSnapshot
+    this.getParserForPathFn = options.getParserForPath ?? loadDiffLanguageParser
+    this.openExternalUrlFn = options.openExternalUrl
+    this.reportErrorBannerFn = options.reportErrorBanner
 
     this.cachedSnapshot = {
       searchJumpRequest: null,
@@ -291,7 +468,11 @@ export class PaneNavigationCoordinator {
       historyByPane: {
         primary: EMPTY_HISTORY_AVAILABILITY,
         secondary: EMPTY_HISTORY_AVAILABILITY
-      }
+      },
+      candidatePopover: null,
+      notFoundTooltip: null,
+      contextMenu: null,
+      referencesState: IDLE_REFERENCES_STATE
     }
 
     this.unsubscribes.push(
@@ -299,6 +480,10 @@ export class PaneNavigationCoordinator {
       this.tabStore.subscribe(this.handleLayoutUpdate),
       this.bufferStore.subscribe(this.handleBufferUpdate)
     )
+  }
+
+  setRuntimeContext = (context: PaneNavigationRuntimeContext): void => {
+    this.runtimeContext = { ...this.runtimeContext, ...context }
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -310,15 +495,27 @@ export class PaneNavigationCoordinator {
 
   getSnapshot = (): PaneNavigationSnapshot => this.cachedSnapshot
 
-  dispose = (): void => {
-    if (this.disposed) return
-    this.disposed = true
+  private clearTransientState(): void {
     this.searchJumpSeq += 1
+    this.symbolNavSeq += 1
+    this.referencesSeq += 1
+    this.linkNavigationSeq += 1
     this.inFlightJump = null
     this.activeJump = null
     this.activeOutlineScroll = null
     this.activeDiffJump = null
     this.activeSnapshotJump = null
+    this.activeReferencesContext = null
+    this.candidatePopoverState = null
+    this.notFoundTooltipState = null
+    this.contextMenuState = null
+    this.referencesSearchState = IDLE_REFERENCES_STATE
+  }
+
+  dispose = (): void => {
+    if (this.disposed) return
+    this.disposed = true
+    this.clearTransientState()
     for (const unsub of this.unsubscribes) {
       unsub()
     }
@@ -327,12 +524,7 @@ export class PaneNavigationCoordinator {
   }
 
   resetForWorkspaceSwitch = (): void => {
-    this.searchJumpSeq += 1
-    this.inFlightJump = null
-    this.activeJump = null
-    this.activeOutlineScroll = null
-    this.activeDiffJump = null
-    this.activeSnapshotJump = null
+    this.clearTransientState()
     this.spyOutlineHeading = null
     this.pinnedOutlineHeading = null
     this.latestSpyByPane = {}
@@ -503,53 +695,80 @@ export class PaneNavigationCoordinator {
     this.syncSnapshot()
   }
 
-  captureCurrentPaneEntry = (paneId: PaneId): PaneNavigationEntry | null => {
+  captureCurrentPaneEntry = (
+    paneId: PaneId,
+    options?: CapturePaneEntryOptions
+  ): PaneNavigationEntry | null => {
     const layout = this.tabStore.getSnapshot()
     const pane = layout.panes[paneId]
-    const activeTab = getPaneActiveTab(pane)
-    if (!activeTab) return null
-    if (activeTab.kind === 'diff') {
-      const remembered = this.lastLocationByTabId.get(activeTab.id)
+    const targetTab = options?.tabId
+      ? pane.tabs.find((item) => item.id === options.tabId)
+      : getPaneActiveTab(pane)
+    if (!targetTab) return options?.fallbackOrigin ?? null
+
+    if (
+      options?.fallbackOrigin &&
+      options.fallbackOrigin.tabId === targetTab.id &&
+      options.lineNumber === undefined
+    ) {
+      return options.fallbackOrigin
+    }
+
+    const fallbackRoot = options?.workspaceRootPath ?? this.runtimeContext.workspaceRootPath ?? undefined
+
+    if (targetTab.kind === 'diff') {
+      const remembered = this.lastLocationByTabId.get(targetTab.id)
       const activeJump =
-        this.activeDiffJump && this.activeDiffJump.tabId === activeTab.id
+        this.activeDiffJump && this.activeDiffJump.tabId === targetTab.id
           ? this.activeDiffJump
           : null
       return {
         kind: 'diff',
-        tabId: activeTab.id,
-        request: activeTab.diff.request,
-        viewMode: activeTab.diff.viewMode,
-        workspaceRootPath: activeTab.diff.workspaceRootPath,
-        lineNumber: activeJump?.lineNumber ?? remembered?.lineNumber ?? 1,
-        side: activeJump?.side ?? remembered?.side ?? 'new'
+        tabId: targetTab.id,
+        request: targetTab.diff.request,
+        viewMode: targetTab.diff.viewMode,
+        workspaceRootPath: targetTab.diff.workspaceRootPath ?? fallbackRoot,
+        lineNumber: options?.lineNumber ?? activeJump?.lineNumber ?? remembered?.lineNumber ?? 1,
+        side: options?.side ?? activeJump?.side ?? remembered?.side ?? 'new'
       }
     }
-    if (activeTab.kind === 'snapshot') {
-      const remembered = this.lastLocationByTabId.get(activeTab.id)
+    if (targetTab.kind === 'snapshot') {
+      const remembered = this.lastLocationByTabId.get(targetTab.id)
       const activeJump =
-        this.activeSnapshotJump && this.activeSnapshotJump.tabId === activeTab.id
+        this.activeSnapshotJump && this.activeSnapshotJump.tabId === targetTab.id
           ? this.activeSnapshotJump
           : null
       return {
         kind: 'snapshot',
-        tabId: activeTab.id,
-        request: activeTab.snapshot.request,
-        workspaceRootPath: activeTab.snapshot.workspaceRootPath,
-        lineNumber: activeJump?.lineNumber ?? remembered?.lineNumber ?? 1,
-        columnStart: activeJump?.columnStart ?? 0,
-        columnEnd: activeJump?.columnEnd ?? 0
+        tabId: targetTab.id,
+        request: targetTab.snapshot.request,
+        workspaceRootPath: targetTab.snapshot.workspaceRootPath ?? fallbackRoot,
+        lineNumber: options?.lineNumber ?? activeJump?.lineNumber ?? remembered?.lineNumber ?? 1,
+        columnStart: options?.columnStart ?? activeJump?.columnStart ?? 0,
+        columnEnd: options?.columnEnd ?? activeJump?.columnEnd ?? 0
       }
     }
-    const buffer = this.bufferStore.getBuffer(activeTab.bufferKey)
-    if (!buffer || isImageDocument(buffer)) return null
+    const buffer = this.bufferStore.getBuffer(targetTab.bufferKey)
+    if (!buffer || isImageDocument(buffer)) return options?.fallbackOrigin ?? null
+    if (options?.lineNumber !== undefined) {
+      return {
+        kind: 'document',
+        tabId: targetTab.id,
+        bufferKey: targetTab.bufferKey,
+        filePath: buffer.path,
+        lineNumber: options.lineNumber,
+        columnStart: options.columnStart ?? 0,
+        columnEnd: options.columnEnd ?? 0
+      }
+    }
     const { lineNumber, column } = getLineColumnFromOffset(
       buffer.content,
-      activeTab.cursor.selectionStart
+      targetTab.cursor.selectionStart
     )
     return {
       kind: 'document',
-      tabId: activeTab.id,
-      bufferKey: activeTab.bufferKey,
+      tabId: targetTab.id,
+      bufferKey: targetTab.bufferKey,
       filePath: buffer.path,
       lineNumber,
       columnStart: column,
@@ -654,25 +873,16 @@ export class PaneNavigationCoordinator {
       this.tabStore.activateTab(paneId, existingDoc.id)
       const buffer = this.bufferStore.getBuffer(existingDoc.bufferKey)
       if (buffer && !isImageDocument(buffer)) {
-        const jumpSeq = ++this.searchJumpSeq
-        this.activeJump = {
+        this.dispatchDocumentJump(
           paneId,
-          tabId: existingDoc.id,
-          bufferKey: existingDoc.bufferKey,
-          mode: existingDoc.mode,
-          content: buffer.content,
-          request: {
-            paneId,
-            tabId: existingDoc.id,
-            query: '',
-            options: { caseSensitive: false, wholeWord: false, useRegex: false },
-            lineNumber: entry.lineNumber,
-            columnStart: entry.columnStart,
-            columnEnd: entry.columnEnd,
-            nonce: jumpSeq
-          }
-        }
-        this.syncSnapshot()
+          existingDoc.id,
+          existingDoc.bufferKey,
+          existingDoc.mode,
+          buffer.content,
+          entry.lineNumber,
+          entry.columnStart,
+          entry.columnEnd
+        )
         return
       }
     }
@@ -755,21 +965,43 @@ export class PaneNavigationCoordinator {
     const buffer = this.bufferStore.getBuffer(activeTab.bufferKey)
     if (!buffer || isImageDocument(buffer)) return
 
+    this.dispatchDocumentJump(
+      activePane.id,
+      activeTab.id,
+      activeTab.bufferKey,
+      activeTab.mode,
+      buffer.content,
+      symbol.lineNumber,
+      symbol.columnStart,
+      symbol.columnEnd
+    )
+  }
+
+  private dispatchDocumentJump(
+    paneId: PaneId,
+    tabId: string,
+    bufferKey: string,
+    mode: EditorMode,
+    content: string,
+    lineNumber: number,
+    columnStart: number,
+    columnEnd: number
+  ): void {
     const jumpSeq = ++this.searchJumpSeq
     this.activeJump = {
-      paneId: activePane.id,
-      tabId: activeTab.id,
-      bufferKey: activeTab.bufferKey,
-      mode: activeTab.mode,
-      content: buffer.content,
+      paneId,
+      tabId,
+      bufferKey,
+      mode,
+      content,
       request: {
-        paneId: activePane.id,
-        tabId: activeTab.id,
+        paneId,
+        tabId,
         query: '',
         options: { caseSensitive: false, wholeWord: false, useRegex: false },
-        lineNumber: symbol.lineNumber,
-        columnStart: symbol.columnStart,
-        columnEnd: symbol.columnEnd,
+        lineNumber,
+        columnStart,
+        columnEnd,
         nonce: jumpSeq
       }
     }
@@ -943,6 +1175,654 @@ export class PaneNavigationCoordinator {
     this.syncSnapshot()
   }
 
+  navigateMarkdownLink = (paneId: PaneId, tabId: string, href: string): void => {
+    const layout = this.tabStore.getSnapshot()
+    const sourceTab = layout.panes[paneId].tabs.find((tab) => tab.id === tabId)
+    if (!sourceTab || sourceTab.kind !== 'document') {
+      return
+    }
+    const sourceBuffer = this.bufferStore.getBuffer(sourceTab.bufferKey)
+    if (!sourceBuffer || !isMarkdownDocument(sourceBuffer)) {
+      return
+    }
+
+    const originWorkspaceRoot = this.runtimeContext.workspaceRootPath ?? null
+    const resolved = resolveMarkdownLinkTarget(href, {
+      workspaceRootPath: originWorkspaceRoot,
+      activeFilePath: sourceBuffer.kind === 'workspace' ? sourceBuffer.path : null
+    })
+
+    if (resolved.kind === 'noop') {
+      return
+    }
+
+    const reportError = (message: string | null, error?: unknown): void => {
+      const handler = this.reportErrorBannerFn
+      if (!handler) return
+      if (error !== undefined) {
+        handler(message, error)
+      } else {
+        handler(message)
+      }
+    }
+
+    if (resolved.kind === 'external') {
+      reportError(null)
+      if (!this.openExternalUrlFn) {
+        reportError(`외부 링크를 열 수 없습니다: ${resolved.url}`)
+        return
+      }
+      void this.openExternalUrlFn(resolved.url).then(
+        (opened) => {
+          if (!opened) {
+            reportError(`외부 링크를 열 수 없습니다: ${resolved.url}`)
+          }
+        },
+        (error) => {
+          reportError(`외부 링크를 열 수 없습니다: ${resolved.url}`, error)
+        }
+      )
+      return
+    }
+
+    const navSeq = ++this.linkNavigationSeq
+    if (resolved.kind === 'error') {
+      reportError(resolved.message)
+      return
+    }
+
+    const scrollToHeadingOrReport = (
+      context: OutlineContextTarget,
+      content: string,
+      slug: string
+    ): void => {
+      const match = findMarkdownHeadingBySlug(content, slug)
+      if (!match) {
+        reportError(`섹션을 찾을 수 없습니다: #${slug}`)
+        return
+      }
+      this.dispatchOutlineHeadingScroll(context, content, match.heading, match.index)
+      reportError(null)
+    }
+
+    if (resolved.kind === 'same-doc-section') {
+      scrollToHeadingOrReport(
+        { paneId, tabId: sourceTab.id, mode: sourceTab.mode },
+        sourceBuffer.content,
+        resolved.slug
+      )
+      return
+    }
+
+    reportError(null)
+    const isCancelled = (): boolean =>
+      this.disposed ||
+      this.linkNavigationSeq !== navSeq ||
+      (this.runtimeContext.workspaceRootPath ?? null) !== originWorkspaceRoot
+
+    void (async () => {
+      const opened = await this.openWorkspaceFileFn(
+        resolved.targetPath,
+        paneId,
+        undefined,
+        isCancelled
+      )
+      if (!opened || isCancelled()) {
+        return
+      }
+      if (resolved.slug !== null) {
+        scrollToHeadingOrReport(
+          { paneId, tabId: opened.tab.id, mode: opened.tab.mode },
+          opened.buffer.content,
+          resolved.slug
+        )
+      }
+    })()
+  }
+
+  dismissPopover = (): void => {
+    if (!this.candidatePopoverState) return
+    this.candidatePopoverState = null
+    this.syncSnapshot()
+  }
+
+  dismissTooltip = (): void => {
+    if (!this.notFoundTooltipState) return
+    this.notFoundTooltipState = null
+    this.syncSnapshot()
+  }
+
+  dismissContextMenu = (): void => {
+    if (!this.contextMenuState) return
+    this.contextMenuState = null
+    this.syncSnapshot()
+  }
+
+  clampContextMenuPosition = (x: number, y: number): void => {
+    if (!this.contextMenuState) return
+    this.contextMenuState = {
+      ...this.contextMenuState,
+      view: { ...this.contextMenuState.view, x, y }
+    }
+    this.syncSnapshot()
+  }
+
+  selectCandidate = (candidate: SymbolCandidateMatch): void => {
+    if (!this.candidatePopoverState) return
+    const { context } = this.candidatePopoverState
+    this.candidatePopoverState = null
+    this.syncSnapshot()
+    void this.jumpToCandidate(context, candidate)
+  }
+
+  private clearSymbolOverlays(): void {
+    this.candidatePopoverState = null
+    this.notFoundTooltipState = null
+    this.contextMenuState = null
+  }
+
+  handleSymbolNavigate = (
+    paneId: PaneId,
+    tabId: string,
+    request: SymbolNavigateRequest
+  ): void => {
+    const resolved = this.resolveSymbolRequestContext(paneId, tabId, request)
+    if (!resolved) return
+
+    this.clearSymbolOverlays()
+    this.syncSnapshot()
+
+    const seq = ++this.symbolNavSeq
+    const callbacks = this.createSymbolSearchCallbacks(resolved.rootPath, resolved.stashHash)
+
+    void resolveSymbolDefinitions({
+      symbolName: request.symbolName,
+      currentFilePath: resolved.originPath,
+      currentFileContent: resolved.originContent ?? null,
+      scope: resolved.scope,
+      workspaceRootPath: resolved.rootPath,
+      changedFilePaths: resolved.activeDiffChangedFiles,
+      isInActiveDiffHunk: resolved.isInCurrentDiffHunk
+        ? (candidate) => resolved.isInCurrentDiffHunk!(candidate.path, candidate.lineNumber)
+        : undefined,
+      ...callbacks
+    })
+      .then((resolution) => {
+        if (this.disposed || this.symbolNavSeq !== seq) return
+        if (resolution.status === 'not-found') {
+          this.runReferencesSearch(
+            resolved,
+            request,
+            (count) => `명확한 선언부를 찾지 못해 참조 ${count}건을 표시합니다`
+          )
+          return
+        }
+        if (resolution.status === 'single') {
+          void this.jumpToCandidate(resolved.context, resolution.target)
+          return
+        }
+        this.candidatePopoverState = {
+          x: request.clientX,
+          y: request.clientY,
+          symbolName: request.symbolName,
+          candidates: resolution.candidates,
+          context: resolved.context
+        }
+        this.syncSnapshot()
+      })
+      .catch(() => {
+        if (this.disposed || this.symbolNavSeq !== seq) return
+        this.showNotFoundTooltip(request)
+      })
+  }
+
+  handleFindReferences = (
+    paneId: PaneId,
+    tabId: string,
+    request: SymbolNavigateRequest
+  ): void => {
+    const resolved = this.resolveSymbolRequestContext(paneId, tabId, request)
+    if (!resolved) return
+
+    this.clearSymbolOverlays()
+    this.runReferencesSearch(resolved, request)
+  }
+
+  handleSymbolContextMenu = (
+    paneId: PaneId,
+    tabId: string,
+    request: SymbolNavigateRequest
+  ): void => {
+    this.clearSymbolOverlays()
+    this.contextMenuState = {
+      view: {
+        symbolName: request.symbolName,
+        x: request.clientX,
+        y: request.clientY
+      },
+      paneId,
+      tabId,
+      request
+    }
+    this.syncSnapshot()
+  }
+
+  private dispatchContextMenuAction(
+    action: (paneId: PaneId, tabId: string, request: SymbolNavigateRequest) => void
+  ): void {
+    if (!this.contextMenuState) return
+    const { paneId, tabId, request } = this.contextMenuState
+    this.contextMenuState = null
+    this.syncSnapshot()
+    action(paneId, tabId, request)
+  }
+
+  runContextMenuGoToDefinition = (): void => {
+    this.dispatchContextMenuAction(this.handleSymbolNavigate)
+  }
+
+  runContextMenuFindReferences = (): void => {
+    this.dispatchContextMenuAction(this.handleFindReferences)
+  }
+
+  private resolveDiffTabScopeDetails(tab: DiffTabItem, side: 'old' | 'new') {
+    const scope = resolveDiffLineScope(tab.diff.request, side)
+    const extraChanged = this.runtimeContext.getActiveDiffChangedFiles?.(tab.diff.request)
+    const changedFilePaths = new Set<string>([
+      normalizeRepoPath(tab.diff.request.path),
+      ...(extraChanged ? Array.from(extraChanged, normalizeRepoPath) : [])
+    ])
+    const diffState = this.runtimeContext.diffsByKey?.[formatGitDiffTabKey(tab.diff.request)]
+    const isInCurrentDiffHunk =
+      diffState?.status === 'loaded' && !diffState.diff.isBinary
+        ? buildHunkLineChecker(diffState.diff.rawPatch, tab.diff.request.path, side)
+        : undefined
+    return {
+      scope,
+      stashHash: tab.diff.request.kind === 'stash' ? tab.diff.request.stashHash : undefined,
+      changedFilePaths,
+      isInCurrentDiffHunk
+    }
+  }
+
+  resolveActivePaletteScope = (): SymbolPaletteScopeInfo => {
+    const layout = this.tabStore.getSnapshot()
+    const activePaneId = layout.activePaneId
+    const activeTab = getPaneActiveTab(layout.panes[activePaneId])
+    const propRootPath = this.runtimeContext.workspaceRootPath ?? null
+
+    if (activeTab?.kind === 'diff') {
+      const side: 'old' | 'new' = 'new'
+      const details = this.resolveDiffTabScopeDetails(activeTab, side)
+      return {
+        scope: details.scope,
+        scopeLabel: formatScopeLabel(details.scope),
+        stashHash: details.stashHash,
+        currentFilePath: activeTab.diff.request.path,
+        changedFilePaths: details.changedFilePaths,
+        diffTabId: activeTab.id,
+        diffSide: side,
+        isInCurrentDiffHunk: details.isInCurrentDiffHunk,
+        workspaceRootPath: activeTab.diff.workspaceRootPath ?? propRootPath
+      }
+    }
+
+    if (activeTab?.kind === 'snapshot') {
+      return {
+        scope: activeTab.snapshot.request.scope,
+        scopeLabel: formatScopeLabel(activeTab.snapshot.request.scope),
+        stashHash: activeTab.snapshot.request.stashHash,
+        currentFilePath: activeTab.snapshot.request.path,
+        workspaceRootPath: activeTab.snapshot.workspaceRootPath ?? propRootPath
+      }
+    }
+
+    const activeBuffer =
+      activeTab?.kind === 'document' ? this.bufferStore.getBuffer(activeTab.bufferKey) : undefined
+    return {
+      scope: { kind: 'working-tree' },
+      scopeLabel: '워킹트리',
+      currentFilePath:
+        activeBuffer && propRootPath ? toRepoRelativePath(activeBuffer.path, propRootPath) : '',
+      workspaceRootPath: propRootPath
+    }
+  }
+
+  jumpToPaletteMatch = (
+    match: SymbolCandidateMatch,
+    scopeInfo: SymbolPaletteScopeInfo,
+    pinned: boolean
+  ): void => {
+    const layout = this.tabStore.getSnapshot()
+    const paneId = layout.activePaneId
+    const effectiveRootPath = scopeInfo.workspaceRootPath
+    if (!effectiveRootPath) return
+
+    const fallbackOrigin: PaneNavigationEntry = {
+      kind: 'document',
+      tabId: '',
+      bufferKey: '',
+      filePath: '',
+      lineNumber: 1,
+      columnStart: 0,
+      columnEnd: 0
+    }
+    const originEntry =
+      this.captureCurrentPaneEntry(paneId, {
+        workspaceRootPath: effectiveRootPath,
+        fallbackOrigin
+      }) ?? fallbackOrigin
+
+    const ctx: SymbolNavigationTargetContext = {
+      paneId,
+      originEntry,
+      scope: scopeInfo.scope,
+      stashHash: scopeInfo.stashHash,
+      pinned,
+      diffTabId: scopeInfo.diffTabId,
+      diffSide: scopeInfo.diffSide,
+      isInCurrentDiffHunk: scopeInfo.isInCurrentDiffHunk
+    }
+    void this.jumpToCandidate(ctx, match)
+  }
+
+  private selectReferenceMatch = (match: SymbolCandidateMatch): void => {
+    const ctx = this.activeReferencesContext
+    if (!ctx) return
+    const matchKey = formatReferenceMatchKey(match)
+    this.referencesSearchState = {
+      ...this.referencesSearchState,
+      activeMatchKey: matchKey,
+      onSelectMatch: this.selectReferenceMatch
+    }
+    this.syncSnapshot()
+
+    const originEntry =
+      this.captureCurrentPaneEntry(ctx.paneId, {
+        workspaceRootPath: ctx.rootPath,
+        fallbackOrigin: ctx.originEntry
+      }) ?? ctx.originEntry
+    void this.jumpToCandidate({ ...ctx, originEntry, pinned: false }, match)
+  }
+
+  private showNotFoundTooltip(request: SymbolNavigateRequest): void {
+    this.notFoundTooltipState = {
+      x: request.clientX,
+      y: request.clientY,
+      symbolName: request.symbolName
+    }
+    this.syncSnapshot()
+  }
+
+  private createSymbolSearchCallbacks(rootPath: string, stashHash?: string) {
+    return {
+      searchSymbols: (symbolName: string, targetScope: CodeSourceScope) =>
+        this.searchSymbolsFn?.({ symbolName, scope: targetScope, maxResults: 80 }) ??
+        Promise.resolve([]),
+      readFileContent: async (repoRelativePath: string, targetScope: CodeSourceScope) => {
+        if (targetScope.kind === 'working-tree') {
+          const absPath = joinWorkspacePath(rootPath, repoRelativePath)
+          const openBuf = this.bufferStore.getBuffer(getWorkspacePathKey(absPath))
+          if (openBuf && openBuf.kind === 'workspace') {
+            return openBuf.content
+          }
+          if (!this.readWorkspaceFileFn) return null
+          return await this.readWorkspaceFileFn(absPath)
+        }
+        if (!this.readGitBlobSnapshotFn) return null
+        const blob = await this.readGitBlobSnapshotFn(rootPath, {
+          path: repoRelativePath,
+          scope: targetScope,
+          ...(stashHash ? { stashHash } : {})
+        })
+        return blob.isBinary ? null : blob.content
+      },
+      getParserForPath: this.getParserForPathFn
+    }
+  }
+
+  private resolveSymbolRequestContext(
+    paneId: PaneId,
+    tabId: string,
+    request: SymbolNavigateRequest
+  ): ResolvedSymbolRequestContext | null {
+    const layout = this.tabStore.getSnapshot()
+    const pane = layout.panes[paneId]
+    const tab = pane.tabs.find((item) => item.id === tabId)
+    if (!tab) return null
+
+    const rootPath =
+      this.runtimeContext.workspaceRootPath ??
+      (tab.kind === 'diff'
+        ? tab.diff.workspaceRootPath
+        : tab.kind === 'snapshot'
+          ? tab.snapshot.workspaceRootPath
+          : undefined) ??
+      null
+    if (!rootPath) return null
+
+    let originPath = ''
+    let originContent: string | undefined
+    let scope: CodeSourceScope
+    let stashHash: string | undefined
+    let activeDiffChangedFiles: ReadonlySet<string> | undefined
+    let isInCurrentDiffHunk:
+      | ((repoRelativePath: string, lineNumber: number) => boolean)
+      | undefined
+    let diffTabId: string | undefined
+    let diffSide: 'old' | 'new' | undefined
+
+    if (tab.kind === 'diff') {
+      const side = request.side ?? 'new'
+      const details = this.resolveDiffTabScopeDetails(tab, side)
+      scope = details.scope
+      stashHash = details.stashHash
+      diffTabId = tab.id
+      diffSide = side
+      originPath =
+        side === 'old' && tab.diff.request.origPath
+          ? tab.diff.request.origPath
+          : tab.diff.request.path
+      activeDiffChangedFiles = details.changedFilePaths
+      isInCurrentDiffHunk = details.isInCurrentDiffHunk
+    } else if (tab.kind === 'snapshot') {
+      scope = tab.snapshot.request.scope
+      stashHash = tab.snapshot.request.stashHash
+      originPath = tab.snapshot.request.path
+      const snapState =
+        this.runtimeContext.snapshotsByKey?.[formatGitSnapshotTabKey(tab.snapshot.request)]
+      if (snapState?.status === 'loaded' && !snapState.snapshot.isBinary) {
+        originContent = snapState.snapshot.content
+      }
+    } else {
+      const buffer = this.bufferStore.getBuffer(tab.bufferKey)
+      if (!buffer) return null
+      scope = { kind: 'working-tree' }
+      originPath = toRepoRelativePath(buffer.path, rootPath)
+      originContent = buffer.content
+    }
+
+    const originEntry = this.captureCurrentPaneEntry(paneId, {
+      tabId: tab.id,
+      lineNumber: request.lineNumber,
+      columnStart: request.columnStart,
+      columnEnd: request.columnEnd,
+      side: diffSide,
+      workspaceRootPath: rootPath
+    })
+    if (!originEntry) return null
+
+    return {
+      rootPath,
+      originPath,
+      originContent,
+      scope,
+      stashHash,
+      activeDiffChangedFiles,
+      isInCurrentDiffHunk,
+      diffTabId,
+      diffSide,
+      context: {
+        paneId,
+        originEntry,
+        scope,
+        stashHash,
+        pinned: request.shiftKey,
+        diffTabId,
+        diffSide,
+        isInCurrentDiffHunk
+      }
+    }
+  }
+
+  private runReferencesSearch(
+    resolved: ResolvedSymbolRequestContext,
+    request: SymbolNavigateRequest,
+    fallbackNoticeBuilder?: (count: number) => string
+  ): void {
+    const seq = ++this.referencesSeq
+    const scopeLabel = formatScopeLabel(resolved.scope)
+    const isExplicit = !fallbackNoticeBuilder
+
+    if (isExplicit) {
+      this.referencesSearchState = {
+        status: 'loading',
+        symbolName: request.symbolName,
+        scopeLabel,
+        matches: [],
+        onSelectMatch: this.selectReferenceMatch
+      }
+      this.syncSnapshot()
+      this.runtimeContext.onRevealReferencesSection?.()
+    }
+
+    const callbacks = this.createSymbolSearchCallbacks(resolved.rootPath, resolved.stashHash)
+    void resolveSymbolReferences({
+      symbolName: request.symbolName,
+      currentFilePath: resolved.originPath,
+      currentFileContent: resolved.originContent ?? null,
+      scope: resolved.scope,
+      workspaceRootPath: resolved.rootPath,
+      changedFilePaths: resolved.activeDiffChangedFiles,
+      isInActiveDiffHunk: resolved.isInCurrentDiffHunk
+        ? (candidate) => resolved.isInCurrentDiffHunk!(candidate.path, candidate.lineNumber)
+        : undefined,
+      ...callbacks
+    })
+      .then((matches) => {
+        if (this.disposed || this.referencesSeq !== seq) return
+        if (fallbackNoticeBuilder) {
+          const hasOtherReference = matches.some(
+            (match) =>
+              !(
+                match.path === resolved.originPath &&
+                match.lineNumber === request.lineNumber &&
+                match.columnStart === request.columnStart
+              )
+          )
+          if (!hasOtherReference) {
+            this.showNotFoundTooltip(request)
+            return
+          }
+        }
+
+        this.activeReferencesContext = {
+          ...resolved.context,
+          rootPath: resolved.rootPath
+        }
+        this.referencesSearchState = {
+          status: 'loaded',
+          symbolName: request.symbolName,
+          scopeLabel,
+          ...(fallbackNoticeBuilder ? { fallbackNotice: fallbackNoticeBuilder(matches.length) } : {}),
+          matches,
+          changedFilePaths: resolved.activeDiffChangedFiles,
+          activeMatchKey: null,
+          onSelectMatch: this.selectReferenceMatch
+        }
+        this.syncSnapshot()
+        if (fallbackNoticeBuilder) {
+          this.runtimeContext.onRevealReferencesSection?.()
+        }
+      })
+      .catch((error: unknown) => {
+        if (this.disposed || this.referencesSeq !== seq) return
+        if (fallbackNoticeBuilder) {
+          this.showNotFoundTooltip(request)
+          return
+        }
+        this.referencesSearchState = {
+          status: 'error',
+          symbolName: request.symbolName,
+          scopeLabel,
+          errorMessage: toErrorMessage(error, '레퍼런스를 검색하지 못했습니다.'),
+          matches: [],
+          onSelectMatch: this.selectReferenceMatch
+        }
+        this.syncSnapshot()
+      })
+  }
+
+  private jumpToCandidate = async (
+    ctx: SymbolNavigationTargetContext,
+    candidate: SymbolCandidateMatch
+  ): Promise<void> => {
+    const layout = this.tabStore.getSnapshot()
+    const { paneId, originEntry, scope, stashHash, pinned } = ctx
+    const effectiveRootPath =
+      this.runtimeContext.workspaceRootPath ??
+      (originEntry.kind !== 'document' ? originEntry.workspaceRootPath : undefined) ??
+      null
+    if (!effectiveRootPath) return
+
+    this.recordNavigationOrigin(paneId, originEntry)
+
+    const targetDiffTabId =
+      ctx.diffTabId && layout.panes[paneId].tabs.some((t) => t.id === ctx.diffTabId)
+        ? ctx.diffTabId
+        : originEntry.kind === 'diff'
+          ? originEntry.tabId
+          : undefined
+
+    if (
+      targetDiffTabId &&
+      ctx.isInCurrentDiffHunk?.(candidate.path, candidate.lineNumber)
+    ) {
+      const side =
+        ctx.diffSide ?? (originEntry.kind === 'diff' ? originEntry.side : 'new')
+      this.jumpToDiffLine(paneId, targetDiffTabId, candidate.lineNumber, side)
+      return
+    }
+
+    if (scope.kind === 'working-tree') {
+      const absPath = joinWorkspacePath(effectiveRootPath, candidate.path)
+      await this.openFileAtLine(absPath, candidate.lineNumber, candidate.columnStart + 1)
+      return
+    }
+
+    const openSnap = this.runtimeContext.openSnapshotTab
+    if (!openSnap) return
+    const snapTab = openSnap(
+      {
+        path: candidate.path,
+        scope,
+        ...(stashHash ? { stashHash } : {})
+      },
+      {
+        paneId,
+        workspaceRootPath: effectiveRootPath,
+        pinned
+      }
+    )
+    this.jumpToSnapshotLine(
+      paneId,
+      snapTab.id,
+      candidate.lineNumber,
+      candidate.columnStart,
+      candidate.columnEnd
+    )
+  }
+
   private syncSnapshot(): void {
     const active = this.resolveActiveOutlineContext()
     if (!isPinValidForContext(this.pinnedOutlineHeading, active.context, active.bufferContent)) {
@@ -963,6 +1843,10 @@ export class PaneNavigationCoordinator {
     const nextPrimaryForward = this.forwardStackByPane.primary.length > 0
     const nextSecondaryBack = this.backStackByPane.secondary.length > 0
     const nextSecondaryForward = this.forwardStackByPane.secondary.length > 0
+    const nextCandidatePopover = this.candidatePopoverState
+    const nextNotFoundTooltip = this.notFoundTooltipState
+    const nextContextMenu = this.contextMenuState?.view ?? null
+    const nextReferencesState = this.referencesSearchState
     const prevHistory = this.cachedSnapshot.historyByPane
 
     if (
@@ -971,6 +1855,10 @@ export class PaneNavigationCoordinator {
       this.cachedSnapshot.diffJumpRequest === nextDiffJump &&
       this.cachedSnapshot.snapshotJumpRequest === nextSnapshotJump &&
       this.cachedSnapshot.activeHeadingIndex === nextActiveHeadingIndex &&
+      this.cachedSnapshot.candidatePopover === nextCandidatePopover &&
+      this.cachedSnapshot.notFoundTooltip === nextNotFoundTooltip &&
+      this.cachedSnapshot.contextMenu === nextContextMenu &&
+      this.cachedSnapshot.referencesState === nextReferencesState &&
       prevHistory.primary.canGoBack === nextPrimaryBack &&
       prevHistory.primary.canGoForward === nextPrimaryForward &&
       prevHistory.secondary.canGoBack === nextSecondaryBack &&
@@ -988,7 +1876,11 @@ export class PaneNavigationCoordinator {
       historyByPane: {
         primary: { canGoBack: nextPrimaryBack, canGoForward: nextPrimaryForward },
         secondary: { canGoBack: nextSecondaryBack, canGoForward: nextSecondaryForward }
-      }
+      },
+      candidatePopover: nextCandidatePopover,
+      notFoundTooltip: nextNotFoundTooltip,
+      contextMenu: nextContextMenu,
+      referencesState: nextReferencesState
     }
     for (const listener of this.listeners) {
       listener()
