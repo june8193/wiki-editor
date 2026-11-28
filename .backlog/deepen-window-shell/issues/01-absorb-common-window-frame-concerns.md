@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] **오류 배너**, **확인 다이얼로그**, 창 닫기 보호, **프론트매터 스키마** 및 필드값 컨트롤러, **심볼 검색 팔레트** 열림 상태와 단축키 억제가 창 프레임 내부 **구현**으로 통합된다.
 - [ ] 창 프레임 **인터페이스**가 슬롯 및 최소 창 문맥 중심으로 축소되고, `isSymbolPaletteOpen` 역방향 상태 동기화 프롭이 제거된다.
