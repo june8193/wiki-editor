@@ -1,6 +1,5 @@
 import { act } from '@testing-library/react'
 import { vi } from 'vitest'
-import iconv from 'iconv-lite'
 import { EditorView } from '@codemirror/view'
 import {
   getImageExtensionForMimeType,
@@ -19,15 +18,21 @@ import type { SharedBufferHubEvent, SharedBufferStateSnapshot, SyncWindowTabsOpt
 import {
   DEFAULT_TEXT_ENCODING,
   type TextEncoding,
-  UnencodableCharactersError,
   type WriteFileWithEncodingOptions
 } from '@shared/encoding'
+import { decodeTextWithEncoding, encodeTextWithEncoding } from '@shared/textEncodingCodec'
 import {
   FRONTMATTER_SCHEMA_DIR,
   FRONTMATTER_SCHEMA_RELATIVE_PATH,
   type FrontmatterSchemaLoadResult
 } from '@shared/frontmatter'
 import { createEmptyGitStatus } from '@shared/git'
+import {
+  WORKSPACE_OUTSIDE_ERROR_MESSAGE,
+  hasBlockedPathSegment,
+  isPathInsideRoot,
+  resolveLexicalPath
+} from '@shared/pathSecurity'
 import type { WorkspaceSearchRequest, WorkspaceSearchResponse } from '@shared/search'
 import type { SymbolCandidateMatch, SymbolQueryRequest } from '@shared/symbol'
 import type {
@@ -46,6 +51,12 @@ import type {
   WikiLogApi,
   WikiWorkspaceApi
 } from '@shared/ipc'
+import {
+  adaptWikiContractApi,
+  type IpcNamespaceApi,
+  type WIKI_IPC_CONTRACT,
+  type WikiContractApi
+} from '@shared/ipcContract'
 import {
   applyWorkspaceStateUpdate,
   clonePersistedWorkspaceState,
@@ -203,7 +214,7 @@ export interface InMemoryWindowHandle {
   windowId: number
   sessionId: number
   role: WindowRole
-  api: WikiApi
+  api: WikiContractApi & Required<WikiApi>
   hub: SharedDocumentBufferHub
   emitMenuCommand: (command: AppMenuCommand) => void
   emitBeforeInput: (input: BeforeInputKeyEventLike) => void
@@ -230,7 +241,7 @@ export function createHubBufferApi(
     options?: SyncWindowTabsOptions
   ) => SharedBufferStateSnapshot = (bufferKeys, options) =>
     hub.syncWindowTabs(windowId, bufferKeys, options)
-): WikiBufferApi {
+): IpcNamespaceApi<typeof WIKI_IPC_CONTRACT.buffer> & WikiBufferApi {
   return {
     async getSnapshot() {
       return hub.getSnapshot(windowId)
@@ -431,9 +442,9 @@ export function createMultiWindowWikiHarness(
       if (options.signal?.aborted) {
         return []
       }
-      if (!filePath.startsWith(prefix)) continue
+      if (!isPathInsideRoot(session.activeRoot, filePath)) continue
       const relativePath = filePath.slice(prefix.length)
-      if (relativePath.split('/').some((seg) => IGNORED_WORKSPACE_ENTRY_NAMES.has(seg))) {
+      if (hasBlockedPathSegment(relativePath, IGNORED_WORKSPACE_ENTRY_NAMES)) {
         continue
       }
       const name = baseNameOf(filePath)
@@ -456,8 +467,22 @@ export function createMultiWindowWikiHarness(
     }
   }
 
+  const resolveVirtualTargetInSession = (
+    session: InMemorySessionServices,
+    rawPath: string
+  ): string => {
+    const resolved = normalizePosix(resolveLexicalPath(rawPath))
+    if (session.activeRoot && !isPathInsideRoot(session.activeRoot, resolved)) {
+      throw new Error(WORKSPACE_OUTSIDE_ERROR_MESSAGE)
+    }
+    return resolved
+  }
+
   const listDir = (session: InMemorySessionServices, dirPath: string): WorkspaceEntry[] => {
-    const target = normalizePosix(dirPath === '.' && session.activeRoot ? session.activeRoot : dirPath)
+    const target = resolveVirtualTargetInSession(
+      session,
+      dirPath === '.' && session.activeRoot ? session.activeRoot : dirPath
+    )
     readDirCalls.push(target)
     if (!dirs.has(target)) {
       throw new Error(`폴더를 찾을 수 없습니다: ${dirPath}`)
@@ -625,14 +650,8 @@ export function createMultiWindowWikiHarness(
             if (!forcedEncoding || forcedEncoding === storedEncoding) {
               return { content, encoding: storedEncoding }
             }
-            const rawBytes =
-              storedEncoding === 'euc-kr'
-                ? iconv.encode(content, 'cp949')
-                : new TextEncoder().encode(content)
-            const redecoded =
-              forcedEncoding === 'euc-kr'
-                ? iconv.decode(rawBytes, 'cp949')
-                : new TextDecoder('utf-8', { fatal: false }).decode(rawBytes)
+            const rawBytes = encodeTextWithEncoding(content, storedEncoding, { allowLossy: true })
+            const redecoded = decodeTextWithEncoding(rawBytes, forcedEncoding)
             return { content: redecoded, encoding: forcedEncoding }
           },
           writeWorkspaceFile: async (
@@ -645,35 +664,15 @@ export function createMultiWindowWikiHarness(
               throw new Error(`경로를 찾을 수 없습니다: ${filePath}`)
             }
             const encoding = options?.encoding ?? DEFAULT_TEXT_ENCODING
-            if (encoding === 'euc-kr') {
-              const encoded = iconv.encode(content, 'cp949')
-              const roundtripped = iconv.decode(encoded, 'cp949')
-              if (roundtripped !== content) {
-                const samples: string[] = []
-                let count = 0
-                const origChars = Array.from(content)
-                const roundChars = Array.from(roundtripped)
-                for (let i = 0; i < origChars.length; i += 1) {
-                  if (origChars[i] !== roundChars[i]) {
-                    count += 1
-                    if (!samples.includes(origChars[i]) && samples.length < 5) {
-                      samples.push(origChars[i])
-                    }
-                  }
-                }
-                if (!options?.allowLossy) {
-                  throw new UnencodableCharactersError('euc-kr', {
-                    count: Math.max(1, count),
-                    samples
-                  })
-                }
-                files.set(normalized, roundtripped)
-                fileEncodings.set(normalized, 'euc-kr')
-                return
-              }
-            }
+            const encodedBytes = encodeTextWithEncoding(content, encoding, {
+              allowLossy: options?.allowLossy
+            })
+            const persistedContent =
+              encoding === 'euc-kr' && options?.allowLossy
+                ? decodeTextWithEncoding(encodedBytes, 'euc-kr')
+                : content
             fileEncodings.set(normalized, encoding)
-            await primaryApi!.workspace.writeFile(filePath, content)
+            await primaryApi!.workspace.writeFile(filePath, persistedContent)
           },
           readWorkspaceDirectory: (dirPath) => primaryApi!.workspace.readDir(dirPath),
           getConfigPath: () => primaryApi!.config.getConfigPath(),
@@ -856,7 +855,7 @@ export function createMultiWindowWikiHarness(
         callbacks.onClosed()
       }
 
-      const api: WikiApi = {
+      const api = adaptWikiContractApi({
         config: {
           async get() {
             return cloneAppConfig(state)
@@ -931,7 +930,7 @@ export function createMultiWindowWikiHarness(
             return session.queryAndSchemaHub.searchSymbols(request)
           },
           async readFile(filePath) {
-            const normalized = normalizePosix(filePath)
+            const normalized = resolveVirtualTargetInSession(session, filePath)
             const content = files.get(normalized)
             if (content === undefined) {
               throw new Error(`파일을 찾을 수 없습니다: ${filePath}`)
@@ -939,7 +938,7 @@ export function createMultiWindowWikiHarness(
             return content
           },
           async writeFile(filePath, content) {
-            const normalized = normalizePosix(filePath)
+            const normalized = resolveVirtualTargetInSession(session, filePath)
             if (!files.has(normalized) && !dirs.has(parentDirOf(normalized))) {
               throw new Error(`경로를 찾을 수 없습니다: ${filePath}`)
             }
@@ -953,10 +952,11 @@ export function createMultiWindowWikiHarness(
           },
           async createEntry(parentDirPath, name, kind: WorkspaceEntryKind, initialContent = '') {
             if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            const parent = normalizePosix(
+            const parent = resolveVirtualTargetInSession(
+              session,
               parentDirPath === '.' ? session.activeRoot : parentDirPath
             )
-            const target = `${parent}/${name}`
+            const target = resolveVirtualTargetInSession(session, `${parent}/${name}`)
             if (dirs.has(target) || files.has(target)) {
               throw new Error(`이미 존재하는 파일 또는 폴더입니다: ${name}`)
             }
@@ -974,8 +974,8 @@ export function createMultiWindowWikiHarness(
           },
           async renameEntry(targetPath, newName) {
             if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            const target = normalizePosix(targetPath)
-            const next = `${parentDirOf(target)}/${newName}`
+            const target = resolveVirtualTargetInSession(session, targetPath)
+            const next = resolveVirtualTargetInSession(session, `${parentDirOf(target)}/${newName}`)
             if (dirs.has(next) || files.has(next)) {
               throw new Error(`이미 존재하는 이름입니다: ${newName}`)
             }
@@ -989,7 +989,8 @@ export function createMultiWindowWikiHarness(
           },
           async moveEntries(sourcePaths, targetDirPath): Promise<WorkspaceMovedEntry[]> {
             if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            const targetDir = normalizePosix(
+            const targetDir = resolveVirtualTargetInSession(
+              session,
               targetDirPath === '.' ? session.activeRoot : targetDirPath
             )
             if (!dirs.has(targetDir)) {
@@ -999,7 +1000,10 @@ export function createMultiWindowWikiHarness(
 
             const resolved: Array<{ path: string; kind: WorkspaceEntryKind }> = []
             for (const rawSource of sourcePaths) {
-              const source = normalizePosix(rawSource === '.' ? session.activeRoot : rawSource)
+              const source = resolveVirtualTargetInSession(
+                session,
+                rawSource === '.' ? session.activeRoot : rawSource
+              )
               if (source === session.activeRoot) {
                 throw new Error('워크스페이스 루트 폴더는 이동할 수 없습니다.')
               }
@@ -1054,7 +1058,7 @@ export function createMultiWindowWikiHarness(
             return moved
           },
           async deleteEntry(targetPath) {
-            const target = normalizePosix(targetPath)
+            const target = resolveVirtualTargetInSession(session, targetPath)
             if (files.has(target)) {
               files.delete(target)
               notifySessionSchemaWatchers(session)
@@ -1124,7 +1128,7 @@ export function createMultiWindowWikiHarness(
             if (!isSupportedImageFile(candidate)) {
               throw new Error(`지원하지 않는 이미지 파일입니다: ${candidate}`)
             }
-            if (candidate === session.activeRoot || candidate.startsWith(`${session.activeRoot}/`)) {
+            if (isPathInsideRoot(session.activeRoot, candidate)) {
               const docParts = docDir.split('/').filter(Boolean)
               const targetParts = candidate.split('/').filter(Boolean)
               let common = 0
@@ -1312,7 +1316,8 @@ export function createMultiWindowWikiHarness(
             return () => {
               menuListeners.delete(listener)
             }
-          }
+          },
+          async runAction() {}
         },
         buffer: createHubBufferApi(
           session.hub,
@@ -1380,7 +1385,9 @@ export function createMultiWindowWikiHarness(
             coordinator.setCloseFlushEnabled(windowId, enabled)
           }
         },
-        ...(fsOptions.log ? { log: fsOptions.log } : {}),
+        log: fsOptions.log ?? {
+          async write() {}
+        },
         terminal: {
           async listProfiles() {
             return defaultProfiles.map((profile) => ({ ...profile, args: [...profile.args] }))
@@ -1436,7 +1443,7 @@ export function createMultiWindowWikiHarness(
             }
           }
         }
-      }
+      })
 
       if (!session.primaryApi) {
         session.primaryApi = api
@@ -1631,7 +1638,7 @@ export function createInMemoryWikiApi(
   initialOverrides: Partial<AppConfig> = {},
   fsOptions: VirtualFsOptions = {}
 ): {
-  api: WikiApi
+  api: WikiContractApi & Required<WikiApi>
   emitExternalChange: (patch: Partial<AppConfig>) => void
   emitWorkspaceChange: (event: WorkspaceChangeEvent) => void
   emitMenuCommand: (command: AppMenuCommand) => void

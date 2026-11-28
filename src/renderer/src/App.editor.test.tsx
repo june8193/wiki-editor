@@ -3435,7 +3435,7 @@ describe('Markdown link navigation and missing target banner', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/외부 링크를 열 수 없습니다/)
 
     // 5) Missing shell bridge shows error banner
-    delete api.shell
+    Reflect.deleteProperty(api, 'shell')
     fireEvent.click(within(primaryPane).getByRole('link', { name: '유효 웹' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/외부 링크를 열 수 없습니다/)
   })

@@ -2116,6 +2116,7 @@ describe('Workspace state persistence, folder tree restore, and same-workspace r
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     // 3. Rapid switch: start switching to beta with deferred openWorkspaceFile, immediately switch to gamma -> stale beta tab must not overwrite gamma
+    const realBetaBuf = await api.buffer.openWorkspaceFile('C:/wiki/beta/only-sec.md', 'only-sec.md')
     const origOpenBuffer = api.buffer.openWorkspaceFile.bind(api.buffer)
     let resolveDelayedBetaTab!: (value: Awaited<ReturnType<typeof origOpenBuffer>>) => void
     const delayedBetaTab = new Promise<Awaited<ReturnType<typeof origOpenBuffer>>>((resolve) => {
@@ -2145,7 +2146,6 @@ describe('Workspace state persistence, folder tree restore, and same-workspace r
       expect(screen.getByRole('tab', { name: /gamma\.md/ })).toBeInTheDocument()
     })
 
-    const realBetaBuf = await origOpenBuffer('C:/wiki/beta/only-sec.md', 'only-sec.md')
     await act(async () => {
       resolveDelayedBetaTab(realBetaBuf)
     })

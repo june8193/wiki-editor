@@ -52,6 +52,7 @@ import {
   type OpenWorkspaceInNewWindowResult,
   SHELL_IPC_CHANNELS,
   TERMINAL_IPC_CHANNELS,
+  type WikiApi,
   WINDOW_IPC_CHANNELS,
   WORKSPACE_IPC_CHANNELS,
   WORKSPACE_STATE_IPC_CHANNELS
@@ -81,7 +82,8 @@ import type {
   TabDragResolution,
   TabDragStartInput,
   TabTransferPayload,
-  WindowInitContext
+  WindowInitContext,
+  WindowRole
 } from './window'
 import type {
   WorkspaceChangeEvent,
@@ -407,3 +409,21 @@ export const WIKI_IPC_CONTRACT = {
     onExit: event<TerminalExitEvent>()(TERMINAL_IPC_CHANNELS.exit)
   }
 } as const
+
+export type WikiIpcContract = typeof WIKI_IPC_CONTRACT
+
+export type WikiContractApi = {
+  [K in keyof WikiIpcContract]: K extends 'workspace'
+    ? IpcNamespaceApi<WikiIpcContract[K]> & { getPathForFile(file: File): string }
+    : K extends 'window'
+      ? { role: WindowRole } & IpcNamespaceApi<WikiIpcContract[K]>
+      : IpcNamespaceApi<WikiIpcContract[K]>
+}
+
+/**
+ * Compile-time contract adapter verifying that an API implementation satisfies both
+ * the declarative WIKI_IPC_CONTRACT and Required<WikiApi>.
+ */
+export function adaptWikiContractApi<T extends WikiContractApi & Required<WikiApi>>(api: T): T {
+  return api
+}
