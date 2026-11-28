@@ -20,6 +20,14 @@ import {
 } from '@shared/window'
 import { normalizeMermaidHeightPx } from '../editor/mermaidContainFit'
 import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
+import {
+  formatGitSnapshotTabKey,
+  getTabIdentityKey,
+  isPreviewTab,
+  pinTabItem
+} from './tabDescriptor'
+
+export { formatGitSnapshotTabKey }
 
 export type { CursorPosition, EditorMode, PaneId, SplitDirection, SplitMode, TabViewState }
 export {
@@ -307,45 +315,9 @@ function collapseOrPromoteSplitLayout(
   }
 }
 
-export function formatGitSnapshotTabKey(request: GitBlobSnapshotRequest): string {
-  const scopePart =
-    request.scope.kind === 'git-index'
-      ? `git-index:${request.scope.displayRef}`
-      : `git-ref:${request.scope.ref}:${request.scope.displayRef}:${request.scope.untrackedParentRef ?? ''}`
-  return `snapshot:${scopePart}:${request.stashHash ?? ''}:${request.path}`
-}
-
-function isPreviewDiffTab(tab: TabItem): tab is DiffTabItem {
-  return tab.kind === 'diff' && tab.diff.isPreview === true
-}
-
-function isPreviewSnapshotTab(tab: TabItem): tab is SnapshotTabItem {
-  return tab.kind === 'snapshot' && tab.snapshot.isPreview === true
-}
-
-function pinDiffTabItem(tab: DiffTabItem): DiffTabItem {
-  return {
-    ...tab,
-    diff: { ...tab.diff, isPreview: false }
-  }
-}
-
-function pinSnapshotTabItem(tab: SnapshotTabItem): SnapshotTabItem {
-  return {
-    ...tab,
-    snapshot: { ...tab.snapshot, isPreview: false }
-  }
-}
-
 export function getPaneActiveTab(pane: PaneState): TabItem | null {
   if (!pane.activeTabId) return null
   return pane.tabs.find((tab) => tab.id === pane.activeTabId) ?? null
-}
-
-function getTabIdentityKey(tab: TabItem): string {
-  if (tab.kind === 'document') return tab.bufferKey
-  if (tab.kind === 'diff') return formatGitDiffTabKey(tab.diff.request)
-  return formatGitSnapshotTabKey(tab.snapshot.request)
 }
 
 function hasBufferReferenceInPanes(
@@ -633,7 +605,11 @@ export class PaneTabStore {
         tab.kind === 'diff' && formatGitDiffTabKey(tab.diff.request) === nextDiffKey
     )
     const existingPreview =
-      !existingSameKey && !shouldPin ? targetPane.tabs.find(isPreviewDiffTab) : undefined
+      !existingSameKey && !shouldPin
+        ? targetPane.tabs.find(
+            (tab): tab is DiffTabItem => tab.kind === 'diff' && isPreviewTab(tab)
+          )
+        : undefined
     const existing = existingSameKey ?? existingPreview
 
     if (existing) {
@@ -723,7 +699,11 @@ export class PaneTabStore {
         tab.kind === 'snapshot' && formatGitSnapshotTabKey(tab.snapshot.request) === nextSnapshotKey
     )
     const existingPreview =
-      !existingSameKey && !shouldPin ? targetPane.tabs.find(isPreviewSnapshotTab) : undefined
+      !existingSameKey && !shouldPin
+        ? targetPane.tabs.find(
+            (tab): tab is SnapshotTabItem => tab.kind === 'snapshot' && isPreviewTab(tab)
+          )
+        : undefined
     const existing = existingSameKey ?? existingPreview
 
     if (existing) {
@@ -885,15 +865,14 @@ export class PaneTabStore {
     const primary = this.state.panes.primary
     const secondary = this.state.panes.secondary
     const existingKeys = new Set(primary.tabs.map(getTabIdentityKey))
-    const primaryHasPreviewDiff = primary.tabs.some(isPreviewDiffTab)
-    const primaryHasPreviewSnapshot = primary.tabs.some(isPreviewSnapshotTab)
+    const primaryPreviewKinds = new Set(
+      primary.tabs.filter(isPreviewTab).map((tab) => tab.kind)
+    )
     const normalizedSecondaryTabs = secondary.tabs
       .filter((tab) => !existingKeys.has(getTabIdentityKey(tab)))
-      .map((tab) => {
-        if (primaryHasPreviewDiff && isPreviewDiffTab(tab)) return pinDiffTabItem(tab)
-        if (primaryHasPreviewSnapshot && isPreviewSnapshotTab(tab)) return pinSnapshotTabItem(tab)
-        return tab
-      })
+      .map((tab) =>
+        primaryPreviewKinds.has(tab.kind) && isPreviewTab(tab) ? pinTabItem(tab) : tab
+      )
     const mergedTabs = [...primary.tabs, ...normalizedSecondaryTabs]
     const activeSecondaryTab =
       this.state.activePaneId === 'secondary' ? getPaneActiveTab(secondary) : null
@@ -985,38 +964,26 @@ export class PaneTabStore {
     let nextTargetPane: PaneState
     let movedOrExistingTab: TabItem
     if (existingInTarget) {
-      const shouldPromoteDiff =
-        isPreviewDiffTab(existingInTarget) &&
-        removed.kind === 'diff' &&
-        !removed.diff.isPreview
-      const shouldPromoteSnapshot =
-        isPreviewSnapshotTab(existingInTarget) &&
-        removed.kind === 'snapshot' &&
-        !removed.snapshot.isPreview
-      movedOrExistingTab = shouldPromoteDiff
-        ? pinDiffTabItem(existingInTarget)
-        : shouldPromoteSnapshot
-          ? pinSnapshotTabItem(existingInTarget)
-          : existingInTarget
+      const shouldPromote =
+        isPreviewTab(existingInTarget) &&
+        removed.kind === existingInTarget.kind &&
+        !isPreviewTab(removed)
+      movedOrExistingTab = shouldPromote ? pinTabItem(existingInTarget) : existingInTarget
       nextTargetPane = {
         ...targetPane,
-        tabs:
-          shouldPromoteDiff || shouldPromoteSnapshot
-            ? targetPane.tabs.map((tab) =>
-                tab.id === existingInTarget.id ? movedOrExistingTab : tab
-              )
-            : targetPane.tabs,
+        tabs: shouldPromote
+          ? targetPane.tabs.map((tab) =>
+              tab.id === existingInTarget.id ? movedOrExistingTab : tab
+            )
+          : targetPane.tabs,
         activeTabId: existingInTarget.id
       }
     } else {
-      const targetHasPreviewDiff = targetPane.tabs.some(isPreviewDiffTab)
-      const targetHasPreviewSnapshot = targetPane.tabs.some(isPreviewSnapshotTab)
+      const targetHasMatchingPreview = targetPane.tabs.some(
+        (tab) => tab.kind === removed.kind && isPreviewTab(tab)
+      )
       movedOrExistingTab =
-        targetHasPreviewDiff && isPreviewDiffTab(removed)
-          ? pinDiffTabItem(removed)
-          : targetHasPreviewSnapshot && isPreviewSnapshotTab(removed)
-            ? pinSnapshotTabItem(removed)
-            : removed
+        targetHasMatchingPreview && isPreviewTab(removed) ? pinTabItem(removed) : removed
       nextTargetPane = {
         ...targetPane,
         tabs: insertTabAt(targetPane.tabs, movedOrExistingTab, targetIndex),
@@ -1202,24 +1169,14 @@ export class PaneTabStore {
     })
   }
 
-  pinDiffTab = (paneId: PaneId, tabId: string): void => {
+  pinTab = (paneId: PaneId, tabId: string): void => {
     const pane = this.state.panes[paneId]
     const index = pane.tabs.findIndex((tab) => tab.id === tabId)
     if (index === -1) return
     const current = pane.tabs[index]
-    if (!isPreviewDiffTab(current)) return
+    if (!isPreviewTab(current)) return
 
-    this.replaceTabInPane(paneId, index, pinDiffTabItem(current))
-  }
-
-  pinSnapshotTab = (paneId: PaneId, tabId: string): void => {
-    const pane = this.state.panes[paneId]
-    const index = pane.tabs.findIndex((tab) => tab.id === tabId)
-    if (index === -1) return
-    const current = pane.tabs[index]
-    if (!isPreviewSnapshotTab(current)) return
-
-    this.replaceTabInPane(paneId, index, pinSnapshotTabItem(current))
+    this.replaceTabInPane(paneId, index, pinTabItem(current))
   }
 
   updateSnapshotTabScrollTop = (paneId: PaneId, tabId: string, scrollTop: number): void => {

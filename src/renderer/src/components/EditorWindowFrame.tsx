@@ -5,7 +5,6 @@ import { toErrorMessage } from '@shared/errors'
 import { FRONTMATTER_SCHEMA_FILE } from '@shared/frontmatter'
 import type { GitDiffRequest } from '@shared/git'
 import type { WorkspaceEntry } from '@shared/workspace'
-import { isMarkdownDocument, type SidebarDocumentContext } from '../editor/editorModes'
 import type { ConfirmDialogState } from '../hooks/useConfirmDialog'
 import {
   ImageTransferContext,
@@ -17,7 +16,8 @@ import type { OpenedWorkspaceDocument } from '../hooks/useEditorWorkspace'
 import { usePaneDocumentFind } from '../hooks/usePaneDocumentFind'
 import { useWikiApi } from '../hooks/useWikiApi'
 import type { PaneNavigationCoordinator } from '../stores/PaneNavigationCoordinator'
-import { formatGitSnapshotTabKey, getPaneActiveTab, type PaneId } from '../stores/PaneTabStore'
+import { getPaneActiveTab, type PaneId } from '../stores/PaneTabStore'
+import { resolveActiveTabContext } from '../stores/tabDescriptor'
 import {
   createTwoSectionSplitState,
   toggleBottomSectionCollapsed,
@@ -25,7 +25,6 @@ import {
   type TwoSectionSplitState,
   updateTopSectionRatio
 } from '../utils/accordionSplit'
-import { formatGitDiffTabKey, getGitFileBaseName } from '../utils/gitFilePresentation'
 import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FrontmatterSchemaModal } from './FrontmatterSchemaModal'
@@ -386,47 +385,16 @@ export function EditorWindowFrame({
 
   const activePane = paneWorkspaceProps.layout.panes[paneWorkspaceProps.layout.activePaneId]
   const activeTab = getPaneActiveTab(activePane)
-  const activeBuffer =
-    activeTab?.kind === 'document' ? paneWorkspaceProps.buffers[activeTab.bufferKey] : undefined
-  const activeBufferKey = activeBuffer?.key ?? null
-  const activeDiffKey =
-    activeTab?.kind === 'diff' ? formatGitDiffTabKey(activeTab.diff.request) : null
-  const activeDiffState = activeDiffKey ? paneWorkspaceProps.diffsByKey[activeDiffKey] : undefined
-  const activeSnapshotKey =
-    activeTab?.kind === 'snapshot' ? formatGitSnapshotTabKey(activeTab.snapshot.request) : null
-  const activeSnapshotState = activeSnapshotKey
-    ? paneWorkspaceProps.snapshotsByKey?.[activeSnapshotKey]
-    : undefined
-  const rightSidebarDocument: SidebarDocumentContext =
-    activeTab?.kind === 'diff'
-      ? {
-          documentName: getGitFileBaseName(activeTab.diff.request.path),
-          documentKey: activeDiffKey,
-          content: '',
-          isMarkdownDocument: false,
-          diffContext: {
-            rawPatch:
-              activeDiffState?.status === 'loaded' ? activeDiffState.diff.rawPatch : null,
-            filePath: activeTab.diff.request.path,
-            status: activeTab.diff.request.status
-          }
-        }
-      : activeTab?.kind === 'snapshot'
-        ? {
-            documentName: getGitFileBaseName(activeTab.snapshot.request.path),
-            documentKey: activeSnapshotKey,
-            content:
-              activeSnapshotState?.status === 'loaded' && !activeSnapshotState.snapshot.isBinary
-                ? activeSnapshotState.snapshot.content
-                : '',
-            isMarkdownDocument: false
-          }
-        : {
-            documentName: activeBuffer?.name ?? null,
-            documentKey: activeBufferKey,
-            content: activeBuffer?.content ?? '',
-            isMarkdownDocument: activeBuffer ? isMarkdownDocument(activeBuffer) : false
-          }
+  const activeTabContext = resolveActiveTabContext(activeTab, {
+    buffers: paneWorkspaceProps.buffers,
+    diffsByKey: paneWorkspaceProps.diffsByKey,
+    snapshotsByKey: paneWorkspaceProps.snapshotsByKey
+  })
+  const activeBufferKey =
+    activeTab?.kind === 'document'
+      ? (paneWorkspaceProps.buffers[activeTab.bufferKey]?.key ?? null)
+      : null
+  const rightSidebarDocument = activeTabContext.rightSidebar.document
   const onPaneChangeContent = paneWorkspaceProps.actions.onChangeContent
 
   const handlePropertiesChangeContent = useCallback(

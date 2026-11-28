@@ -3,9 +3,9 @@ import { PanelRightClose } from 'lucide-react'
 import type { DocumentSymbolItem, SymbolKind } from '@shared/symbol'
 import {
   extractDiffSymbols,
-  extractDocumentSymbols,
-  isSymbolSupportedFile
+  extractDocumentSymbols
 } from '../editor/codeSymbolExtractor'
+import { resolveSidebarContextModes } from '../stores/tabDescriptor'
 import {
   formatOutlineHeadingTitle,
   type MarkdownHeading,
@@ -81,9 +81,8 @@ export const DocumentOutlinePanel = memo(function DocumentOutlinePanel({
   const prevScrollTargetRef = useRef<ActiveOutlineScrollTarget | null>(null)
   const [symbolFilter, setSymbolFilter] = useState('')
 
-  const symbolTargetFile = diffContext ? (diffContext.filePath ?? documentName) : documentName
-  const isCodeOutline =
-    Boolean(symbolTargetFile) && !isMarkdownDocument && isSymbolSupportedFile(symbolTargetFile)
+  const { symbolTargetFile, outlineMode } = resolveSidebarContextModes(document)
+  const isCodeOutline = outlineMode === 'symbols'
 
   const activeCodeParser = useCodeLanguageParser(symbolTargetFile, isCodeOutline)
 

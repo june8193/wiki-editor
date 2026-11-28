@@ -8,8 +8,8 @@ import {
   type DocumentFindState
 } from '../editor/documentFind'
 import { createFocusNonceTracker, isEventFromFindBar } from '../editor/paneFindSession'
-import { isImageDocument } from '../editor/editorModes'
 import { getPaneActiveTab, type PaneId, type PaneLayoutState } from '../stores/PaneTabStore'
+import { resolveActiveTabContext } from '../stores/tabDescriptor'
 import { isDocumentFindShortcut, isEventOutsideShell } from '../utils/workspaceSearch'
 import { type PaneFindControl, readPaneControlSelection } from './usePaneFindSession'
 
@@ -177,12 +177,7 @@ export function usePaneDocumentFind({
       }
 
       event.preventDefault()
-      if (activeTab.kind === 'document') {
-        const activeBuffer = buffersRef.current[activeTab.bufferKey]
-        if (!activeBuffer || isImageDocument(activeBuffer)) {
-          return
-        }
-      } else if (activeTab.kind !== 'diff' && activeTab.kind !== 'snapshot') {
+      if (!resolveActiveTabContext(activeTab, { buffers: buffersRef.current }).supportsFindBar) {
         return
       }
 

@@ -18,10 +18,10 @@ import {
   extractTabViewState,
   isDiffTabTransferPayload,
   isSnapshotTabTransferPayload,
-  toTabTransferPayload,
   type TabTransferPayload,
   type WindowInitContext
 } from '@shared/window'
+import { toTabTransferPayload } from './tabDescriptor'
 import { countBufferKeys } from '@shared/windowTabTracker'
 import {
   getWorkspaceDisplayName,

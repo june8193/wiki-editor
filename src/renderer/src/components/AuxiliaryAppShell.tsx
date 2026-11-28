@@ -12,7 +12,7 @@ import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
 import { useWindowTitle } from '../hooks/useWindowTitle'
 import { getPaneActiveTab } from '../stores/PaneTabStore'
-import { getGitDiffTabLabel } from '../utils/gitFilePresentation'
+import { resolveActiveTabContext } from '../stores/tabDescriptor'
 import { buildPaneWorkspaceProps, EditorWindowFrame } from './EditorWindowFrame'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { TitleBar } from './TitleBar'
@@ -113,12 +113,9 @@ export function AuxiliaryAppShell() {
     confirmUnsavedChanges
   })
 
-  const activeTitleName =
-    activeTab?.kind === 'diff'
-      ? getGitDiffTabLabel(activeTab.diff.request)
-      : activeTab?.kind === 'snapshot'
-        ? `🔒 ${activeTab.snapshot.request.scope.displayRef} · ${activeTab.snapshot.request.path.split(/[\\/]/).pop() ?? activeTab.snapshot.request.path}`
-        : editor.activeBuffer?.name
+  const activeTitleName = resolveActiveTabContext(activeTab, {
+    buffers: editor.buffers
+  }).windowTitleContribution
 
   const titleWorkspaceRootPath = initWorkspaceRootPath ?? auxiliaryWorkspaceRootPath
   const workspaceName = titleWorkspaceRootPath

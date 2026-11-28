@@ -32,6 +32,7 @@ import {
   type WorkspaceLayoutSnapshot
 } from '../stores/workspaceLayoutPersistence'
 import { useWikiApi } from './useWikiApi'
+import { describeTab } from '../stores/tabDescriptor'
 
 export type { OpenedWorkspaceDocument }
 
@@ -41,48 +42,48 @@ function logPaneTabTransition(
   bufferStore: DocumentBufferStore,
   transition: PaneTabTransition
 ): void {
-  const resolveTabPath = (tab: TabItem): string =>
-    tab.kind === 'diff'
-      ? tab.diff.request.path
-      : tab.kind === 'snapshot'
-        ? tab.snapshot.request.path
-        : (bufferStore.getBuffer(tab.bufferKey)?.path ?? tab.bufferKey)
-  const resolveTabModeMeta = (tab: TabItem): Record<string, string> =>
-    tab.kind === 'document' ? { mode: tab.mode } : { kind: tab.kind }
+  const describeTransitionTab = (tab: TabItem) =>
+    describeTab(tab, { buffers: bufferStore.getSnapshot() })
 
   switch (transition.type) {
-    case 'tab-opened':
+    case 'tab-opened': {
+      const desc = describeTransitionTab(transition.tab)
       logRendererInfo('ui', 'Tab opened', {
         paneId: transition.paneId,
         tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...resolveTabModeMeta(transition.tab)
+        filePath: desc.filePath,
+        ...desc.logMeta
       })
       return
-    case 'tab-duplicated':
+    }
+    case 'tab-duplicated': {
+      const desc = describeTransitionTab(transition.tab)
       logRendererInfo('ui', 'Tab duplicated', {
         sourcePaneId: transition.sourcePaneId,
         targetPaneId: transition.targetPaneId,
         sourceTabId: transition.sourceTabId,
         tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...resolveTabModeMeta(transition.tab)
+        filePath: desc.filePath,
+        ...desc.logMeta
       })
       return
-    case 'tab-switched':
+    }
+    case 'tab-switched': {
+      const desc = describeTransitionTab(transition.tab)
       logRendererInfo('ui', 'Tab switched', {
         paneId: transition.paneId,
         tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...resolveTabModeMeta(transition.tab)
+        filePath: desc.filePath,
+        ...desc.logMeta
       })
       return
+    }
     case 'tab-moved':
       logRendererInfo('ui', 'Tab moved', {
         sourcePaneId: transition.sourcePaneId,
         targetPaneId: transition.targetPaneId,
         tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
+        filePath: describeTransitionTab(transition.tab).filePath,
         ...(transition.targetIndex !== undefined ? { targetIndex: transition.targetIndex } : {})
       })
       return
@@ -90,7 +91,7 @@ function logPaneTabTransition(
       logRendererInfo('ui', 'Tab closed', {
         paneId: transition.paneId,
         tabId: transition.closedTab.id,
-        filePath: resolveTabPath(transition.closedTab),
+        filePath: describeTransitionTab(transition.closedTab).filePath,
         isLastReferenceForBuffer: transition.isLastReferenceForBuffer
       })
       return
@@ -98,7 +99,7 @@ function logPaneTabTransition(
       logRendererInfo('ui', 'Editor mode changed', {
         paneId: transition.paneId,
         tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
+        filePath: describeTransitionTab(transition.tab).filePath,
         from: transition.from,
         to: transition.to
       })
@@ -284,8 +285,7 @@ export function useEditorWorkspace({
       },
       onUpdateTabViewState: tabStore.updateTabViewState,
       onChangeDiffViewMode: tabStore.updateDiffTabViewMode,
-      onPinDiffTab: tabStore.pinDiffTab,
-      onPinSnapshotTab: tabStore.pinSnapshotTab,
+      onPinTab: tabStore.pinTab,
       onOpenSnapshotTab: tabStore.openSnapshotTab,
       onUpdateSnapshotScrollTop: tabStore.updateSnapshotTabScrollTop
     }),
