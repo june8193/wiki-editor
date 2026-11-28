@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 파일 경로별 Lezer 파서 동기/비동기 해석 및 경로 전환 시 이전 비동기 결과 무시(`cancelled`) 가드를 캡슐화한 공용 파서 해석 **모듈**이 구현된다.
 - [ ] **Diff 뷰어**, **스냅샷 뷰어**, **문서 목차**의 중복 파서 로딩 `useEffect`/`useState`가 제거되고 공용 **모듈**을 사용한다.
