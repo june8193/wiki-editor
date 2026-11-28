@@ -5,6 +5,16 @@
 
 ---
 
+## [1.13.1] - 2026-11-29
+
+### Changed
+- **선언적 IPC 계약 브리지 및 Main 디스패처 통합**: 105개 IPC 채널의 단일 선언적 계약(`WIKI_IPC_CONTRACT`)으로부터 제네릭 Preload 브리지와 Main IPC 디스패처(발신 창 세션 격리·활성 워크스페이스 루트 검증 내장)를 파생하도록 단순화하고, 인메모리 테스트 하네스의 인코딩(UTF-8/EUC-KR/CP949)·경로 보안 로직 및 IPC 어댑터를 프로덕션 공유 코어와 정렬 ([상세 스펙](.backlog/done/deepen-declarative-ipc-contract/spec.md), [티켓 01](.backlog/done/deepen-declarative-ipc-contract/issues/01-declarative-ipc-contract-and-preload.md), [티켓 02](.backlog/done/deepen-declarative-ipc-contract/issues/02-generic-main-ipc-dispatcher.md), [티켓 03](.backlog/done/deepen-declarative-ipc-contract/issues/03-align-inmemory-harness-adapter.md))
+- **편집기·Diff·스냅샷 공용 찾기 세션 및 코드 뷰어 코어 통합**: `usePaneFindSession`으로 편집기/뷰어 찾기 상태·커서·단축키 세션을 단일화하고, 3곳에 중복되던 Lezer 파서 로더를 `useCodeLanguageParser`로, Diff·스냅샷 줄 구문 강조 및 심볼 호버 렌더링을 `renderCodeViewerLine`·`getLineInteractionProps` 코어로 통합 ([상세 스펙](.backlog/done/deepen-find-bar-and-code-viewer/spec.md), [티켓 01](.backlog/done/deepen-find-bar-and-code-viewer/issues/01-unified-pane-find-session.md), [티켓 02](.backlog/done/deepen-find-bar-and-code-viewer/issues/02-shared-code-viewer-parser-and-line-core.md))
+- **편집기 영역 내비게이션 및 점프 타깃 채널 단일화**: 심볼 정의/참조 탐색 및 마크다운 링크 내비게이션과 출발점 캡처를 `PaneNavigationCoordinator`로 흡수하고, 4개로 분산되던 점프 요청 채널을 편집기 영역별 단일 `jumpTargetByPane` 유니온 채널로 통합 ([상세 스펙](.backlog/done/deepen-pane-navigation/spec.md), [티켓 01](.backlog/done/deepen-pane-navigation/issues/01-absorb-symbol-and-link-navigation.md), [티켓 02](.backlog/done/deepen-pane-navigation/issues/02-unify-pane-jump-target-channel.md))
+- **뷰포트 범위 계산 및 리사이즈 구분선 모듈 통합**: 공용 `useViewportBounds`와 `ResizableSeparator` 모듈을 도입해 5종 리사이저·분할 구분선(좌/우 사이드바, 터미널, 아코디언 섹션, 편집기 분할, Diff 분할)을 일원화하고 중복 마이크로 모듈·래퍼 컴포넌트를 제거 ([상세 스펙](.backlog/done/deepen-resizable-separator/spec.md), [티켓 01](.backlog/done/deepen-resizable-separator/issues/01-unified-viewport-bounds-and-separator-module.md), [티켓 02](.backlog/done/deepen-resizable-separator/issues/02-migrate-all-resizers-and-delete-micro-modules.md))
+- **가상 탭 런타임 및 다형성 탭 디스크립터 도입**: `VirtualTabRuntime`으로 Diff·스냅샷 가상 탭의 비동기 로딩·공용 불변 LRU 캐시·워킹 트리 무효화를 통합하고, `tabDescriptor` 다형성 모듈과 `VirtualTabRuntimeProvider`를 도입해 분산된 `tab.kind` 분기 및 패스스루 배관을 제거 ([상세 스펙](.backlog/done/deepen-virtual-tab-runtime/spec.md), [티켓 01](.backlog/done/deepen-virtual-tab-runtime/issues/01-virtual-tab-hydration-and-cache.md), [티켓 02](.backlog/done/deepen-virtual-tab-runtime/issues/02-polymorphic-tab-descriptor.md), [티켓 03](.backlog/done/deepen-virtual-tab-runtime/issues/03-remove-tab-kind-passthrough-plumbing.md))
+- **창 프레임 공통 관심사 내부화 및 명시적 메인 창 세션 모듈 도입**: 오류 배너·확인 다이얼로그·창 닫기 보호·프론트매터 스키마·심볼 팔레트 단축키 억제를 `EditorWindowFrame`/`WindowFrameProvider` 내부로 흡수해 슬롯 인터페이스로 축소하고, 가변 Ref 협력자 배선 및 단일 호출처 브리지 훅을 명시적 조립 모듈 `MainWindowSession`으로 통합 ([상세 스펙](.backlog/done/deepen-window-shell/spec.md), [티켓 01](.backlog/done/deepen-window-shell/issues/01-absorb-common-window-frame-concerns.md), [티켓 02](.backlog/done/deepen-window-shell/issues/02-explicit-main-window-session-module.md))
+
 ## [1.13.0] - 2026-11-27
 
 ### Added
