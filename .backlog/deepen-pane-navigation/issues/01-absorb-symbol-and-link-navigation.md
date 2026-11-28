@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 심볼 정의 이동, **레퍼런스 섹션** 폴백/조회, **심볼 검색 팔레트** 스코프 해석, Diff Hunk 판별, 마크다운 링크 이동이 단일 깊은 내비게이션 스토어 **모듈**로 통합된다.
 - [ ] 현재 **편집기 영역**의 `PaneNavigationEntry` 출발점 캡처가 단일 메서드로 통합되어 3중 복제가 제거된다.
