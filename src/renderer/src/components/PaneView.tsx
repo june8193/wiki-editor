@@ -7,13 +7,13 @@ import type { OutlineActiveHeadingReport } from '../editor/outlineScrollSpy'
 import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
 import type { PaneJumpTarget } from '../stores/PaneNavigationCoordinator'
 import {
-  formatGitSnapshotTabKey,
   getPaneActiveTab,
   GitDiffViewMode,
   PaneState,
   SplitMode
 } from '../stores/PaneTabStore'
-import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
+import { getTabIdentityKey } from '../stores/tabDescriptor'
+import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
 import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import { DocumentEditor } from './DocumentEditor'
 import {
@@ -41,8 +41,6 @@ interface PaneViewProps {
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
   buffers: DocumentBufferSnapshot
-  diffsByKey: Record<string, GitDiffContentState>
-  snapshotsByKey?: Record<string, SnapshotContentState>
   getDiffNavigation?: (request: GitDiffRequest) => GitDiffNavigationProps | undefined
   diffSplitRatio?: number
   onChangeDiffSplitRatio?: (nextRatio: number) => void
@@ -67,8 +65,6 @@ export function PaneView({
   isShortcutDisabled = false,
   workspaceMarkdownFiles,
   buffers,
-  diffsByKey,
-  snapshotsByKey,
   getDiffNavigation,
   diffSplitRatio,
   onChangeDiffSplitRatio,
@@ -78,17 +74,18 @@ export function PaneView({
   onActiveHeadingChange,
   actions
 }: PaneViewProps) {
+  const virtualTabs = useVirtualTabRuntimeContext()
   const activeTab = getPaneActiveTab(pane)
+  const activeTabKey = activeTab ? getTabIdentityKey(activeTab) : null
   const activeBuffer =
     activeTab?.kind === 'document' ? (buffers[activeTab.bufferKey] ?? null) : null
   const activeDiffState =
-    activeTab?.kind === 'diff'
-      ? (diffsByKey[formatGitDiffTabKey(activeTab.diff.request)] ?? LOADING_DIFF_STATE)
+    activeTab?.kind === 'diff' && activeTabKey
+      ? (virtualTabs.diffsByKey[activeTabKey] ?? LOADING_DIFF_STATE)
       : null
   const activeSnapshotState =
-    activeTab?.kind === 'snapshot'
-      ? (snapshotsByKey?.[formatGitSnapshotTabKey(activeTab.snapshot.request)] ??
-          LOADING_SNAPSHOT_STATE)
+    activeTab?.kind === 'snapshot' && activeTabKey
+      ? (virtualTabs.snapshotsByKey[activeTabKey] ?? LOADING_SNAPSHOT_STATE)
       : null
   const activeTabId = activeTab?.id ?? null
   const activeDiffTabId = activeTab?.kind === 'diff' ? activeTab.id : null
@@ -178,7 +175,7 @@ export function PaneView({
           isShortcutDisabled={isShortcutDisabled}
           findControl={findControl}
           onChangeViewMode={handleChangeDiffViewMode}
-          onOpenFile={actions.onOpenDiffTargetFile}
+          onOpenFile={virtualTabs.openDiffTargetFile}
           {...symbolHandlers}
           navigation={diffNavigation}
           jumpRequest={activeJumpTarget?.kind === 'diff' ? activeJumpTarget.request : null}
@@ -196,7 +193,7 @@ export function PaneView({
           onScrollTopChange={(nextScrollTop) =>
             actions.onUpdateSnapshotScrollTop?.(pane.id, activeTab.id, nextScrollTop)
           }
-          onOpenLocalFile={actions.onOpenSnapshotTargetFile}
+          onOpenLocalFile={virtualTabs.openSnapshotTargetFile}
           {...symbolHandlers}
         />
       ) : activeTab?.kind === 'document' && activeBuffer ? (

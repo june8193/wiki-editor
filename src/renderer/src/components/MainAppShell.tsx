@@ -11,7 +11,7 @@ import {
 } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
 import { useCompareSession } from '../hooks/useCompareSession'
-import { useVirtualTabRuntime } from '../hooks/useVirtualTabRuntime'
+import { useVirtualTabRuntime, VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useWorkspaceImageTransfer } from '../hooks/useEditorImageTransfer'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
@@ -47,7 +47,7 @@ import {
 } from '../utils/workspaceSearch'
 import { ActivityBar, type LeftSidebarView } from './ActivityBar'
 import { getOrderedVisibleCompareFiles } from '../stores/CompareSession'
-import { buildPaneWorkspaceProps, EditorWindowFrame } from './EditorWindowFrame'
+import { EditorWindowFrame } from './EditorWindowFrame'
 import { CompareSidebarPanel } from './CompareSidebarPanel'
 import { formatGitRepoCopyPath, type GitCopyPathMode } from '../utils/gitFilePresentation'
 import type { GitDiffNavigationProps } from './GitDiffViewer'
@@ -571,15 +571,6 @@ export function MainAppShell() {
     imageTransferContextValue
   } = useWorkspaceImageTransfer(handleReportImageError)
 
-  const paneActions = useMemo<PaneInteractionActions>(
-    () => ({
-      ...editor.paneActions,
-      onOpenDiffTargetFile: virtualTabs.openDiffTargetFile,
-      onOpenSnapshotTargetFile: virtualTabs.openSnapshotTargetFile
-    }),
-    [editor.paneActions, virtualTabs.openDiffTargetFile, virtualTabs.openSnapshotTargetFile]
-  )
-
   const orderedCompareFiles = useMemo(
     () =>
       compare.state.summary
@@ -954,8 +945,9 @@ export function MainAppShell() {
   )
 
   return (
-    <EditorWindowFrame
-      shellRef={shellRef}
+    <VirtualTabRuntimeProvider value={virtualTabs}>
+      <EditorWindowFrame
+        shellRef={shellRef}
       titleBarSlot={
         <TitleBar
           title={windowTitle}
@@ -1003,30 +995,33 @@ export function MainAppShell() {
       openWorkspaceFile={openWorkspaceFile}
       reportErrorBanner={reportErrorBanner}
       imageTransferContextValue={imageTransferContextValue}
-      paneWorkspaceProps={buildPaneWorkspaceProps(
-        config,
-        { ...editor, paneActions },
-        isEditorShortcutDisabled,
-        {
-          diffsByKey: virtualTabs.diffsByKey,
-          snapshotsByKey: virtualTabs.snapshotsByKey,
+        paneWorkspaceProps={{
+          layout: editor.layout,
+          buffers: editor.buffers,
           getDiffNavigation,
-          workspaceMarkdownFiles: markdownFiles
-        }
-      )}
-      leftSidebarSlot={leftSidebarSlot}
-      terminalPanelSlot={terminalPanelSlot}
-      settingsPanelSlot={settingsPanelSlot}
-      manualModalSlot={manualModalSlot}
-      isSchemaModalDismissDisabled={git.panelState.stashDialogScope !== null}
-      isSchemaModalOpen={isSchemaModalOpen}
-      onOpenSchemaModal={() => {
-        setIsSettingsOpen(false)
-        setIsManualOpen(false)
-        setIsSchemaModalOpen(true)
-      }}
-      onCloseSchemaModal={() => setIsSchemaModalOpen(false)}
-      navigation={editor.navigation}
-    />
+          theme: config.theme,
+          autoSave: config.autoSave,
+          isShortcutDisabled: isEditorShortcutDisabled,
+          workspaceMarkdownFiles: markdownFiles,
+          dragState: editor.dragState,
+          onSetSplitRatio: editor.setSplitRatio,
+          onSplitWithTab: editor.splitWithTab,
+          actions: editor.paneActions
+        }}
+        leftSidebarSlot={leftSidebarSlot}
+        terminalPanelSlot={terminalPanelSlot}
+        settingsPanelSlot={settingsPanelSlot}
+        manualModalSlot={manualModalSlot}
+        isSchemaModalDismissDisabled={git.panelState.stashDialogScope !== null}
+        isSchemaModalOpen={isSchemaModalOpen}
+        onOpenSchemaModal={() => {
+          setIsSettingsOpen(false)
+          setIsManualOpen(false)
+          setIsSchemaModalOpen(true)
+        }}
+        onCloseSchemaModal={() => setIsSchemaModalOpen(false)}
+        navigation={editor.navigation}
+      />
+    </VirtualTabRuntimeProvider>
   )
 }

@@ -309,4 +309,28 @@ describe('tabDescriptor', () => {
       bottomSectionMode: 'references'
     })
   })
+
+  it('exposes workspaceRootPath and documentBufferKey uniformly across tab kinds', () => {
+    const docTab = makeDocumentTab({ bufferKey: 'C:/wiki/note.md' })
+    const docBuffer = makeDocumentBuffer({ key: 'C:/wiki/note.md', name: 'note.md' })
+    const diffTab = makeDiffTab({ workspaceRootPath: 'C:/wiki' })
+    const snapTab = makeSnapshotTab({ workspaceRootPath: 'C:/wiki' })
+
+    expect(describeTab(docTab, { buffers: { 'C:/wiki/note.md': docBuffer } })).toMatchObject({
+      workspaceRootPath: null,
+      documentBufferKey: 'C:/wiki/note.md'
+    })
+    expect(describeTab(docTab)).toMatchObject({
+      workspaceRootPath: null,
+      documentBufferKey: null
+    })
+    expect(describeTab(diffTab)).toMatchObject({
+      workspaceRootPath: 'C:/wiki',
+      documentBufferKey: null
+    })
+    expect(describeTab(snapTab)).toMatchObject({
+      workspaceRootPath: 'C:/wiki',
+      documentBufferKey: null
+    })
+  })
 })

@@ -57,6 +57,8 @@ export interface TabDescriptor {
   canPin: boolean
   isDirty: boolean
   filePath: string
+  workspaceRootPath: string | null
+  documentBufferKey: string | null
   windowTitleContribution: string | null
   supportsFindBar: boolean
   rightSidebar: TabRightSidebarResolution
@@ -162,6 +164,8 @@ const documentTabHandler: TabKindHandler<DocumentTabItem> = {
       canPin: false,
       isDirty: Boolean(buffer?.isDirty),
       filePath: buffer?.path ?? tab.bufferKey,
+      workspaceRootPath: null,
+      documentBufferKey: buffer?.key ?? null,
       windowTitleContribution: buffer?.name ?? null,
       supportsFindBar: Boolean(buffer && !isImageDocument(buffer)),
       rightSidebar: buildRightSidebarResolution(sidebarDocument),
@@ -218,6 +222,8 @@ const diffTabHandler: TabKindHandler<DiffTabItem> = {
       canPin: isPreview,
       isDirty: false,
       filePath: tab.diff.request.path,
+      workspaceRootPath: tab.diff.workspaceRootPath ?? null,
+      documentBufferKey: null,
       windowTitleContribution: label,
       supportsFindBar: true,
       rightSidebar: buildRightSidebarResolution(sidebarDocument),
@@ -273,6 +279,8 @@ const snapshotTabHandler: TabKindHandler<SnapshotTabItem> = {
       canPin: isPreview,
       isDirty: false,
       filePath: tab.snapshot.request.path,
+      workspaceRootPath: tab.snapshot.workspaceRootPath ?? null,
+      documentBufferKey: null,
       windowTitleContribution: `🔒 ${displayRef} · ${fileName}`,
       supportsFindBar: true,
       rightSidebar: buildRightSidebarResolution(sidebarDocument),

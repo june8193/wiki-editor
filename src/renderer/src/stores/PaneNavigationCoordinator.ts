@@ -57,6 +57,7 @@ import {
   type SnapshotTabItem
 } from './PaneTabStore'
 import type { OpenedWorkspaceDocument } from './RendererBufferSyncClient'
+import { describeTab } from './tabDescriptor'
 
 export interface PaneDiffJumpRequest extends DiffJumpRequest {
   paneId: PaneId
@@ -1692,13 +1693,7 @@ export class PaneNavigationCoordinator {
     if (!tab) return null
 
     const rootPath =
-      this.runtimeContext.workspaceRootPath ??
-      (tab.kind === 'diff'
-        ? tab.diff.workspaceRootPath
-        : tab.kind === 'snapshot'
-          ? tab.snapshot.workspaceRootPath
-          : undefined) ??
-      null
+      this.runtimeContext.workspaceRootPath ?? describeTab(tab).workspaceRootPath ?? null
     if (!rootPath) return null
 
     let originPath = ''

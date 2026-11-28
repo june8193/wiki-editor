@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createWindowInitContextLoader } from '@shared/window'
 import { getWorkspaceDisplayName } from '@shared/workspace'
-import { useVirtualTabRuntime } from '../hooks/useVirtualTabRuntime'
+import { useVirtualTabRuntime, VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useConfigController } from '../hooks/useConfigController'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
@@ -12,9 +12,8 @@ import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
 import { useWindowTitle } from '../hooks/useWindowTitle'
 import { getPaneActiveTab } from '../stores/PaneTabStore'
-import { resolveActiveTabContext } from '../stores/tabDescriptor'
-import { buildPaneWorkspaceProps, EditorWindowFrame } from './EditorWindowFrame'
-import type { PaneInteractionActions } from './PaneTabBar'
+import { describeTab, resolveActiveTabContext } from '../stores/tabDescriptor'
+import { EditorWindowFrame } from './EditorWindowFrame'
 import { TitleBar } from './TitleBar'
 
 /**
@@ -70,41 +69,25 @@ export function AuxiliaryAppShell() {
 
   const activeTab = getPaneActiveTab(editor.layout.panes[editor.layout.activePaneId])
   const auxiliaryWorkspaceRootPath = useMemo(() => {
-    if (activeTab?.kind === 'diff' && activeTab.diff.workspaceRootPath) {
-      return activeTab.diff.workspaceRootPath
-    }
-    if (activeTab?.kind === 'snapshot' && activeTab.snapshot.workspaceRootPath) {
-      return activeTab.snapshot.workspaceRootPath
+    if (activeTab) {
+      const activeRoot = describeTab(activeTab).workspaceRootPath
+      if (activeRoot) return activeRoot
     }
     for (const pane of [editor.layout.panes.primary, editor.layout.panes.secondary]) {
       for (const tab of pane.tabs) {
-        if (tab.kind === 'diff' && tab.diff.workspaceRootPath) {
-          return tab.diff.workspaceRootPath
-        }
-        if (tab.kind === 'snapshot' && tab.snapshot.workspaceRootPath) {
-          return tab.snapshot.workspaceRootPath
-        }
+        const root = describeTab(tab).workspaceRootPath
+        if (root) return root
       }
     }
     return null
   }, [activeTab, editor.layout.panes.primary, editor.layout.panes.secondary])
 
-  const { diffsByKey, snapshotsByKey, openDiffTargetFile, openSnapshotTargetFile } =
-    useVirtualTabRuntime({
-      gitApi: wikiApi.git,
-      openWorkspaceFile: editor.openWorkspaceFile,
-      getLayout: () => editor.getLayoutSnapshot().layout,
-      subscribeLayout: editor.subscribeLayout
-    })
-
-  const paneActions = useMemo<PaneInteractionActions>(
-    () => ({
-      ...editor.paneActions,
-      onOpenDiffTargetFile: openDiffTargetFile,
-      onOpenSnapshotTargetFile: openSnapshotTargetFile
-    }),
-    [editor.paneActions, openDiffTargetFile, openSnapshotTargetFile]
-  )
+  const virtualTabs = useVirtualTabRuntime({
+    gitApi: wikiApi.git,
+    openWorkspaceFile: editor.openWorkspaceFile,
+    getLayout: () => editor.getLayoutSnapshot().layout,
+    subscribeLayout: editor.subscribeLayout
+  })
 
   useWindowCloseGuard({
     wikiApi,
@@ -124,30 +107,37 @@ export function AuxiliaryAppShell() {
   const windowTitle = useWindowTitle(loadInitContext, activeTitleName, workspaceName)
 
   return (
-    <EditorWindowFrame
-      initialRightSidebarCollapsed
-      workspaceRootPath={auxiliaryWorkspaceRootPath}
-      titleBarSlot={<TitleBar title={windowTitle} />}
-      errorMessage={errorMessage}
-      pendingDialog={pendingDialog}
-      onDismissDialog={dismissDialog}
-      isSchemaModalOpen={isSchemaModalOpen}
-      onOpenSchemaModal={() => setIsSchemaModalOpen(true)}
-      onCloseSchemaModal={() => setIsSchemaModalOpen(false)}
-      onSymbolPaletteOpenChange={setIsSymbolPaletteOpen}
-      showHeadingNumbers={config.showHeadingNumbers}
-      onToggleHeadingNumbers={toggleShowHeadingNumbers}
-      frontmatterSchema={frontmatterSchema}
-      frontmatterFieldValues={frontmatterFieldValues}
-      openWorkspaceFile={editor.openWorkspaceFile}
-      reportErrorBanner={reportErrorBanner}
-      navigation={editor.navigation}
-      paneWorkspaceProps={buildPaneWorkspaceProps(
-        config,
-        { ...editor, paneActions },
-        isShortcutDisabled,
-        { diffsByKey, snapshotsByKey }
-      )}
-    />
+    <VirtualTabRuntimeProvider value={virtualTabs}>
+      <EditorWindowFrame
+        initialRightSidebarCollapsed
+        workspaceRootPath={auxiliaryWorkspaceRootPath}
+        titleBarSlot={<TitleBar title={windowTitle} />}
+        errorMessage={errorMessage}
+        pendingDialog={pendingDialog}
+        onDismissDialog={dismissDialog}
+        isSchemaModalOpen={isSchemaModalOpen}
+        onOpenSchemaModal={() => setIsSchemaModalOpen(true)}
+        onCloseSchemaModal={() => setIsSchemaModalOpen(false)}
+        onSymbolPaletteOpenChange={setIsSymbolPaletteOpen}
+        showHeadingNumbers={config.showHeadingNumbers}
+        onToggleHeadingNumbers={toggleShowHeadingNumbers}
+        frontmatterSchema={frontmatterSchema}
+        frontmatterFieldValues={frontmatterFieldValues}
+        openWorkspaceFile={editor.openWorkspaceFile}
+        reportErrorBanner={reportErrorBanner}
+        navigation={editor.navigation}
+        paneWorkspaceProps={{
+          layout: editor.layout,
+          buffers: editor.buffers,
+          theme: config.theme,
+          autoSave: config.autoSave,
+          isShortcutDisabled,
+          dragState: editor.dragState,
+          onSetSplitRatio: editor.setSplitRatio,
+          onSplitWithTab: editor.splitWithTab,
+          actions: editor.paneActions
+        }}
+      />
+    </VirtualTabRuntimeProvider>
   )
 }

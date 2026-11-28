@@ -39,12 +39,10 @@ export interface PaneInteractionActions extends TabDragDropActions {
   onUpdateTabViewState: (paneId: PaneId, tabId: string, patch: TabViewPatch) => void
   onChangeDiffViewMode: (paneId: PaneId, tabId: string, viewMode: GitDiffViewMode) => void
   onPinTab?: (paneId: PaneId, tabId: string) => void
-  onOpenDiffTargetFile?: (repoRelativePath: string) => void
   onOpenSnapshotTab?: (
     request: GitBlobSnapshotRequest,
     options?: OpenSnapshotTabOptions
   ) => SnapshotTabItem
-  onOpenSnapshotTargetFile?: (repoRelativePath: string) => void
   onUpdateSnapshotScrollTop?: (paneId: PaneId, tabId: string, scrollTop: number) => void
   onGoBack?: (paneId: PaneId) => void
   onGoForward?: (paneId: PaneId) => void

@@ -1,10 +1,34 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { WikiApi } from '@shared/ipc'
+import type { GitDiffContentState } from '../components/GitDiffViewer'
+import type { SnapshotContentState } from '../components/SnapshotViewer'
 import {
   VirtualTabRuntime,
   type VirtualTabWorkspaceAdapter
 } from '../stores/VirtualTabRuntime'
 import type { PaneLayoutState } from '../stores/PaneTabStore'
+
+export interface VirtualTabRuntimeViewModel {
+  diffsByKey: Readonly<Record<string, GitDiffContentState>>
+  snapshotsByKey: Readonly<Record<string, SnapshotContentState>>
+  openDiffTargetFile?: (repoRelativePath: string) => void
+  openSnapshotTargetFile?: (repoRelativePath: string) => void
+}
+
+const DEFAULT_VIRTUAL_TAB_RUNTIME_VIEW: VirtualTabRuntimeViewModel = {
+  diffsByKey: {},
+  snapshotsByKey: {}
+}
+
+const VirtualTabRuntimeContext = createContext<VirtualTabRuntimeViewModel>(
+  DEFAULT_VIRTUAL_TAB_RUNTIME_VIEW
+)
+
+export const VirtualTabRuntimeProvider = VirtualTabRuntimeContext.Provider
+
+export function useVirtualTabRuntimeContext(): VirtualTabRuntimeViewModel {
+  return useContext(VirtualTabRuntimeContext)
+}
 
 export interface UseVirtualTabRuntimeOptions {
   gitApi: WikiApi['git']
@@ -65,12 +89,15 @@ export function useVirtualTabRuntime({
     runtime.setWorkspaceContext(workspaceRootPath, repoRoot)
   }, [runtime, workspaceRootPath, repoRoot])
 
-  return {
-    diffsByKey: snapshot.diffsByKey,
-    snapshotsByKey: snapshot.snapshotsByKey,
-    openDiffTargetFile: runtime.openDiffTargetFile,
-    openSnapshotTargetFile: runtime.openSnapshotTargetFile,
-    invalidateWorkingTree: runtime.invalidateWorkingTree,
-    pruneStashes: runtime.pruneStashes
-  }
+  return useMemo(
+    () => ({
+      diffsByKey: snapshot.diffsByKey,
+      snapshotsByKey: snapshot.snapshotsByKey,
+      openDiffTargetFile: runtime.openDiffTargetFile,
+      openSnapshotTargetFile: runtime.openSnapshotTargetFile,
+      invalidateWorkingTree: runtime.invalidateWorkingTree,
+      pruneStashes: runtime.pruneStashes
+    }),
+    [runtime, snapshot.diffsByKey, snapshot.snapshotsByKey]
+  )
 }

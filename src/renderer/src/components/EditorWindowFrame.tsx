@@ -1,10 +1,8 @@
 import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ListTree } from 'lucide-react'
-import type { AppConfig } from '@shared/config'
 import { toErrorMessage } from '@shared/errors'
 import { FRONTMATTER_SCHEMA_FILE } from '@shared/frontmatter'
 import type { GitDiffRequest } from '@shared/git'
-import type { WorkspaceEntry } from '@shared/workspace'
 import type { ConfirmDialogState } from '../hooks/useConfirmDialog'
 import {
   ImageTransferContext,
@@ -14,6 +12,7 @@ import type { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValu
 import type { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
 import type { OpenedWorkspaceDocument } from '../hooks/useEditorWorkspace'
 import { usePaneDocumentFind } from '../hooks/usePaneDocumentFind'
+import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
 import { useWikiApi } from '../hooks/useWikiApi'
 import type { PaneNavigationCoordinator } from '../stores/PaneNavigationCoordinator'
 import { getPaneActiveTab, type PaneId } from '../stores/PaneTabStore'
@@ -28,8 +27,6 @@ import {
 import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FrontmatterSchemaModal } from './FrontmatterSchemaModal'
-import type { GitDiffContentState, GitDiffNavigationProps } from './GitDiffViewer'
-import type { SnapshotContentState } from './SnapshotViewer'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { PaneWorkspace, type PaneWorkspaceProps } from './PaneWorkspace'
 import {
@@ -62,38 +59,6 @@ export type WindowFramePaneWorkspaceProps = Omit<
   | 'onActiveHeadingChange'
   | 'getPaneFindControl'
 >
-
-export function buildPaneWorkspaceProps(
-  config: Pick<AppConfig, 'theme' | 'autoSave'>,
-  editor: Pick<WindowFramePaneWorkspaceProps, 'layout' | 'buffers' | 'dragState'> & {
-    paneActions: WindowFramePaneWorkspaceProps['actions']
-    setSplitRatio: WindowFramePaneWorkspaceProps['onSetSplitRatio']
-    splitWithTab: WindowFramePaneWorkspaceProps['onSplitWithTab']
-  },
-  isShortcutDisabled: boolean,
-  extras?: {
-    diffsByKey?: Record<string, GitDiffContentState>
-    snapshotsByKey?: Record<string, SnapshotContentState>
-    getDiffNavigation?: (request: GitDiffRequest) => GitDiffNavigationProps | undefined
-    workspaceMarkdownFiles?: readonly WorkspaceEntry[]
-  }
-): WindowFramePaneWorkspaceProps {
-  return {
-    layout: editor.layout,
-    buffers: editor.buffers,
-    diffsByKey: extras?.diffsByKey ?? {},
-    snapshotsByKey: extras?.snapshotsByKey,
-    getDiffNavigation: extras?.getDiffNavigation,
-    theme: config.theme,
-    autoSave: config.autoSave,
-    isShortcutDisabled,
-    workspaceMarkdownFiles: extras?.workspaceMarkdownFiles,
-    dragState: editor.dragState,
-    onSetSplitRatio: editor.setSplitRatio,
-    onSplitWithTab: editor.splitWithTab,
-    actions: editor.paneActions
-  }
-}
 
 export type FrontmatterSchemaController = ReturnType<typeof useFrontmatterSchema>
 export type FrontmatterFieldValuesController = ReturnType<typeof useFrontmatterFieldValues>
@@ -276,12 +241,13 @@ export function EditorWindowFrame({
   })
 
   const navState = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot)
+  const virtualTabs = useVirtualTabRuntimeContext()
 
   useEffect(() => {
     navigation.setRuntimeContext({
       workspaceRootPath,
-      diffsByKey: paneWorkspaceProps.diffsByKey,
-      snapshotsByKey: paneWorkspaceProps.snapshotsByKey,
+      diffsByKey: virtualTabs.diffsByKey,
+      snapshotsByKey: virtualTabs.snapshotsByKey,
       openSnapshotTab: paneWorkspaceProps.actions.onOpenSnapshotTab,
       getActiveDiffChangedFiles,
       onRevealReferencesSection: handleEnsureReferencesVisible
@@ -291,8 +257,8 @@ export function EditorWindowFrame({
     handleEnsureReferencesVisible,
     navigation,
     paneWorkspaceProps.actions.onOpenSnapshotTab,
-    paneWorkspaceProps.diffsByKey,
-    paneWorkspaceProps.snapshotsByKey,
+    virtualTabs.diffsByKey,
+    virtualTabs.snapshotsByKey,
     workspaceRootPath
   ])
 
@@ -387,13 +353,10 @@ export function EditorWindowFrame({
   const activeTab = getPaneActiveTab(activePane)
   const activeTabContext = resolveActiveTabContext(activeTab, {
     buffers: paneWorkspaceProps.buffers,
-    diffsByKey: paneWorkspaceProps.diffsByKey,
-    snapshotsByKey: paneWorkspaceProps.snapshotsByKey
+    diffsByKey: virtualTabs.diffsByKey,
+    snapshotsByKey: virtualTabs.snapshotsByKey
   })
-  const activeBufferKey =
-    activeTab?.kind === 'document'
-      ? (paneWorkspaceProps.buffers[activeTab.bufferKey]?.key ?? null)
-      : null
+  const activeBufferKey = activeTabContext.descriptor?.documentBufferKey ?? null
   const rightSidebarDocument = activeTabContext.rightSidebar.document
   const onPaneChangeContent = paneWorkspaceProps.actions.onChangeContent
 

@@ -22,17 +22,14 @@ import {
   type TabDragUiState
 } from '../stores/tabDragDrop'
 import type { PaneFindControl } from '../hooks/usePaneFindSession'
-import type { GitDiffContentState, GitDiffNavigationProps } from './GitDiffViewer'
+import type { GitDiffNavigationProps } from './GitDiffViewer'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { PaneView } from './PaneView'
-import type { SnapshotContentState } from './SnapshotViewer'
 import { ResizableSeparator } from './ResizableSeparator'
 
 export interface PaneWorkspaceProps {
   layout: PaneLayoutState
   buffers: DocumentBufferSnapshot
-  diffsByKey: Record<string, GitDiffContentState>
-  snapshotsByKey?: Record<string, SnapshotContentState>
   getDiffNavigation?: (request: GitDiffRequest) => GitDiffNavigationProps | undefined
   theme: ThemeMode
   autoSave: boolean
@@ -60,8 +57,6 @@ const SPLIT_DROP_ZONES: ReadonlyArray<{
 export function PaneWorkspace({
   layout,
   buffers,
-  diffsByKey,
-  snapshotsByKey,
   getDiffNavigation,
   theme,
   autoSave,
@@ -156,8 +151,6 @@ export function PaneWorkspace({
     isShortcutDisabled,
     workspaceMarkdownFiles,
     buffers,
-    diffsByKey,
-    snapshotsByKey,
     getDiffNavigation,
     diffSplitRatio,
     onChangeDiffSplitRatio: setDiffSplitRatio,
