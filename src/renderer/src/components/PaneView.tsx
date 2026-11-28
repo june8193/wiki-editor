@@ -17,7 +17,8 @@ import {
   SplitMode
 } from '../stores/PaneTabStore'
 import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
-import { DocumentEditor, type DocumentEditorFindControl } from './DocumentEditor'
+import type { PaneFindControl } from '../hooks/usePaneFindSession'
+import { DocumentEditor } from './DocumentEditor'
 import {
   type GitDiffContentState,
   type GitDiffNavigationProps,
@@ -53,7 +54,7 @@ interface PaneViewProps {
   onChangeDiffSplitRatio?: (nextRatio: number) => void
   dragState: TabDragUiState
   history?: { canGoBack: boolean; canGoForward: boolean }
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onActiveHeadingChange?: (report: OutlineActiveHeadingReport) => void
   actions: PaneInteractionActions
 }

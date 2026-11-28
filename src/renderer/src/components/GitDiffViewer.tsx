@@ -14,14 +14,22 @@ import { DEFAULT_SPLIT_RATIO, roundSplitRatio } from '@shared/window'
 import type { CodeBlockHighlightSpan, CodeParser } from '../editor/codeBlockHighlight'
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
+  type DocumentFindCriteria,
+  inspectDomSingleLineSelection
+} from '../editor/documentFind'
+import {
+  compileViewerFindMatches,
+  groupFindHighlightsByKey,
+  scrollActiveViewerMatchIntoView
+} from '../editor/paneFindSession'
+import {
   type FindHighlightSpan,
   type HoveredSymbolRange,
   renderSyntaxLineWithHover,
   type SymbolNavigateRequest
 } from '../editor/symbolHoverDom'
 import { isSymbolModifierPressed } from '../editor/symbolNavigation'
-import type { DocumentEditorFindControl } from '../hooks/useDocumentEditorFind'
-import { groupFindHighlightsByKey, useViewerDocumentFind } from '../hooks/useViewerDocumentFind'
+import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSession'
 import type { GitDiffViewMode } from '../stores/PaneTabStore'
 import {
   clampDiffSplitRatio,
@@ -78,7 +86,7 @@ interface GitDiffViewerProps {
   onChangeSplitRatio?: (nextRatio: number) => void
   isActive?: boolean
   isShortcutDisabled?: boolean
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onChangeViewMode: (nextMode: GitDiffViewMode) => void
   onOpenFile?: (repoRelativePath: string) => void
   onSymbolNavigate?: (request: SymbolNavigateRequest) => void
@@ -638,26 +646,42 @@ function GitDiffViewerInner({
     [viewMode, sideBySideRows, inlineRows]
   )
 
+  const readDiffSelection = useCallback(
+    () =>
+      inspectDomSingleLineSelection(
+        scrollElementRef.current,
+        '.git-diff-gutter, .git-diff-marker, .git-diff-hunk-row, .document-find-bar'
+      ).value,
+    []
+  )
+
+  const resolveDiffMatches = useCallback(
+    (criteria: DocumentFindCriteria, isFindActive: boolean) =>
+      compileViewerFindMatches(isFindActive, criteria, computeDiffMatches),
+    [computeDiffMatches]
+  )
+
   const handleScrollToDiffMatch = useCallback(
-    (activeMatch: DiffFindMatch) => {
+    (activeIdx: number, result: { matches: DiffFindMatch[] }) => {
+      const activeMatch = result.matches[activeIdx]
+      if (!activeMatch) return
       scrollToRowIndex(activeMatch.rowIndex)
-      return null
+      scrollActiveViewerMatchIntoView(scrollElementRef.current)
     },
     [scrollToRowIndex]
   )
 
   const {
-    matches: findMatches,
+    matchResult: { matches: findMatches },
     activeMatchIndex,
     findBarProps
-  } = useViewerDocumentFind({
+  } = usePaneFindSession({
     findControl,
     isActive,
     isShortcutDisabled,
-    selectionContainerRef: scrollElementRef,
-    excludedSelectionSelector:
-      '.git-diff-gutter, .git-diff-marker, .git-diff-hunk-row, .document-find-bar',
-    computeMatches: computeDiffMatches,
+    enableWindowShortcut: true,
+    readSelection: readDiffSelection,
+    resolveMatches: resolveDiffMatches,
     onScrollToMatch: handleScrollToDiffMatch
   })
 

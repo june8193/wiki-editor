@@ -25,7 +25,7 @@ import {
   isExternalTabDragEvent,
   type TabDragUiState
 } from '../stores/tabDragDrop'
-import type { DocumentEditorFindControl } from './DocumentEditor'
+import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import type { GitDiffContentState, GitDiffNavigationProps } from './GitDiffViewer'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { PaneView } from './PaneView'
@@ -48,7 +48,7 @@ export interface PaneWorkspaceProps {
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
   dragState: TabDragUiState
-  getPaneFindControl?: (paneId: PaneId) => DocumentEditorFindControl
+  getPaneFindControl?: (paneId: PaneId) => PaneFindControl
   onSetSplitRatio: (ratio: number) => void
   onSplitWithTab: (sourcePaneId: PaneId, tabId: string, splitDirection: SplitDirection) => void
   onActiveHeadingChange?: (report: OutlineActiveHeadingReport) => void

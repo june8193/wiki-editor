@@ -20,10 +20,8 @@ import type {
   HeadingScrollSpySample,
   OutlineScrollRequest
 } from '../editor/outlineScrollSpy'
-import {
-  type DocumentEditorFindControl,
-  useDocumentEditorFind
-} from '../hooks/useDocumentEditorFind'
+import { useDocumentEditorFind } from '../hooks/useDocumentEditorFind'
+import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
 import { useDismissable } from '../hooks/useDismissable'
 import { resolveDocumentJumpHighlights } from '../stores/PaneNavigationCoordinator'
@@ -43,8 +41,6 @@ import { RawMarkdownEditor } from './RawMarkdownEditor'
 import { SplitSplitter } from './SplitSplitter'
 import { WysiwygMarkdownEditor } from './WysiwygMarkdownEditor'
 
-export type { DocumentEditorFindControl }
-
 interface DocumentEditorProps {
   document: DocumentBuffer
   tab: DocumentTabItem
@@ -56,7 +52,7 @@ interface DocumentEditorProps {
   isActive?: boolean
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onChangeContent: (nextContent: string) => void
   onSave: () => void
   onChangeEncoding?: (nextEncoding: TextEncoding) => void

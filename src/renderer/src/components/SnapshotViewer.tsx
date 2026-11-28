@@ -4,13 +4,21 @@ import type { GitBlobSnapshot, GitBlobSnapshotRequest } from '@shared/symbol'
 import type { CodeParser } from '../editor/codeBlockHighlight'
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
+  type DocumentFindCriteria,
+  inspectDomSingleLineSelection
+} from '../editor/documentFind'
+import {
+  compileViewerFindMatches,
+  groupFindHighlightsByKey,
+  scrollActiveViewerMatchIntoView
+} from '../editor/paneFindSession'
+import {
   type FindHighlightSpan,
   renderSyntaxLineWithHover,
   type SymbolNavigateRequest
 } from '../editor/symbolHoverDom'
-import type { DocumentEditorFindControl } from '../hooks/useDocumentEditorFind'
+import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSession'
 import { useLineSymbolHover } from '../hooks/useSymbolHoverCleanup'
-import { groupFindHighlightsByKey, useViewerDocumentFind } from '../hooks/useViewerDocumentFind'
 import {
   getDiffLineSyntaxSpans,
   loadDiffLanguageParser,
@@ -35,7 +43,7 @@ export interface SnapshotViewerProps {
   jumpRequest?: SnapshotJumpRequest | null
   isActive?: boolean
   isShortcutDisabled?: boolean
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onScrollTopChange?: (scrollTop: number) => void
   onOpenLocalFile?: (repoRelativePath: string) => void
   onSymbolNavigate?: (request: SymbolNavigateRequest) => void
@@ -120,23 +128,44 @@ function SnapshotViewerInner({
     [lines]
   )
 
+  const readSnapshotSelection = useCallback(
+    () =>
+      inspectDomSingleLineSelection(
+        scrollContainerRef.current,
+        '.snapshot-line-gutter, .document-find-bar'
+      ).value,
+    []
+  )
+
+  const resolveSnapshotMatches = useCallback(
+    (criteria: DocumentFindCriteria, isFindActive: boolean) =>
+      compileViewerFindMatches(isFindActive, criteria, computeSnapshotMatches),
+    [computeSnapshotMatches]
+  )
+
   const handleScrollToMatch = useCallback(
-    (activeMatch: SnapshotFindMatch, container: HTMLElement | null) =>
-      container?.querySelector(`[data-line-number="${activeMatch.lineNumber}"]`) ?? null,
+    (activeIdx: number, result: { matches: SnapshotFindMatch[] }) => {
+      const activeMatch = result.matches[activeIdx]
+      if (!activeMatch) return
+      const container = scrollContainerRef.current
+      const fallbackTarget =
+        container?.querySelector(`[data-line-number="${activeMatch.lineNumber}"]`) ?? null
+      scrollActiveViewerMatchIntoView(container, fallbackTarget)
+    },
     []
   )
 
   const {
-    matches: findMatches,
+    matchResult: { matches: findMatches },
     activeMatchIndex,
     findBarProps
-  } = useViewerDocumentFind({
+  } = usePaneFindSession({
     findControl,
     isActive,
     isShortcutDisabled,
-    selectionContainerRef: scrollContainerRef,
-    excludedSelectionSelector: '.snapshot-line-gutter, .document-find-bar',
-    computeMatches: computeSnapshotMatches,
+    enableWindowShortcut: true,
+    readSelection: readSnapshotSelection,
+    resolveMatches: resolveSnapshotMatches,
     onScrollToMatch: handleScrollToMatch
   })
 
