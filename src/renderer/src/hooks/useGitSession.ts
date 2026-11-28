@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import type { GitStashEntry } from '@shared/git'
+import type { GitDiffRequest, GitStashEntry, GitStatus } from '@shared/git'
 import {
   GitSession,
   type GitConfirmCollaborator,
   type GitPanelActions,
-  type GitPanelState,
-  type GitSessionSnapshot
+  type GitPanelState
 } from '../stores/GitSession'
 import type { useEditorWorkspace } from './useEditorWorkspace'
 import { useWikiApi } from './useWikiApi'
@@ -13,6 +12,8 @@ import { useWikiApi } from './useWikiApi'
 export interface GitSessionRuntimeCollaborators {
   editor: ReturnType<typeof useEditorWorkspace>
   refreshTree: () => Promise<void>
+  invalidateWorkingTree?: (status: GitStatus | null, targetDiffRequest?: GitDiffRequest) => void
+  pruneStashes?: (activeStashHashes: ReadonlySet<string>) => void
 }
 
 export interface UseGitSessionOptions {
@@ -22,7 +23,6 @@ export interface UseGitSessionOptions {
 
 export interface UseGitSessionResult {
   panelState: GitPanelState
-  diffsByKey: GitSessionSnapshot['diffsByKey']
   isMutating: boolean
   actions: GitPanelActions
   setWorkspaceRootPath: (nextRootPath: string | null) => void
@@ -41,28 +41,8 @@ export function useGitSession({
   const confirmRef = useRef(confirm)
   confirmRef.current = confirm
 
-  const subscriptionBridgeRef = useRef<{
-    listener: (() => void) | null
-    unsubscribe: (() => void) | null
-    attach: () => void
-  } | null>(null)
-  if (!subscriptionBridgeRef.current) {
-    const bridge = {
-      listener: null as (() => void) | null,
-      unsubscribe: null as (() => void) | null,
-      attach: () => {
-        if (!bridge.listener || bridge.unsubscribe || !collaboratorsRef.current) {
-          return
-        }
-        bridge.unsubscribe = collaboratorsRef.current.editor.subscribeLayout(bridge.listener)
-      }
-    }
-    subscriptionBridgeRef.current = bridge
-  }
-
   const sessionRef = useRef<GitSession | null>(null)
   if (!sessionRef.current) {
-    const bridge = subscriptionBridgeRef.current
     sessionRef.current = new GitSession({
       gitApi: wikiApi.git,
       buffers: {
@@ -87,17 +67,6 @@ export function useGitSession({
         }
       },
       diffTabs: {
-        listOpenRequests: () =>
-          collaboratorsRef.current?.editor.listOpenDiffRequests() ?? [],
-        subscribe: (listener) => {
-          bridge.listener = listener
-          bridge.attach()
-          return () => {
-            bridge.listener = null
-            bridge.unsubscribe?.()
-            bridge.unsubscribe = null
-          }
-        },
         openDiffTab: (request, options) => {
           const runtime = collaboratorsRef.current
           if (!runtime) return
@@ -112,7 +81,11 @@ export function useGitSession({
         closeStagedDiffTabsExcept: (activePaths) =>
           collaboratorsRef.current?.editor.closeStagedDiffTabsExcept(activePaths),
         reconcileStashDiffTabs: (activeStashes: readonly GitStashEntry[]) =>
-          collaboratorsRef.current?.editor.reconcileStashDiffTabs(activeStashes)
+          collaboratorsRef.current?.editor.reconcileStashDiffTabs(activeStashes),
+        onWorkingTreeInvalidated: (status, targetDiffRequest) =>
+          collaboratorsRef.current?.invalidateWorkingTree?.(status, targetDiffRequest),
+        onStashesPruned: (activeStashHashes) =>
+          collaboratorsRef.current?.pruneStashes?.(activeStashHashes)
       },
       confirm: {
         confirmAction: (request) => confirmRef.current.confirmAction(request),
@@ -126,10 +99,7 @@ export function useGitSession({
   const session = sessionRef.current
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
 
-  useEffect(() => {
-    subscriptionBridgeRef.current?.attach()
-    return session.start()
-  }, [session])
+  useEffect(() => session.start(), [session])
 
   const setWorkspaceRootPath = useCallback(
     (nextRootPath: string | null) => {
@@ -145,7 +115,6 @@ export function useGitSession({
 
   return {
     panelState: snapshot.panelState,
-    diffsByKey: snapshot.diffsByKey,
     isMutating: snapshot.isMutating,
     actions: session.actions,
     setWorkspaceRootPath,

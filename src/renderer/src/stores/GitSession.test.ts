@@ -145,14 +145,14 @@ function createTestGitApi(overrides: Partial<WikiGitApi> = {}): WikiGitApi {
 
 function createStubDiffTabs(): GitDiffTabsCollaborator {
   return {
-    listOpenRequests: vi.fn(() => []),
-    subscribe: vi.fn(() => () => undefined),
     openDiffTab: vi.fn(),
     closeAllUnstagedDiffTabs: vi.fn(),
     closeUnstagedDiffTabsForPaths: vi.fn(),
     closeUnstagedDiffTabsExcept: vi.fn(),
     closeStagedDiffTabsExcept: vi.fn(),
-    reconcileStashDiffTabs: vi.fn()
+    reconcileStashDiffTabs: vi.fn(),
+    onWorkingTreeInvalidated: vi.fn(),
+    onStashesPruned: vi.fn()
   }
 }
 
@@ -177,16 +177,18 @@ function createStubConfirm(overrides: Partial<GitConfirmCollaborator> = {}): Git
   }
 }
 
-function createPaneTabDiffAdapter(tabStore: PaneTabStore): GitDiffTabsCollaborator {
+function createPaneTabDiffAdapter(
+  tabStore: PaneTabStore,
+  hooks: Pick<GitDiffTabsCollaborator, 'onWorkingTreeInvalidated' | 'onStashesPruned'> = {}
+): GitDiffTabsCollaborator {
   return {
-    listOpenRequests: tabStore.listOpenDiffRequests,
-    subscribe: tabStore.subscribe,
     openDiffTab: (request) => tabStore.openDiffTab(request),
     closeAllUnstagedDiffTabs: tabStore.closeAllUnstagedDiffTabs,
     closeUnstagedDiffTabsForPaths: tabStore.closeUnstagedDiffTabsForPaths,
     closeUnstagedDiffTabsExcept: tabStore.closeUnstagedDiffTabsExcept,
     closeStagedDiffTabsExcept: tabStore.closeStagedDiffTabsExcept,
-    reconcileStashDiffTabs: tabStore.reconcileStashDiffTabs
+    reconcileStashDiffTabs: tabStore.reconcileStashDiffTabs,
+    ...hooks
   }
 }
 
@@ -728,7 +730,7 @@ describe('GitSession', () => {
     session.dispose()
   })
 
-  it('coordinates Diff tab loading, caching, silent working-tree refresh, pruning on close/discard/stash, stash ref renumbering, and stale diff cancellation', async () => {
+  it('coordinates Diff tab opening, invalidation signals, pruning on discard/stash, and stash ref renumbering', async () => {
     const tabStore = new PaneTabStore()
     // Seed a document tab so moving Diff tabs to secondary pane works cleanly
     tabStore.openTab('c:/wiki/keep.md')
@@ -755,34 +757,8 @@ describe('GitSession', () => {
       unstaged: [{ path: 'notes.md', status: 'M' }],
       untracked: [{ path: 'draft.md', status: '?' }]
     }
-    let patchRevision = 1
-    let failDraftDiff = false
-    const delayedDiff = createDeferred<{
-      path: string
-      status: 'M'
-      isBinary: boolean
-      isTruncated: boolean
-      existsInWorkspace: boolean
-      rawPatch: string
-    }>()
-
-    const diffMock = vi.fn(async (_ws: string, req: GitDiffRequest) => {
-      if (req.kind === 'unstaged' && req.path === 'draft.md' && failDraftDiff) {
-        throw new Error('Diff 로드 실패')
-      }
-      if (req.kind === 'commit' && req.path === 'slow.md') {
-        return delayedDiff.promise
-      }
-      return {
-        path: req.path,
-        ...(req.origPath ? { origPath: req.origPath } : {}),
-        status: req.status,
-        isBinary: false,
-        isTruncated: false,
-        existsInWorkspace: true,
-        rawPatch: `patch:${req.kind}:${req.path}:r${patchRevision}`
-      }
-    })
+    const onWorkingTreeInvalidated = vi.fn()
+    const onStashesPruned = vi.fn()
 
     const session = new GitSession({
       gitApi: createTestGitApi({
@@ -805,90 +781,46 @@ describe('GitSession', () => {
             .filter((s) => s.ref !== ref)
             .map((s, idx) => ({ ...s, ref: `stash@{${idx}}` }))
           return currentStashes
-        }),
-        diff: diffMock
+        })
       }),
       buffers: createStubBuffers(),
-      diffTabs: createPaneTabDiffAdapter(tabStore),
+      diffTabs: createPaneTabDiffAdapter(tabStore, {
+        onWorkingTreeInvalidated,
+        onStashesPruned
+      }),
       confirm: createStubConfirm(),
       refreshTree: vi.fn(async () => undefined),
       workspaceRootPath: 'C:/wiki'
     })
     await flushAsync()
 
-    // 1. Open untracked draft.md Diff tab -> fetches exactly once (no double fetch)
-    const draftReq: GitDiffRequest = { kind: 'unstaged', path: 'draft.md', status: '?' }
-    const draftKey = formatGitDiffTabKey(draftReq)
-    session.actions.openFileDiff?.(draftReq)
-    expect(diffMock).toHaveBeenCalledTimes(1)
-    await flushAsync()
-    expect(session.getSnapshot().diffsByKey[draftKey]).toEqual({
-      status: 'loaded',
-      diff: expect.objectContaining({ rawPatch: 'patch:unstaged:draft.md:r1' })
-    })
-
-    // Re-opening same Diff tab refreshes payload cleanly
-    patchRevision = 2
-    session.actions.openFileDiff?.(draftReq)
-    expect(diffMock).toHaveBeenCalledTimes(2)
-    await flushAsync()
-    expect(session.getSnapshot().diffsByKey[draftKey]).toMatchObject({
-      status: 'loaded',
-      diff: { rawPatch: 'patch:unstaged:draft.md:r2' }
-    })
-
-    // 2. Stage draft.md -> resolves '?' -> 'M' fallback on status refresh without resetting to loading
-    const loadingObservedDuringStage: string[] = []
-    const unsub = session.subscribe(() => {
-      const entry = session.getSnapshot().diffsByKey[draftKey]
-      if (entry) loadingObservedDuringStage.push(entry.status)
-    })
-    patchRevision = 3
+    // 1. Stage emits working-tree invalidation with latest status
+    onWorkingTreeInvalidated.mockClear()
     await session.actions.stageFile?.('draft.md')
     await flushAsync()
-    unsub()
-    expect(loadingObservedDuringStage).not.toContain('loading')
-    expect(diffMock).toHaveBeenLastCalledWith('C:/wiki', {
-      kind: 'unstaged',
-      path: 'draft.md',
-      status: 'M'
-    })
+    expect(onWorkingTreeInvalidated).toHaveBeenCalledWith(
+      expect.objectContaining({
+        staged: [
+          { path: 'staged.md', status: 'M' },
+          { path: 'draft.md', status: 'A' }
+        ],
+        untracked: []
+      })
+    )
 
-    // 3. Open notes.md unstaged Diff in primary and duplicate to secondary; open commit Diff in primary
+    // 2. Open notes.md unstaged Diff in primary and duplicate to secondary; discardFile closes both
     const notesReq: GitDiffRequest = { kind: 'unstaged', path: 'notes.md', status: 'M' }
-    const notesKey = formatGitDiffTabKey(notesReq)
     session.actions.openFileDiff?.(notesReq)
-    await flushAsync()
     const primaryDiffTab = tabStore.getActiveTab('primary')!
     tabStore.duplicateTabToOtherPane('primary', primaryDiffTab.id)
     expect(tabStore.getSnapshot().splitMode).toBe('horizontal')
 
-    const commitReq: GitDiffRequest = {
-      kind: 'commit',
-      commitHash: 'deadbeef1234',
-      shortHash: 'deadbee',
-      path: 'hist.md',
-      status: 'M'
-    }
-    const commitKey = formatGitDiffTabKey(commitReq)
-    tabStore.focusPane('primary')
-    session.actions.openFileDiff?.(commitReq)
-    await flushAsync()
-    expect(session.getSnapshot().diffsByKey[draftKey]).toBeUndefined()
-    expect(session.getSnapshot().diffsByKey[commitKey]).toMatchObject({ status: 'loaded' })
-
-    // Closing commit Diff tab in PaneTabStore prunes diffsByKey automatically
-    const commitTab = tabStore.getActiveTab('primary')!
-    tabStore.closeTab('primary', commitTab.id)
-    expect(session.getSnapshot().diffsByKey[commitKey]).toBeUndefined()
-
-    // 4. discardFile('notes.md') closes secondary unstaged diff tab AND prunes diffsByKey
     await session.actions.discardFile?.('notes.md')
     await flushAsync()
     expect(tabStore.getSnapshot().splitMode).toBe('single')
-    expect(session.getSnapshot().diffsByKey[notesKey]).toBeUndefined()
+    expect(tabStore.listOpenDiffRequests()).toEqual([])
 
-    // 5. Open stash@{0} and stash@{1} Diff tabs -> drop stash@{0} closes stash0 tab/cache and renumbers stash1 -> stash@{0}
+    // 3. Open stash@{0} and stash@{1} Diff tabs -> drop stash@{0} closes stash0 tab, prunes hash, and renumbers stash1 -> stash@{0}
     const stash0Req: GitDiffRequest = {
       kind: 'stash',
       stashRef: stash0.ref,
@@ -904,17 +836,15 @@ describe('GitSession', () => {
       status: 'M'
     }
     session.actions.openFileDiff?.(stash0Req)
-    await flushAsync()
     const stash0Tab = tabStore.getActiveTab('primary')!
     tabStore.moveTab('primary', 'secondary', stash0Tab.id)
     tabStore.focusPane('primary')
     session.actions.openFileDiff?.(stash1Req)
-    await flushAsync()
 
+    onStashesPruned.mockClear()
     await session.actions.stashDrop?.('stash@{0}')
     await flushAsync()
-    expect(session.getSnapshot().diffsByKey[formatGitDiffTabKey(stash0Req)]).toBeUndefined()
-    expect(session.getSnapshot().diffsByKey[formatGitDiffTabKey(stash1Req)]).toBeDefined()
+    expect(onStashesPruned).toHaveBeenCalledWith(new Set([stash1.hash]))
     const survivingStashTab = tabStore
       .getSnapshot()
       .panes.primary.tabs.find((t) => t.kind === 'diff')
@@ -923,35 +853,6 @@ describe('GitSession', () => {
         survivingStashTab.diff.request.kind === 'stash' &&
         survivingStashTab.diff.request.stashRef
     ).toBe('stash@{0}')
-
-    // 6. Error state and stale in-flight diff dropped on workspace switch
-    failDraftDiff = true
-    session.actions.openFileDiff?.(draftReq)
-    await flushAsync()
-    expect(session.getSnapshot().diffsByKey[draftKey]).toEqual({
-      status: 'error',
-      errorMessage: 'Diff 로드 실패'
-    })
-
-    const slowReq: GitDiffRequest = {
-      kind: 'commit',
-      commitHash: 'feed0000',
-      shortHash: 'feed000',
-      path: 'slow.md',
-      status: 'M'
-    }
-    session.actions.openFileDiff?.(slowReq)
-    session.setWorkspaceRootPath(null)
-    delayedDiff.resolve({
-      path: 'slow.md',
-      status: 'M',
-      isBinary: false,
-      isTruncated: false,
-      existsInWorkspace: true,
-      rawPatch: 'stale'
-    })
-    await flushAsync()
-    expect(session.getSnapshot().diffsByKey).toEqual({})
 
     session.dispose()
   })
@@ -1153,27 +1054,8 @@ describe('GitSession', () => {
   })
 
   it('resets stranded loading states and mutation locks across dispose() -> start() restarts (StrictMode parity)', async () => {
-    const req: GitDiffRequest = { kind: 'unstaged', path: 'note.md', status: 'M' }
-    const tabKey = formatGitDiffTabKey(req)
     const tabStore = new PaneTabStore()
-    let resolvePendingDiff!: (value: GitFileDiff) => void
     let resolvePendingDiscard!: (value: GitStatus) => void
-    const diffMock = vi
-      .fn<WikiGitApi['diff']>()
-      .mockImplementationOnce(
-        () =>
-          new Promise<GitFileDiff>((resolve) => {
-            resolvePendingDiff = resolve
-          })
-      )
-      .mockResolvedValueOnce({
-        path: 'note.md',
-        status: 'M',
-        isBinary: false,
-        isTruncated: false,
-        existsInWorkspace: true,
-        rawPatch: '@@ recovered @@'
-      })
     const discardMock = vi.fn<WikiGitApi['discard']>(
       () =>
         new Promise<GitStatus>((resolve) => {
@@ -1184,7 +1066,6 @@ describe('GitSession', () => {
     const session = new GitSession({
       gitApi: createTestGitApi({
         status: vi.fn(async () => makeStatus('main', 0, 'C:/repo')),
-        diff: diffMock,
         discard: discardMock
       }),
       buffers: createStubBuffers(),
@@ -1195,10 +1076,7 @@ describe('GitSession', () => {
     })
     await flushAsync()
 
-    // Start both an in-flight diff load and an in-flight mutation, then dispose mid-flight
-    session.actions.openFileDiff(req)
-    expect(session.getSnapshot().diffsByKey[tabKey]).toEqual({ status: 'loading' })
-
+    // Start an in-flight mutation, then dispose mid-flight
     const discardPromise = session.actions.discardFile('note.md')
     await flushAsync()
     expect(session.getSnapshot().isMutating).toBe(true)
@@ -1206,36 +1084,17 @@ describe('GitSession', () => {
 
     session.dispose()
 
-    // Disposed snapshot must not strand loading diffs or active mutation locks
+    // Disposed snapshot must not strand active mutation locks
     expect(session.getSnapshot().isMutating).toBe(false)
     expect(session.getSnapshot().panelState.pendingAction).toBeNull()
-    expect(session.getSnapshot().diffsByKey[tabKey]).toBeUndefined()
 
-    // Restarting re-fetches open diff tab cleanly and ignores stale pre-dispose resolutions
     const stopRestart = session.start()
     await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(2)
-    expect(session.getSnapshot().diffsByKey[tabKey]).toMatchObject({
-      status: 'loaded',
-      diff: { rawPatch: '@@ recovered @@' }
-    })
 
-    resolvePendingDiff({
-      path: 'note.md',
-      status: 'M',
-      isBinary: false,
-      isTruncated: false,
-      existsInWorkspace: true,
-      rawPatch: 'stale pre-dispose'
-    })
     resolvePendingDiscard(makeStatus('main', 0, 'C:/repo'))
     await discardPromise
     await flushAsync()
 
-    expect(session.getSnapshot().diffsByKey[tabKey]).toMatchObject({
-      status: 'loaded',
-      diff: { rawPatch: '@@ recovered @@' }
-    })
     expect(session.getSnapshot().isMutating).toBe(false)
 
     stopRestart()
@@ -1285,304 +1144,4 @@ describe('GitSession', () => {
     session.dispose()
   })
 
-  it('caches loaded immutable diffs across tab switches, merges snapshot commits, and does not cache error states', async () => {
-    const tabStore = new PaneTabStore()
-    let failErrFile = true
-    const diffMock = vi.fn<WikiGitApi['diff']>(async (_ws, req) => {
-      if (req.path === 'err.md' && failErrFile) {
-        throw new Error('network error')
-      }
-      return {
-        path: req.path,
-        status: req.status,
-        isBinary: false,
-        isTruncated: false,
-        existsInWorkspace: true,
-        rawPatch: `patch:${req.path}`
-      }
-    })
-
-    const session = new GitSession({
-      gitApi: createTestGitApi({ diff: diffMock }),
-      buffers: createStubBuffers(),
-      diffTabs: createPaneTabDiffAdapter(tabStore),
-      confirm: createStubConfirm(),
-      refreshTree: vi.fn(async () => undefined),
-      workspaceRootPath: 'C:/repo'
-    })
-    session.start()
-    await flushAsync()
-
-    const reqA: GitDiffRequest = {
-      kind: 'branch-compare',
-      baseRef: 'main',
-      compareRef: 'feat/a',
-      mode: 'three-dot',
-      mergeBaseHash: '1111111',
-      path: 'a.md',
-      status: 'M'
-    }
-    const reqB: GitDiffRequest = {
-      kind: 'branch-compare',
-      baseRef: 'main',
-      compareRef: 'feat/a',
-      mode: 'three-dot',
-      mergeBaseHash: '1111111',
-      path: 'b.md',
-      status: 'M'
-    }
-    const keyA = formatGitDiffTabKey(reqA)
-    const keyB = formatGitDiffTabKey(reqB)
-
-    // Load A, then replace with B (miss -> single merged snapshot commit for pruning A + loading B)
-    session.actions.openFileDiff(reqA)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(1)
-
-    const missSnapshots: string[] = []
-    const unsubMiss = session.subscribe(() => {
-      missSnapshots.push(session.getSnapshot().diffsByKey[keyB]?.status ?? 'missing')
-    })
-    session.actions.openFileDiff(reqB)
-    unsubMiss()
-    expect(missSnapshots).toEqual(['loading'])
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(2)
-    expect(session.getSnapshot().diffsByKey[keyA]).toBeUndefined()
-
-    // Revisit A -> cache hit: 0 IPC calls, single snapshot commit, no 'loading' state
-    const hitStatuses: string[] = []
-    const unsubHit = session.subscribe(() => {
-      hitStatuses.push(session.getSnapshot().diffsByKey[keyA]?.status ?? 'missing')
-    })
-    session.actions.openFileDiff(reqA)
-    unsubHit()
-    expect(diffMock).toHaveBeenCalledTimes(2)
-    expect(hitStatuses).toEqual(['loaded'])
-    expect(session.getSnapshot().diffsByKey[keyA]).toMatchObject({
-      status: 'loaded',
-      diff: { rawPatch: 'patch:a.md' }
-    })
-
-    // Error state is not cached and retries on revisit
-    const reqErr: GitDiffRequest = {
-      kind: 'commit',
-      commitHash: 'deadbeef',
-      shortHash: 'deadbee',
-      path: 'err.md',
-      status: 'M'
-    }
-    session.actions.openFileDiff(reqErr)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(3)
-    expect(session.getSnapshot().diffsByKey[formatGitDiffTabKey(reqErr)]?.status).toBe('error')
-
-    session.actions.openFileDiff(reqA)
-    expect(diffMock).toHaveBeenCalledTimes(3)
-
-    failErrFile = false
-    session.actions.openFileDiff(reqErr)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(4)
-    expect(session.getSnapshot().diffsByKey[formatGitDiffTabKey(reqErr)]).toMatchObject({
-      status: 'loaded',
-      diff: { rawPatch: 'patch:err.md' }
-    })
-
-    session.dispose()
-  })
-
-  it('evicts least-recently-used non-open immutable diffs when exceeding entry count or byte budget', async () => {
-    const tabStore = new PaneTabStore()
-    let patchSize = 10
-    const diffMock = vi.fn<WikiGitApi['diff']>(async (_ws, req) => ({
-      path: req.path,
-      status: req.status,
-      isBinary: false,
-      isTruncated: false,
-      existsInWorkspace: true,
-      rawPatch: 'x'.repeat(patchSize)
-    }))
-
-    const session = new GitSession({
-      gitApi: createTestGitApi({ diff: diffMock }),
-      buffers: createStubBuffers(),
-      diffTabs: createPaneTabDiffAdapter(tabStore),
-      confirm: createStubConfirm(),
-      refreshTree: vi.fn(async () => undefined),
-      workspaceRootPath: 'C:/repo'
-    })
-    session.start()
-    await flushAsync()
-
-    const makeCompareReq = (name: string): GitDiffRequest => ({
-      kind: 'branch-compare',
-      baseRef: 'main',
-      compareRef: 'feat/lru',
-      mode: 'three-dot',
-      mergeBaseHash: '1111111',
-      path: name,
-      status: 'M'
-    })
-
-    // 1. Entry count bound (40): open f-0 .. f-39
-    for (let i = 0; i < 40; i++) {
-      session.actions.openFileDiff(makeCompareReq(`f-${i}.md`))
-      await flushAsync()
-    }
-    expect(diffMock).toHaveBeenCalledTimes(40)
-
-    // Revisit f-0 -> promotes f-0 to MRU (f-1 becomes LRU) without calling diffMock
-    session.actions.openFileDiff(makeCompareReq('f-0.md'))
-    expect(diffMock).toHaveBeenCalledTimes(40)
-
-    // Open f-40 (41st) -> evicts f-1, keeps f-0
-    session.actions.openFileDiff(makeCompareReq('f-40.md'))
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(41)
-
-    session.actions.openFileDiff(makeCompareReq('f-0.md'))
-    expect(diffMock).toHaveBeenCalledTimes(41)
-
-    session.actions.openFileDiff(makeCompareReq('f-1.md'))
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(42)
-
-    // 2. Byte budget bound (12MB): open 13 x 1MB patches -> oldest 1MB entry evicted, open tab protected
-    patchSize = 1024 * 1024
-    for (let i = 0; i < 12; i++) {
-      session.actions.openFileDiff(makeCompareReq(`big-${i}.md`))
-      await flushAsync()
-    }
-    const callsAfter12 = diffMock.mock.calls.length
-    // Keep big-0 open in secondary pane to verify open tabs are protected from eviction
-    session.actions.openFileDiff(makeCompareReq('big-0.md'))
-    expect(diffMock).toHaveBeenCalledTimes(callsAfter12)
-    const big0Tab = tabStore.getActiveTab('primary')!
-    tabStore.duplicateTabToOtherPane('primary', big0Tab.id)
-    tabStore.focusPane('primary')
-
-    // Open big-12 (13th 1MB patch) -> big-0 is open so big-1 is evicted instead
-    session.actions.openFileDiff(makeCompareReq('big-12.md'))
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(callsAfter12 + 1)
-
-    // Close big-0 in secondary, revisit big-0 (still cached), then revisit big-1 (evicted -> refetches)
-    const secTab = tabStore.getActiveTab('secondary')!
-    tabStore.closeTab('secondary', secTab.id)
-    session.actions.openFileDiff(makeCompareReq('big-0.md'))
-    expect(diffMock).toHaveBeenCalledTimes(callsAfter12 + 1)
-
-    session.actions.openFileDiff(makeCompareReq('big-1.md'))
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(callsAfter12 + 2)
-
-    session.dispose()
-  })
-
-  it('invalidates cached stash diffs when stash is dropped, and clears all immutable caches on workspace switch or dispose', async () => {
-    const tabStore = new PaneTabStore()
-    const stash0: GitStashEntry = {
-      ref: 'stash@{0}',
-      hash: 'hash-s0',
-      branch: 'main',
-      message: 's0',
-      createdAt: '2026-11-15T12:00:00+09:00'
-    }
-    const stash1: GitStashEntry = {
-      ref: 'stash@{1}',
-      hash: 'hash-s1',
-      branch: 'main',
-      message: 's1',
-      createdAt: '2026-11-15T11:00:00+09:00'
-    }
-    let activeStashes: GitStashEntry[] = [stash0, stash1]
-    const diffMock = vi.fn<WikiGitApi['diff']>(async (_ws, req) => ({
-      path: req.path,
-      status: req.status,
-      isBinary: false,
-      isTruncated: false,
-      existsInWorkspace: true,
-      rawPatch: `patch:${req.path}`
-    }))
-
-    const session = new GitSession({
-      gitApi: createTestGitApi({
-        stashList: vi.fn(async () => activeStashes),
-        stashDrop: vi.fn(async () => {
-          activeStashes = [{ ...stash1, ref: 'stash@{0}' }]
-          return activeStashes
-        }),
-        diff: diffMock
-      }),
-      buffers: createStubBuffers(),
-      diffTabs: createPaneTabDiffAdapter(tabStore),
-      confirm: createStubConfirm(),
-      refreshTree: vi.fn(async () => undefined),
-      workspaceRootPath: 'C:/repo-a'
-    })
-    session.start()
-    await flushAsync()
-
-    const stash0Req: GitDiffRequest = {
-      kind: 'stash',
-      stashRef: stash0.ref,
-      stashHash: stash0.hash,
-      path: 's0.md',
-      status: 'M'
-    }
-    const stash1Req: GitDiffRequest = {
-      kind: 'stash',
-      stashRef: stash1.ref,
-      stashHash: stash1.hash,
-      path: 's1.md',
-      status: 'M'
-    }
-    const commitReq: GitDiffRequest = {
-      kind: 'commit',
-      commitHash: 'abc1234',
-      shortHash: 'abc1234',
-      path: 'c.md',
-      status: 'M'
-    }
-
-    // Load stash0, stash1, then switch single tab to commitReq (so stash0 & stash1 are only in LRU cache)
-    session.actions.openFileDiff(stash0Req)
-    await flushAsync()
-    session.actions.openFileDiff(stash1Req)
-    await flushAsync()
-    session.actions.openFileDiff(commitReq)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(3)
-
-    // Drop stash@{0} -> hash-s0 pruned from LRU cache, hash-s1 preserved
-    await session.actions.stashDrop('stash@{0}')
-    await flushAsync()
-
-    session.actions.openFileDiff(stash1Req)
-    expect(diffMock).toHaveBeenCalledTimes(3)
-
-    session.actions.openFileDiff(stash0Req)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(4)
-
-    // Workspace switch clears cache
-    session.setWorkspaceRootPath('C:/repo-b')
-    await flushAsync()
-    session.setWorkspaceRootPath('C:/repo-a')
-    await flushAsync()
-    session.actions.openFileDiff(commitReq)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(5)
-
-    // dispose() clears immutable LRU cache (revisiting non-open stash1Req refetches)
-    session.dispose()
-    session.start()
-    await flushAsync()
-    session.actions.openFileDiff(stash1Req)
-    await flushAsync()
-    expect(diffMock).toHaveBeenCalledTimes(6)
-
-    session.dispose()
-  })
 })

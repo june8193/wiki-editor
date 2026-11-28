@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createWindowInitContextLoader } from '@shared/window'
 import { getWorkspaceDisplayName } from '@shared/workspace'
-import { useAuxiliaryDiffState } from '../hooks/useAuxiliaryDiffState'
-import { useSnapshotTabState } from '../hooks/useSnapshotTabState'
+import { useVirtualTabRuntime } from '../hooks/useVirtualTabRuntime'
 import { useConfigController } from '../hooks/useConfigController'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
@@ -90,17 +89,13 @@ export function AuxiliaryAppShell() {
     return null
   }, [activeTab, editor.layout.panes.primary, editor.layout.panes.secondary])
 
-  const { diffsByKey, openDiffTargetFile } = useAuxiliaryDiffState({
-    layout: editor.layout,
-    gitApi: wikiApi.git,
-    openWorkspaceFile: editor.openWorkspaceFile
-  })
-  const { snapshotsByKey, openSnapshotTargetFile } = useSnapshotTabState({
-    layout: editor.layout,
-    workspaceRootPath: auxiliaryWorkspaceRootPath,
-    gitApi: wikiApi.git,
-    openWorkspaceFile: editor.openWorkspaceFile
-  })
+  const { diffsByKey, snapshotsByKey, openDiffTargetFile, openSnapshotTargetFile } =
+    useVirtualTabRuntime({
+      gitApi: wikiApi.git,
+      openWorkspaceFile: editor.openWorkspaceFile,
+      getLayout: () => editor.getLayoutSnapshot().layout,
+      subscribeLayout: editor.subscribeLayout
+    })
 
   const paneActions = useMemo<PaneInteractionActions>(
     () => ({

@@ -194,8 +194,6 @@ function StatefulGitSidebarPanel({ state, actions }: GitSidebarPanelProps) {
         openWorkspaceFile: () => undefined
       },
       diffTabs: {
-        listOpenRequests: () => [],
-        subscribe: () => () => undefined,
         openDiffTab: () => undefined,
         closeAllUnstagedDiffTabs: () => undefined,
         closeUnstagedDiffTabsForPaths: () => undefined,

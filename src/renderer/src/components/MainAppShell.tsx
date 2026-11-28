@@ -11,7 +11,7 @@ import {
 } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
 import { useCompareSession } from '../hooks/useCompareSession'
-import { useSnapshotTabState } from '../hooks/useSnapshotTabState'
+import { useVirtualTabRuntime } from '../hooks/useVirtualTabRuntime'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useWorkspaceImageTransfer } from '../hooks/useEditorImageTransfer'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
@@ -432,9 +432,20 @@ export function MainAppShell() {
   const { openWorkspaceFile, openConfigDocument } = editor
   const { resetForWorkspaceSwitch } = editor.navigation
 
+  const virtualTabs = useVirtualTabRuntime({
+    gitApi: wikiApi.git,
+    openWorkspaceFile: editor.openWorkspaceFile,
+    getLayout: () => editor.getLayoutSnapshot().layout,
+    subscribeLayout: editor.subscribeLayout,
+    workspaceRootPath: activeWorkspaceRoot,
+    repoRoot: git.panelState.status?.repoRoot ?? null
+  })
+
   gitCollaboratorsRef.current = {
     editor,
-    refreshTree
+    refreshTree,
+    invalidateWorkingTree: virtualTabs.invalidateWorkingTree,
+    pruneStashes: virtualTabs.pruneStashes
   }
 
   useEffect(() => {
@@ -560,21 +571,13 @@ export function MainAppShell() {
     imageTransferContextValue
   } = useWorkspaceImageTransfer(handleReportImageError)
 
-  const { snapshotsByKey, openSnapshotTargetFile } = useSnapshotTabState({
-    layout: editor.layout,
-    workspaceRootPath: activeWorkspaceRoot,
-    repoRoot: git.panelState.status?.repoRoot ?? null,
-    gitApi: wikiApi.git,
-    openWorkspaceFile: editor.openWorkspaceFile
-  })
-
   const paneActions = useMemo<PaneInteractionActions>(
     () => ({
       ...editor.paneActions,
-      onOpenDiffTargetFile: git.actions.openWorkspaceFile,
-      onOpenSnapshotTargetFile: openSnapshotTargetFile
+      onOpenDiffTargetFile: virtualTabs.openDiffTargetFile,
+      onOpenSnapshotTargetFile: virtualTabs.openSnapshotTargetFile
     }),
-    [editor.paneActions, git.actions.openWorkspaceFile, openSnapshotTargetFile]
+    [editor.paneActions, virtualTabs.openDiffTargetFile, virtualTabs.openSnapshotTargetFile]
   )
 
   const orderedCompareFiles = useMemo(
@@ -1005,8 +1008,8 @@ export function MainAppShell() {
         { ...editor, paneActions },
         isEditorShortcutDisabled,
         {
-          diffsByKey: git.diffsByKey,
-          snapshotsByKey,
+          diffsByKey: virtualTabs.diffsByKey,
+          snapshotsByKey: virtualTabs.snapshotsByKey,
           getDiffNavigation,
           workspaceMarkdownFiles: markdownFiles
         }
