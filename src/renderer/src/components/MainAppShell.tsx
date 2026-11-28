@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { AppMenuCommand, MainMenuAction, WikiApi } from '@shared/ipc'
 import { getGitChangedCount, type GitDiffRequest } from '@shared/git'
 import type { WorkspaceSearchFileResult, WorkspaceSearchLineMatch } from '@shared/search'
@@ -11,14 +11,10 @@ import {
 } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
 import { useCompareSession } from '../hooks/useCompareSession'
-import { useVirtualTabRuntime, VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
+import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useWorkspaceImageTransfer } from '../hooks/useEditorImageTransfer'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
-import { type GitSessionRuntimeCollaborators, useGitSession } from '../hooks/useGitSession'
-import {
-  type MainWorkspaceLifecycleCollaborators,
-  useMainWorkspaceLifecycle
-} from '../hooks/useMainWorkspaceLifecycle'
+import { MainWindowSession } from '../stores/MainWindowSession'
 import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowTitle } from '../hooks/useWindowTitle'
 import {
@@ -136,26 +132,6 @@ function MainAppShellContent() {
   } = frame
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false)
   const [isManualOpen, setIsManualOpen] = useState<boolean>(false)
-  const gitCollaboratorsRef = useRef<GitSessionRuntimeCollaborators | null>(null)
-  const gitConfirm = useMemo(
-    () => ({
-      confirmAction: requestConfirm,
-      confirmUnsavedChanges: requestUnsavedChanges,
-      isDialogOpen: () => isDialogOpenRef.current
-    }),
-    [isDialogOpenRef, requestConfirm, requestUnsavedChanges]
-  )
-  const git = useGitSession({
-    confirm: gitConfirm,
-    collaboratorsRef: gitCollaboratorsRef
-  })
-  const { setWorkspaceRootPath: setGitWorkspaceRootPath, isStashDialogOpen } = git
-  const closeStashDialog = git.actions.closeStashDialog
-  const hasActiveModalDialog = isDialogOpen || git.panelState.stashDialogScope !== null
-  const isAnyDialogOpen = useCallback(
-    (): boolean => isDialogOpenRef.current || isStashDialogOpen(),
-    [isDialogOpenRef, isStashDialogOpen]
-  )
   const [leftSidebar, setLeftSidebar] = useState<LeftSidebarState>({
     activeView: 'workspace',
     isCollapsed: false,
@@ -166,11 +142,58 @@ function MainAppShellContent() {
   const searchFocusNonceRef = useRef<number>(0)
   const leftSidebarRef = useRef<LeftSidebarState>(leftSidebar)
   leftSidebarRef.current = leftSidebar
-  const refreshConfigDocRef = useRef<() => Promise<void>>(async () => undefined)
-  const workspaceCollaboratorsRef = useRef<MainWorkspaceLifecycleCollaborators | null>(null)
-  const workspaceLifecycle = useMainWorkspaceLifecycle({
-    collaboratorsRef: workspaceCollaboratorsRef
-  })
+
+  const sessionRef = useRef<MainWindowSession | null>(null)
+  if (!sessionRef.current) {
+    sessionRef.current = new MainWindowSession({
+      wikiApi,
+      confirm: {
+        confirmAction: requestConfirm,
+        confirmUnsavedChanges: requestUnsavedChanges,
+        confirmCloseDirtyTab,
+        isDialogOpen: () => isDialogOpenRef.current
+      },
+      ui: {
+        reportError: reportErrorBanner,
+        onEnterExplorerView: (reason) => {
+          setLeftSidebar((prev) =>
+            reason === 'startup'
+              ? { ...prev, activeView: 'explorer', isCollapsed: false }
+              : transitionWorkspaceSidebarToExplorer(prev)
+          )
+        }
+      }
+    })
+  }
+  const session = sessionRef.current
+  const { workspaceLifecycle } = session
+
+  const sessionSnapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot
+  )
+  const gitSnapshot = useSyncExternalStore(
+    session.git.subscribe,
+    session.git.getSnapshot,
+    session.git.getSnapshot
+  )
+  const virtualTabsSnapshot = useSyncExternalStore(
+    session.virtualTabs.subscribe,
+    session.virtualTabs.getSnapshot,
+    session.virtualTabs.getSnapshot
+  )
+  const git = useMemo(
+    () => ({
+      panelState: gitSnapshot.panelState,
+      isMutating: gitSnapshot.isMutating,
+      actions: session.git.actions
+    }),
+    [gitSnapshot.isMutating, gitSnapshot.panelState, session.git.actions]
+  )
+  const closeStashDialog = session.git.actions.closeStashDialog
+  const hasActiveModalDialog = isDialogOpen || git.panelState.stashDialogScope !== null
+  const isAnyDialogOpen = session.isAnyDialogOpen
 
   const {
     config,
@@ -184,9 +207,19 @@ function MainAppShellContent() {
     removeRecentWorkspace
   } = useConfigController({
     onError: reportErrorBanner,
-    onExternalConfigCommitted: () => void refreshConfigDocRef.current(),
-    onInitialConfigLoaded: workspaceLifecycle.handleInitialConfigLoaded
+    onExternalConfigCommitted: session.refreshCleanConfig,
+    onInitialConfigLoaded: session.handleInitialConfigLoaded
   })
+
+  useEffect(() => {
+    session.setRemoveRecentWorkspace(removeRecentWorkspace)
+  }, [removeRecentWorkspace, session])
+
+  useEffect(() => {
+    session.setFrameDialogOpen(isDialogOpen)
+  }, [isDialogOpen, session])
+
+  useEffect(() => session.start(), [session])
 
   const hasExternalModalOpen =
     git.panelState.stashDialogScope !== null || isSettingsOpen || isManualOpen
@@ -194,16 +227,14 @@ function MainAppShellContent() {
   const isEditorShortcutDisabledRef = useRef<boolean>(isEditorShortcutDisabled)
   isEditorShortcutDisabledRef.current = isEditorShortcutDisabled
   const editor = useEditorWorkspace({
-    isAutoSavePaused: hasActiveModalDialog || git.isMutating,
+    existingStores: session.editorStores,
+    isAutoSavePaused: sessionSnapshot.isAutoSavePaused,
     isShortcutDisabled: isEditorShortcutDisabled,
-    loadInitContext: workspaceLifecycle.loadInitContext,
-    onWorkspaceSaved: () => void git.actions.refreshStatus(),
+    loadInitContext: session.loadInitContext,
     onError: reportErrorBanner,
     onConfirmCloseDirtyTab: confirmCloseDirtyTab,
     onConfirmAction: requestConfirm
   })
-
-  refreshConfigDocRef.current = editor.refreshCleanConfig
 
   const { width: windowWidth, height: windowHeight } = useViewportSize()
   const leftSidebarBounds = useMemo(
@@ -306,8 +337,6 @@ function MainAppShellContent() {
     workspace,
     treeState,
     markdownFiles,
-    getExpandedDirs,
-    applyOpenedWorkspace,
     setSelectedTreePath,
     toggleSelectTreePath,
     selectTreePathRange,
@@ -319,20 +348,7 @@ function MainAppShellContent() {
     renameEntry,
     moveEntries,
     deleteEntries
-  } = useWorkspaceTree({
-    onError: reportErrorBanner,
-    onWorkspaceChanged: (event) => {
-      void editor.reconcileWorkspaceBuffersWithDisk(event).then((warnings) => {
-        if (warnings.length > 0) {
-          reportErrorBanner(warnings.join(' '))
-        }
-      })
-      void git.actions.refreshStatus()
-    },
-    onFileCreated: editor.openCreatedFile,
-    onEntryRenamed: editor.syncRenamedPath,
-    onEntryDeleted: editor.syncDeletedPath
-  })
+  } = useWorkspaceTree(session.tree)
 
   const activeWorkspaceRoot = workspace?.rootPath ?? null
   const windowTitle = useWindowTitle(
@@ -363,77 +379,19 @@ function MainAppShellContent() {
     }
   })
 
-  workspaceCollaboratorsRef.current = {
-    tree: {
-      getExpandedDirs,
-      applyOpenedWorkspace
-    },
-    editor: {
-      getDirtyWorkspaceSummary: editor.getDirtyWorkspaceSummary,
-      ensureAllWorkspaceBuffersSaved: editor.ensureAllWorkspaceBuffersSaved,
-      clearWorkspaceBuffers: editor.clearWorkspaceBuffers,
-      restoreWorkspaceLayout: editor.restoreWorkspaceLayout,
-      getLatestLayoutSnapshot: editor.getLayoutSnapshot
-    },
-    confirm: {
-      confirmUnsavedChanges: requestUnsavedChanges,
-      isDialogOpen: isAnyDialogOpen
-    },
-    ui: {
-      reportError: reportErrorBanner,
-      removeRecentWorkspace,
-      onEnterExplorerView: (reason) => {
-        setLeftSidebar((prev) =>
-          reason === 'startup'
-            ? { ...prev, activeView: 'explorer', isCollapsed: false }
-            : transitionWorkspaceSidebarToExplorer(prev)
-        )
-      }
-    }
-  }
-
-  useEffect(() => {
-    workspaceLifecycle.syncPersistenceState()
-  }, [activeWorkspaceRoot, editor.layoutSnapshot, treeState.expandedDirs, workspaceLifecycle])
-
-  const closeGuard = useMemo(
-    () => ({
-      getDirtySummary: editor.getDirtyCloseSummary,
-      saveDirtyBuffers: editor.ensureCloseBuffersSaved,
-      onBeforeShowDialog: closeStashDialog,
-      onBeforeApproveClose: workspaceLifecycle.flushWorkspaceState
-    }),
-    [
-      closeStashDialog,
-      editor.ensureCloseBuffersSaved,
-      editor.getDirtyCloseSummary,
-      workspaceLifecycle.flushWorkspaceState
-    ]
-  )
+  const closeGuard = session.closeGuard
 
   const { openWorkspaceFile, openConfigDocument } = editor
-  const { resetForWorkspaceSwitch } = editor.navigation
 
-  const virtualTabs = useVirtualTabRuntime({
-    gitApi: wikiApi.git,
-    openWorkspaceFile: editor.openWorkspaceFile,
-    getLayout: () => editor.getLayoutSnapshot().layout,
-    subscribeLayout: editor.subscribeLayout,
-    workspaceRootPath: activeWorkspaceRoot,
-    repoRoot: git.panelState.status?.repoRoot ?? null
-  })
-
-  gitCollaboratorsRef.current = {
-    editor,
-    refreshTree,
-    invalidateWorkingTree: virtualTabs.invalidateWorkingTree,
-    pruneStashes: virtualTabs.pruneStashes
-  }
-
-  useEffect(() => {
-    setGitWorkspaceRootPath(activeWorkspaceRoot)
-    resetForWorkspaceSwitch()
-  }, [activeWorkspaceRoot, resetForWorkspaceSwitch, setGitWorkspaceRootPath])
+  const virtualTabs = useMemo(
+    () => ({
+      diffsByKey: virtualTabsSnapshot.diffsByKey,
+      snapshotsByKey: virtualTabsSnapshot.snapshotsByKey,
+      openDiffTargetFile: session.virtualTabs.openDiffTargetFile,
+      openSnapshotTargetFile: session.virtualTabs.openSnapshotTargetFile
+    }),
+    [session.virtualTabs, virtualTabsSnapshot.diffsByKey, virtualTabsSnapshot.snapshotsByKey]
+  )
 
   const handleOpenFile = useCallback(
     (entry: WorkspaceEntry): void => {
