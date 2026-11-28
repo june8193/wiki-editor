@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 뷰포트 크기 추적(비양수 값 무시), 동적 상한 계산, 픽셀/비율 클램핑이 단일 범위 **모듈**로 통합된다.
 - [ ] 포인터 드래그 세션(커서 잠금·`blur` 해제), 방향키 스텝 조절, 더블클릭 기본값 복원, `role="separator"` ARIA 속성을 일괄 제공하는 단일 깊은 리사이즈 구분선 **모듈**이 구현된다.
