@@ -6,7 +6,7 @@
 
 **Blocked by:** 01-unified-viewport-bounds-and-separator-module
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] **사이드바 리사이저**, **터미널 리사이저**, **섹션 리사이저**, **분할 구분선**, **Diff 뷰어** 좌우 분할이 모두 통합 리사이즈 구분선 **모듈**을 사용한다.
 - [ ] **분할 구분선**과 **Diff 뷰어**의 중복 `window` 마우스 리스너 및 10줄짜리 단일 호출처 훅 등 불필요한 마이크로 **모듈**과 중복 단위 테스트가 제거된다.
