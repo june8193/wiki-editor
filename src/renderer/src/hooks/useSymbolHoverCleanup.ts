@@ -14,6 +14,20 @@ import {
 } from '../editor/symbolHoverDom'
 import { isFindReferencesShortcut, isSymbolModifierPressed } from '../editor/symbolNavigation'
 
+export interface LineInteractionProps {
+  onMouseMove?: (event: ReactMouseEvent<HTMLElement>) => void
+  onMouseLeave?: () => void
+  onClick?: (event: ReactMouseEvent<HTMLElement>) => void
+  onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void
+}
+
+export type GetLineInteractionProps = (
+  lineText: string,
+  lineNumber: number | null,
+  side?: 'old' | 'new',
+  disabled?: boolean
+) => LineInteractionProps
+
 /**
  * Clears an active Ctrl/Cmd hover underline when the modifier key is released or the window loses focus.
  */
@@ -188,6 +202,26 @@ export function useLineSymbolHover({
     [isSymbolNavEnabled, onFindReferences]
   )
 
+  const getLineInteractionProps = useCallback<GetLineInteractionProps>(
+    (lineText, lineNumber, side, disabled = false) => {
+      if (lineNumber === null) {
+        return {}
+      }
+      if (disabled) {
+        return {
+          onMouseLeave: () => handleLineMouseLeave(lineNumber, side)
+        }
+      }
+      return {
+        onMouseMove: (event) => handleLineMouseMove(lineText, lineNumber, side, event),
+        onMouseLeave: () => handleLineMouseLeave(lineNumber, side),
+        onClick: (event) => handleLineClick(lineText, lineNumber, side, event),
+        onContextMenu: (event) => handleLineContextMenu(lineText, lineNumber, side, event)
+      }
+    },
+    [handleLineClick, handleLineContextMenu, handleLineMouseLeave, handleLineMouseMove]
+  )
+
   return {
     hoveredSymbol,
     clearHover,
@@ -195,6 +229,7 @@ export function useLineSymbolHover({
     handleLineMouseLeave,
     handleLineClick,
     handleLineContextMenu,
+    getLineInteractionProps,
     handleViewerKeyDown
   }
 }

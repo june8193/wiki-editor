@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CompiledSearchMatcher } from '@shared/search'
 import type { GitBlobSnapshot, GitBlobSnapshotRequest } from '@shared/symbol'
-import type { CodeParser } from '../editor/codeBlockHighlight'
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
   type DocumentFindCriteria,
@@ -13,17 +12,12 @@ import {
   scrollActiveViewerMatchIntoView
 } from '../editor/paneFindSession'
 import {
-  type FindHighlightSpan,
-  renderSyntaxLineWithHover,
+  renderCodeViewerLine,
   type SymbolNavigateRequest
 } from '../editor/symbolHoverDom'
+import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
 import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSession'
 import { useLineSymbolHover } from '../hooks/useSymbolHoverCleanup'
-import {
-  getDiffLineSyntaxSpans,
-  loadDiffLanguageParser,
-  resolveDiffLanguageParserSync
-} from '../utils/diffSyntaxHighlight'
 import { DocumentFindBar } from './DocumentFindBar'
 
 export type SnapshotContentState =
@@ -75,34 +69,7 @@ function SnapshotViewerInner({
   const displayRef = request.scope.displayRef
   const canOpenLocalFile = loadedSnapshot?.existsInWorkspace === true
 
-  const syncParserResolution = useMemo(
-    () => resolveDiffLanguageParserSync(request.path),
-    [request.path]
-  )
-  const [loadedParserState, setLoadedParserState] = useState<{
-    path: string
-    parser: CodeParser | null
-  }>({ path: '', parser: null })
-
-  useEffect(() => {
-    if (!syncParserResolution.needsAsyncLoad) {
-      return
-    }
-    let cancelled = false
-    const targetPath = request.path
-    void loadDiffLanguageParser(targetPath).then((parser) => {
-      if (!cancelled) {
-        setLoadedParserState({ path: targetPath, parser })
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [request.path, syncParserResolution.needsAsyncLoad])
-
-  const activeSyntaxParser =
-    syncParserResolution.parser ??
-    (loadedParserState.path === request.path ? loadedParserState.parser : null)
+  const activeSyntaxParser = useCodeLanguageParser(request.path)
 
   const lines = useMemo(() => {
     if (!loadedSnapshot || loadedSnapshot.isBinary) {
@@ -177,10 +144,7 @@ function SnapshotViewerInner({
   const {
     hoveredSymbol,
     clearHover,
-    handleLineMouseMove,
-    handleLineMouseLeave,
-    handleLineClick,
-    handleLineContextMenu,
+    getLineInteractionProps,
     handleViewerKeyDown
   } = useLineSymbolHover({
     isSymbolNavEnabled,
@@ -278,16 +242,7 @@ function SnapshotViewerInner({
               <tbody>
                 {lines.map((lineText, idx) => {
                   const lineNumber = idx + 1
-                  const syntaxSpans = getDiffLineSyntaxSpans(
-                    lineText,
-                    request.path,
-                    activeSyntaxParser
-                  )
                   const isHighlighted = highlightedLine === lineNumber
-                  const hoverRange =
-                    hoveredSymbol && hoveredSymbol.lineNumber === lineNumber
-                      ? { columnStart: hoveredSymbol.columnStart, columnEnd: hoveredSymbol.columnEnd }
-                      : null
                   const lineFindHighlights = findHighlightsByLine.get(lineNumber)
                   return (
                     <tr
@@ -298,22 +253,16 @@ function SnapshotViewerInner({
                       <td className="snapshot-line-gutter">{lineNumber}</td>
                       <td
                         className="snapshot-line-code"
-                        onMouseMove={(event) =>
-                          handleLineMouseMove(lineText, lineNumber, undefined, event)
-                        }
-                        onMouseLeave={() => handleLineMouseLeave(lineNumber)}
-                        onClick={(event) => handleLineClick(lineText, lineNumber, undefined, event)}
-                        onContextMenu={(event) =>
-                          handleLineContextMenu(lineText, lineNumber, undefined, event)
-                        }
+                        {...getLineInteractionProps(lineText, lineNumber)}
                       >
-                        {renderSyntaxLineWithHover(
+                        {renderCodeViewerLine({
                           lineText,
-                          syntaxSpans,
-                          hoverRange,
-                          undefined,
-                          lineFindHighlights
-                        )}
+                          filePath: request.path,
+                          syntaxParser: activeSyntaxParser,
+                          lineNumber,
+                          hoveredSymbol,
+                          findHighlights: lineFindHighlights
+                        })}
                       </td>
                     </tr>
                   )

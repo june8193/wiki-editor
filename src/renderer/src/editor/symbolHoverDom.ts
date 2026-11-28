@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react'
 import type { SymbolIdentifierToken } from '@shared/symbol'
-import type { CodeBlockHighlightSpan } from './codeBlockHighlight'
+import { getDiffLineSyntaxSpans } from '../utils/diffSyntaxHighlight'
+import type { CodeBlockHighlightSpan, CodeParser } from './codeBlockHighlight'
 import { extractIdentifierAtPosition } from './codeSymbolExtractor'
 
 export interface HoveredSymbolRange {
@@ -92,6 +93,68 @@ export interface FindHighlightSpan {
   from: number
   to: number
   isActive: boolean
+}
+
+export interface RenderCodeViewerLineOptions {
+  lineText: string
+  filePath: string
+  syntaxParser: CodeParser | null
+  lineNumber: number | null
+  side?: 'old' | 'new'
+  hoveredSymbol: HoveredSymbolRange | null
+  wordHighlights?: readonly { from: number; to: number }[]
+  findHighlights?: readonly FindHighlightSpan[]
+  enableSyntaxHighlight?: boolean
+}
+
+/**
+ * Returns the column range to underline when `hoveredSymbol` matches the given line and side.
+ */
+export function getLineHoverRange(
+  hoveredSymbol: HoveredSymbolRange | null,
+  lineNumber: number | null,
+  side?: 'old' | 'new'
+): { columnStart: number; columnEnd: number } | null {
+  if (
+    lineNumber === null ||
+    !hoveredSymbol ||
+    hoveredSymbol.lineNumber !== lineNumber ||
+    hoveredSymbol.side !== side
+  ) {
+    return null
+  }
+  return {
+    columnStart: hoveredSymbol.columnStart,
+    columnEnd: hoveredSymbol.columnEnd
+  }
+}
+
+/**
+ * Renders a code viewer line combining syntax highlighting, symbol hover underline,
+ * word-diff highlights, and find-match highlights.
+ */
+export function renderCodeViewerLine({
+  lineText,
+  filePath,
+  syntaxParser,
+  lineNumber,
+  side,
+  hoveredSymbol,
+  wordHighlights,
+  findHighlights,
+  enableSyntaxHighlight = true
+}: RenderCodeViewerLineOptions): ReactNode {
+  const syntaxSpans = enableSyntaxHighlight
+    ? getDiffLineSyntaxSpans(lineText, filePath, syntaxParser)
+    : undefined
+  const hoverRange = getLineHoverRange(hoveredSymbol, lineNumber, side)
+  return renderSyntaxLineWithHover(
+    lineText,
+    syntaxSpans,
+    hoverRange,
+    wordHighlights,
+    findHighlights
+  )
 }
 
 /**

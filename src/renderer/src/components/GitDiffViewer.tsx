@@ -25,7 +25,8 @@ import {
 import {
   type FindHighlightSpan,
   type HoveredSymbolRange,
-  renderSyntaxLineWithHover,
+  renderCodeViewerLine,
+  type RenderCodeViewerLineOptions,
   type SymbolNavigateRequest
 } from '../editor/symbolHoverDom'
 import { isSymbolModifierPressed } from '../editor/symbolNavigation'
@@ -37,11 +38,7 @@ import {
   getDiffSplitRatioBounds
 } from '../utils/diffSplitRatio'
 import { SPLITTER_KEYBOARD_STEP } from './SplitSplitter'
-import {
-  getDiffLineSyntaxSpans,
-  loadDiffLanguageParser,
-  resolveDiffLanguageParserSync
-} from '../utils/diffSyntaxHighlight'
+import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
 import {
   formatGitDiffTabKey,
   formatGitFileLabel,
@@ -49,7 +46,11 @@ import {
   getGitFileBadgeModifier
 } from '../utils/gitFilePresentation'
 import { useDiffVirtualScroll } from '../hooks/useDiffVirtualScroll'
-import { useLineSymbolHover } from '../hooks/useSymbolHoverCleanup'
+import {
+  type GetLineInteractionProps,
+  type LineInteractionProps,
+  useLineSymbolHover
+} from '../hooks/useSymbolHoverCleanup'
 import {
   buildInlineDiffRows,
   buildSideBySideDiffRows,
@@ -112,46 +113,20 @@ const DIFF_ROW_TYPE_CLASS: Record<UnifiedDiffSideCell['type'], string> = {
 
 function DiffCodeContent({
   marker,
-  content,
-  wordHighlights,
-  findHighlights,
-  syntaxSpans,
-  hoverRange,
-  onMouseMove,
-  onMouseLeave,
-  onClick,
-  onContextMenu
+  line,
+  interactionProps
 }: {
   marker: string
-  content: string
-  wordHighlights?: DiffTextRange[]
-  findHighlights?: readonly FindHighlightSpan[]
-  syntaxSpans?: CodeBlockHighlightSpan[]
-  hoverRange?: { columnStart: number; columnEnd: number } | null
-  onMouseMove?: (event: React.MouseEvent<HTMLSpanElement>) => void
-  onMouseLeave?: () => void
-  onClick?: (event: React.MouseEvent<HTMLSpanElement>) => void
-  onContextMenu?: (event: React.MouseEvent<HTMLSpanElement>) => void
+  line: RenderCodeViewerLineOptions
+  interactionProps?: LineInteractionProps
 }) {
   return (
     <>
       <span className="git-diff-marker" aria-hidden="true">
         {marker}
       </span>
-      <span
-        className="git-diff-line-text"
-        onMouseMove={onMouseMove}
-        onMouseLeave={onMouseLeave}
-        onClick={onClick}
-        onContextMenu={onContextMenu}
-      >
-        {renderSyntaxLineWithHover(
-          content,
-          syntaxSpans,
-          hoverRange ?? null,
-          wordHighlights,
-          findHighlights
-        )}
+      <span className="git-diff-line-text" {...interactionProps}>
+        {renderCodeViewerLine(line)}
       </span>
     </>
   )
@@ -164,10 +139,7 @@ function SideCell({
   syntaxParser,
   hoveredSymbol,
   findHighlights,
-  onLineMouseMove,
-  onLineMouseLeave,
-  onLineClick,
-  onLineContextMenu
+  getLineInteractionProps
 }: {
   cell: UnifiedDiffSideCell | null
   side: 'old' | 'new'
@@ -175,25 +147,7 @@ function SideCell({
   syntaxParser: CodeParser | null
   hoveredSymbol: HoveredSymbolRange | null
   findHighlights?: readonly FindHighlightSpan[]
-  onLineMouseMove?: (
-    lineText: string,
-    lineNumber: number,
-    side: 'old' | 'new',
-    event: React.MouseEvent<HTMLSpanElement>
-  ) => void
-  onLineMouseLeave?: (lineNumber: number, side: 'old' | 'new') => void
-  onLineClick?: (
-    lineText: string,
-    lineNumber: number,
-    side: 'old' | 'new',
-    event: React.MouseEvent<HTMLSpanElement>
-  ) => void
-  onLineContextMenu?: (
-    lineText: string,
-    lineNumber: number,
-    side: 'old' | 'new',
-    event: React.MouseEvent<HTMLSpanElement>
-  ) => void
+  getLineInteractionProps: GetLineInteractionProps
 }) {
   if (!cell) {
     return (
@@ -205,16 +159,7 @@ function SideCell({
   }
 
   const lineClass = DIFF_ROW_TYPE_CLASS[cell.type]
-  const syntaxSpans =
-    cell.type === 'note' ? undefined : getDiffLineSyntaxSpans(cell.content, filePath, syntaxParser)
   const lineNumber = cell.lineNumber
-  const hoverRange =
-    lineNumber !== null &&
-    hoveredSymbol &&
-    hoveredSymbol.lineNumber === lineNumber &&
-    hoveredSymbol.side === side
-      ? { columnStart: hoveredSymbol.columnStart, columnEnd: hoveredSymbol.columnEnd }
-      : null
 
   return (
     <>
@@ -224,31 +169,23 @@ function SideCell({
       <td className={`git-diff-code${lineClass} is-${side}`}>
         <DiffCodeContent
           marker={cell.marker}
-          content={cell.content}
-          wordHighlights={cell.wordHighlights}
-          findHighlights={findHighlights}
-          syntaxSpans={syntaxSpans}
-          hoverRange={hoverRange}
-          onMouseMove={
-            lineNumber !== null && cell.type !== 'note' && onLineMouseMove
-              ? (event) => onLineMouseMove(cell.content, lineNumber, side, event)
-              : undefined
-          }
-          onMouseLeave={
-            lineNumber !== null && onLineMouseLeave
-              ? () => onLineMouseLeave(lineNumber, side)
-              : undefined
-          }
-          onClick={
-            lineNumber !== null && cell.type !== 'note' && onLineClick
-              ? (event) => onLineClick(cell.content, lineNumber, side, event)
-              : undefined
-          }
-          onContextMenu={
-            lineNumber !== null && cell.type !== 'note' && onLineContextMenu
-              ? (event) => onLineContextMenu(cell.content, lineNumber, side, event)
-              : undefined
-          }
+          line={{
+            lineText: cell.content,
+            filePath,
+            syntaxParser,
+            lineNumber,
+            side,
+            hoveredSymbol,
+            wordHighlights: cell.wordHighlights,
+            findHighlights,
+            enableSyntaxHighlight: cell.type !== 'note'
+          }}
+          interactionProps={getLineInteractionProps(
+            cell.content,
+            lineNumber,
+            side,
+            cell.type === 'note'
+          )}
         />
       </td>
     </>
@@ -414,35 +351,7 @@ function GitDiffViewerInner({
   const contextLabel = getGitDiffContextLabel(request)
   const canOpenFile = loadedDiff?.existsInWorkspace === true && displayFile.status !== 'D'
 
-  const syncParserResolution = useMemo(
-    () => resolveDiffLanguageParserSync(displayFile.path),
-    [displayFile.path]
-  )
-
-  const [loadedParserState, setLoadedParserState] = useState<{
-    path: string
-    parser: CodeParser | null
-  }>({ path: '', parser: null })
-
-  useEffect(() => {
-    if (!syncParserResolution.needsAsyncLoad) {
-      return
-    }
-    let cancelled = false
-    const targetPath = displayFile.path
-    void loadDiffLanguageParser(targetPath).then((parser) => {
-      if (!cancelled) {
-        setLoadedParserState({ path: targetPath, parser })
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [displayFile.path, syncParserResolution.needsAsyncLoad])
-
-  const activeSyntaxParser =
-    syncParserResolution.parser ??
-    (loadedParserState.path === displayFile.path ? loadedParserState.parser : null)
+  const activeSyntaxParser = useCodeLanguageParser(displayFile.path)
 
   const parsed = useMemo(
     () => (loadedDiff && !loadedDiff.isBinary ? parseUnifiedDiff(loadedDiff.rawPatch) : null),
@@ -479,10 +388,7 @@ function GitDiffViewerInner({
   const {
     hoveredSymbol,
     clearHover,
-    handleLineMouseMove,
-    handleLineMouseLeave,
-    handleLineClick,
-    handleLineContextMenu,
+    getLineInteractionProps,
     handleViewerKeyDown
   } = useLineSymbolHover({
     isSymbolNavEnabled,
@@ -833,10 +739,7 @@ function GitDiffViewerInner({
                             syntaxParser={activeSyntaxParser}
                             hoveredSymbol={hoveredSymbol}
                             findHighlights={findHighlightsByCell.get(`${idx}:old`)}
-                            onLineMouseMove={handleLineMouseMove}
-                            onLineMouseLeave={handleLineMouseLeave}
-                            onLineClick={handleLineClick}
-                            onLineContextMenu={handleLineContextMenu}
+                            getLineInteractionProps={getLineInteractionProps}
                           />
                           <SideCell
                             cell={row.newCell}
@@ -845,10 +748,7 @@ function GitDiffViewerInner({
                             syntaxParser={activeSyntaxParser}
                             hoveredSymbol={hoveredSymbol}
                             findHighlights={findHighlightsByCell.get(`${idx}:new`)}
-                            onLineMouseMove={handleLineMouseMove}
-                            onLineMouseLeave={handleLineMouseLeave}
-                            onLineClick={handleLineClick}
-                            onLineContextMenu={handleLineContextMenu}
+                            getLineInteractionProps={getLineInteractionProps}
                           />
                         </tr>
                       )
@@ -886,16 +786,6 @@ function GitDiffViewerInner({
                       const inlineSide: 'old' | 'new' = row.lineType === 'delete' ? 'old' : 'new'
                       const inlineLineNumber =
                         inlineSide === 'old' ? row.oldLineNumber : row.newLineNumber
-                      const inlineHoverRange =
-                        inlineLineNumber !== null &&
-                        hoveredSymbol &&
-                        hoveredSymbol.lineNumber === inlineLineNumber &&
-                        hoveredSymbol.side === inlineSide
-                          ? {
-                              columnStart: hoveredSymbol.columnStart,
-                              columnEnd: hoveredSymbol.columnEnd
-                            }
-                          : null
                       return (
                         <tr
                           key={`row-${idx}`}
@@ -907,57 +797,23 @@ function GitDiffViewerInner({
                           <td className="git-diff-code">
                             <DiffCodeContent
                               marker={row.marker}
-                              content={row.content}
-                              wordHighlights={row.wordHighlights}
-                              findHighlights={findHighlightsByCell.get(`${idx}:${inlineSide}`)}
-                              syntaxSpans={
+                              line={{
+                                lineText: row.content,
+                                filePath: displayFile.path,
+                                syntaxParser: activeSyntaxParser,
+                                lineNumber: inlineLineNumber,
+                                side: inlineSide,
+                                hoveredSymbol,
+                                wordHighlights: row.wordHighlights,
+                                findHighlights: findHighlightsByCell.get(`${idx}:${inlineSide}`),
+                                enableSyntaxHighlight: row.lineType !== 'note'
+                              }}
+                              interactionProps={getLineInteractionProps(
+                                row.content,
+                                inlineLineNumber,
+                                inlineSide,
                                 row.lineType === 'note'
-                                  ? undefined
-                                  : getDiffLineSyntaxSpans(
-                                      row.content,
-                                      displayFile.path,
-                                      activeSyntaxParser
-                                    )
-                              }
-                              hoverRange={inlineHoverRange}
-                              onMouseMove={
-                                inlineLineNumber !== null && row.lineType !== 'note'
-                                  ? (event) =>
-                                      handleLineMouseMove(
-                                        row.content,
-                                        inlineLineNumber,
-                                        inlineSide,
-                                        event
-                                      )
-                                  : undefined
-                              }
-                              onMouseLeave={
-                                inlineLineNumber !== null
-                                  ? () => handleLineMouseLeave(inlineLineNumber, inlineSide)
-                                  : undefined
-                              }
-                              onClick={
-                                inlineLineNumber !== null && row.lineType !== 'note'
-                                  ? (event) =>
-                                      handleLineClick(
-                                        row.content,
-                                        inlineLineNumber,
-                                        inlineSide,
-                                        event
-                                      )
-                                  : undefined
-                              }
-                              onContextMenu={
-                                inlineLineNumber !== null && row.lineType !== 'note'
-                                  ? (event) =>
-                                      handleLineContextMenu(
-                                        row.content,
-                                        inlineLineNumber,
-                                        inlineSide,
-                                        event
-                                      )
-                                  : undefined
-                              }
+                              )}
                             />
                           </td>
                         </tr>
