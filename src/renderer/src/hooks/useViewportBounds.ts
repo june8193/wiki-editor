@@ -1,4 +1,4 @@
-import { useMemo, useRef, useSyncExternalStore } from 'react'
+import { useRef, useSyncExternalStore } from 'react'
 
 export const DEFAULT_VIEWPORT_WIDTH = 1024
 export const DEFAULT_VIEWPORT_HEIGHT = 768
@@ -124,22 +124,4 @@ export function useViewportSize(fallback?: Partial<ViewportSize>): ViewportSize 
     }
     return snapshotRef.current
   })
-}
-
-/**
- * Tracks a window axis (`'width'` or `'height'`) and derives dynamic `RangeBounds` from it.
- */
-export function useDynamicViewportBounds(
-  axis: 'width' | 'height',
-  spec: DynamicBoundsSpec,
-  fallbackViewportSize?: number
-): RangeBounds {
-  const size = useViewportSize(
-    axis === 'width' ? { width: fallbackViewportSize } : { height: fallbackViewportSize }
-  )
-  const axisSize = axis === 'width' ? size.width : size.height
-  return useMemo(
-    () => computeDynamicBounds(axisSize, spec),
-    [axisSize, spec.min, spec.maxCap, spec.viewportRatio, spec.defaultValue, spec.floorMax]
-  )
 }

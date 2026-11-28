@@ -6,7 +6,6 @@ import {
   computeDynamicBounds,
   stepBoundedValue,
   toAriaPercent,
-  useDynamicViewportBounds,
   useViewportSize
 } from './useViewportBounds'
 
@@ -123,28 +122,5 @@ describe('useViewportBounds', () => {
     expect(stepBoundedValue(0.2, -0.05, ratioBounds, 3)).toBe(0.2)
     expect(toAriaPercent(0.354, ratioBounds)).toBe(35)
     expect(toAriaPercent(0.95, ratioBounds)).toBe(80)
-  })
-
-  it('provides live dynamic viewport bounds via useDynamicViewportBounds', () => {
-    setWindowSize(1024, 800)
-
-    function Harness() {
-      const bounds = useDynamicViewportBounds('width', {
-        min: 180,
-        maxCap: 600,
-        viewportRatio: 0.5,
-        defaultValue: 260
-      })
-      return <div data-testid="bounds">{`${bounds.min}:${bounds.max}:${bounds.defaultValue}`}</div>
-    }
-
-    render(<Harness />)
-    expect(screen.getByTestId('bounds')).toHaveTextContent('180:512:260')
-
-    act(() => {
-      setWindowSize(1400, 800)
-      window.dispatchEvent(new Event('resize'))
-    })
-    expect(screen.getByTestId('bounds')).toHaveTextContent('180:600:260')
   })
 })

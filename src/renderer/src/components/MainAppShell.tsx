@@ -25,17 +25,16 @@ import {
 } from '../hooks/useMainWorkspaceLifecycle'
 import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
-import { useWindowHeight } from '../hooks/useWindowHeight'
 import { useWindowTitle } from '../hooks/useWindowTitle'
-import { useWindowWidth } from '../hooks/useWindowWidth'
+import {
+  clampToBounds,
+  computeDynamicBounds,
+  useViewportSize,
+  type DynamicBoundsSpec
+} from '../hooks/useViewportBounds'
 import { useTerminalSession } from '../hooks/useTerminalSession'
 import { useWorkspaceSearch } from '../hooks/useWorkspaceSearch'
 import { useWorkspaceTree } from '../hooks/useWorkspaceTree'
-import {
-  clampSidebarWidth,
-  getLeftSidebarWidthBounds,
-  LEFT_SIDEBAR_DEFAULT_WIDTH
-} from '../utils/sidebarWidth'
 import {
   isNewTerminalShortcut,
   isTerminalToggleShortcut
@@ -60,11 +59,19 @@ import manualMarkdown from '../../../../docs/manual.md?raw'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { SearchSidebarPanel } from './SearchSidebarPanel'
 import { SettingsPanel } from './SettingsPanel'
-import { SidebarResizer } from './SidebarResizer'
+import { ResizableSeparator } from './ResizableSeparator'
 import { TerminalPanel } from './TerminalPanel'
 import { TitleBar, type TitleBarMenuGroup } from './TitleBar'
 import { WorkspaceView } from './WorkspaceView'
 import { toErrorMessage } from '@shared/errors'
+
+const LEFT_SIDEBAR_DEFAULT_WIDTH = 260
+const LEFT_SIDEBAR_BOUNDS_SPEC: DynamicBoundsSpec = {
+  min: 180,
+  maxCap: 600,
+  viewportRatio: 0.5,
+  defaultValue: LEFT_SIDEBAR_DEFAULT_WIDTH
+}
 
 interface LeftSidebarState {
   activeView: LeftSidebarView
@@ -195,10 +202,12 @@ export function MainAppShell() {
 
   refreshConfigDocRef.current = editor.refreshCleanConfig
 
-  const windowWidth = useWindowWidth()
-  const windowHeight = useWindowHeight()
-  const leftSidebarBounds = getLeftSidebarWidthBounds(windowWidth)
-  const leftSidebarWidth = clampSidebarWidth(leftSidebar.width, leftSidebarBounds)
+  const { width: windowWidth, height: windowHeight } = useViewportSize()
+  const leftSidebarBounds = useMemo(
+    () => computeDynamicBounds(windowWidth, LEFT_SIDEBAR_BOUNDS_SPEC),
+    [windowWidth]
+  )
+  const leftSidebarWidth = clampToBounds(leftSidebar.width, leftSidebarBounds)
 
   useEffect(() => {
     setLeftSidebar((prev) =>
@@ -762,12 +771,16 @@ export function MainAppShell() {
               />
             )}
           </aside>
-          <SidebarResizer
-            edge="right"
-            width={leftSidebarWidth}
+          <ResizableSeparator
+            orientation="vertical"
+            mode="pixel"
+            direction={1}
+            value={leftSidebarWidth}
             bounds={leftSidebarBounds}
             ariaLabel="왼쪽 사이드바 너비 조절"
-            onResize={handleResizeLeftSidebar}
+            bodyClassName="is-resizing-sidebar"
+            className="sidebar-resizer is-right"
+            onChange={handleResizeLeftSidebar}
           />
         </>
       )}

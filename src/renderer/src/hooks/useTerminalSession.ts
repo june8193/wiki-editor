@@ -8,10 +8,19 @@ import {
 } from '@shared/terminal'
 import type { TerminalTabState } from '../components/TerminalPanel'
 import {
-  clampTerminalHeight,
-  getTerminalHeightBounds,
-  TERMINAL_DEFAULT_HEIGHT
-} from '../utils/terminalHeight'
+  clampToBounds,
+  computeDynamicBounds,
+  type DynamicBoundsSpec
+} from './useViewportBounds'
+
+const TERMINAL_DEFAULT_HEIGHT = 240
+const TERMINAL_HEIGHT_BOUNDS_SPEC: DynamicBoundsSpec = {
+  min: 120,
+  maxCap: 640,
+  viewportRatio: 0.7,
+  defaultValue: TERMINAL_DEFAULT_HEIGHT,
+  floorMax: true
+}
 
 export interface UseTerminalSessionOptions {
   wikiApi: WikiApi
@@ -30,7 +39,10 @@ export function useTerminalSession({
   windowHeight,
   defaultTerminalProfile = null
 }: UseTerminalSessionOptions) {
-  const heightBounds = useMemo(() => getTerminalHeightBounds(windowHeight), [windowHeight])
+  const heightBounds = useMemo(
+    () => computeDynamicBounds(windowHeight, TERMINAL_HEIGHT_BOUNDS_SPEC),
+    [windowHeight]
+  )
   const [isOpen, setIsOpen] = useState(false)
   const [tabs, setTabs] = useState<TerminalTabState[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
@@ -38,7 +50,7 @@ export function useTerminalSession({
   const [rawHeight, setRawHeight] = useState(TERMINAL_DEFAULT_HEIGHT)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  const height = clampTerminalHeight(rawHeight, heightBounds)
+  const height = clampToBounds(rawHeight, heightBounds, 0)
 
   const isOpenRef = useRef(isOpen)
   isOpenRef.current = isOpen
@@ -202,7 +214,7 @@ export function useTerminalSession({
 
   const resizePanel = useCallback(
     (nextHeight: number): void => {
-      setRawHeight(clampTerminalHeight(nextHeight, heightBounds))
+      setRawHeight(clampToBounds(nextHeight, heightBounds, 0))
     },
     [heightBounds]
   )

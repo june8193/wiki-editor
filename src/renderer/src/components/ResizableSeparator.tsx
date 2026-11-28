@@ -39,8 +39,6 @@ export interface ResizableSeparatorProps {
   containerRef?: RefObject<HTMLElement | null>
   /** Axis sign multiplier in 'pixel' mode (1 = standard, -1 = inverted like right sidebar / bottom terminal) */
   direction?: 1 | -1
-  /** Keyboard step size (defaults to 20 in pixel mode, 0.05 in ratio mode) */
-  keyboardStep?: number
   /** Decimal precision for clamping/rounding (e.g. 0 for integer px, 3 or 4 for ratio) */
   precision?: number
   /** Whether double-click resets to bounds.defaultValue (default: true) */
@@ -79,7 +77,6 @@ export function ResizableSeparator({
   style,
   containerRef,
   direction = 1,
-  keyboardStep,
   precision,
   allowReset = true,
   onChange
@@ -147,8 +144,7 @@ export function ResizableSeparator({
     event.preventDefault()
     event.stopPropagation()
 
-    const step =
-      keyboardStep ?? (mode === 'pixel' ? DEFAULT_PIXEL_KEYBOARD_STEP : DEFAULT_RATIO_KEYBOARD_STEP)
+    const step = mode === 'pixel' ? DEFAULT_PIXEL_KEYBOARD_STEP : DEFAULT_RATIO_KEYBOARD_STEP
     const effectiveDelta = step * keySign * (mode === 'pixel' ? direction : 1)
     onChange(stepBoundedValue(value, effectiveDelta, bounds, precision))
   }

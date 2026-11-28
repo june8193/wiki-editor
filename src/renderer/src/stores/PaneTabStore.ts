@@ -30,6 +30,11 @@ export {
   normalizeSplitRatio,
   roundSplitRatio
 }
+export const SPLIT_RATIO_BOUNDS = {
+  min: MIN_SPLIT_RATIO,
+  max: MAX_SPLIT_RATIO,
+  defaultValue: DEFAULT_SPLIT_RATIO
+} as const
 export type { GitDiffViewMode }
 
 export interface DiffTabState {

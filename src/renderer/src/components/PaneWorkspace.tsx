@@ -12,6 +12,7 @@ import {
   canSplitWithTab,
   PaneId,
   PaneLayoutState,
+  SPLIT_RATIO_BOUNDS,
   SplitDirection
 } from '../stores/PaneTabStore'
 import {
@@ -25,7 +26,7 @@ import type { GitDiffContentState, GitDiffNavigationProps } from './GitDiffViewe
 import type { PaneInteractionActions } from './PaneTabBar'
 import { PaneView } from './PaneView'
 import type { SnapshotContentState } from './SnapshotViewer'
-import { SplitSplitter } from './SplitSplitter'
+import { ResizableSeparator } from './ResizableSeparator'
 
 export interface PaneWorkspaceProps {
   layout: PaneLayoutState
@@ -210,12 +211,18 @@ export function PaneWorkspace({
 
       {layout.splitMode !== 'single' && (
         <>
-          <SplitSplitter
+          <ResizableSeparator
+            orientation={layout.splitMode === 'horizontal' ? 'vertical' : 'horizontal'}
+            mode="ratio"
+            value={layout.splitRatio}
+            bounds={SPLIT_RATIO_BOUNDS}
+            precision={4}
             containerRef={containerRef}
-            direction={layout.splitMode}
-            ratio={layout.splitRatio}
             ariaLabel="화면 분할 크기 조절"
-            onChangeRatio={onSetSplitRatio}
+            bodyClassName="is-resizing-split"
+            className={`split-divider is-${layout.splitMode}`}
+            allowReset={false}
+            onChange={onSetSplitRatio}
           />
 
           <PaneView

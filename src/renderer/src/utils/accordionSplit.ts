@@ -2,6 +2,11 @@ export const ACCORDION_MIN_TOP_RATIO = 0.2
 export const ACCORDION_MAX_TOP_RATIO = 0.8
 export const ACCORDION_RATIO_STEP = 0.05
 export const ACCORDION_RESET_RATIO = 0.5
+export const ACCORDION_SPLIT_BOUNDS = {
+  min: ACCORDION_MIN_TOP_RATIO,
+  max: ACCORDION_MAX_TOP_RATIO,
+  defaultValue: ACCORDION_RESET_RATIO
+} as const
 
 export interface TwoSectionSplitState {
   isTopCollapsed: boolean

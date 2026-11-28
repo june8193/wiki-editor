@@ -1,12 +1,16 @@
 import { memo, useRef } from 'react'
 import type { SidebarDocumentContext } from '../editor/editorModes'
-import { computeTwoSectionLayout, type TwoSectionSplitState } from '../utils/accordionSplit'
+import {
+  ACCORDION_SPLIT_BOUNDS,
+  computeTwoSectionLayout,
+  type TwoSectionSplitState
+} from '../utils/accordionSplit'
 import { DocumentOutlinePanel, type DocumentOutlinePanelProps } from './DocumentOutlinePanel'
 import {
   DocumentPropertiesSection,
   type DocumentPropertiesSectionProps
 } from './DocumentPropertiesSection'
-import { HorizontalSectionResizer } from './HorizontalSectionResizer'
+import { ResizableSeparator } from './ResizableSeparator'
 import {
   IDLE_REFERENCES_STATE,
   isCodeReferencesDocument,
@@ -65,13 +69,17 @@ export const RightSidebarPanel = memo(function RightSidebarPanel({
       />
 
       {layout.showResizer && (
-        <HorizontalSectionResizer
-          ratio={splitState.topHeightRatio}
-          fallbackRatio={RIGHT_SIDEBAR_DEFAULT_OUTLINE_RATIO}
+        <ResizableSeparator
+          orientation="horizontal"
+          mode="ratio"
+          value={splitState.topHeightRatio}
+          bounds={ACCORDION_SPLIT_BOUNDS}
+          precision={3}
           containerRef={splitContainerRef}
           ariaLabel="우측 사이드바 섹션 높이 조절"
           bodyClassName="is-resizing-right-sections"
-          onResizeRatio={onResizeOutlineRatio}
+          className="section-resizer"
+          onChange={onResizeOutlineRatio}
         />
       )}
 

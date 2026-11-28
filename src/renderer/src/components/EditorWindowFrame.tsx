@@ -26,11 +26,7 @@ import {
   updateTopSectionRatio
 } from '../utils/accordionSplit'
 import { formatGitDiffTabKey, getGitFileBaseName } from '../utils/gitFilePresentation'
-import {
-  clampSidebarWidth,
-  RIGHT_SIDEBAR_DEFAULT_WIDTH,
-  RIGHT_SIDEBAR_WIDTH_BOUNDS
-} from '../utils/sidebarWidth'
+import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FrontmatterSchemaModal } from './FrontmatterSchemaModal'
 import type { GitDiffContentState, GitDiffNavigationProps } from './GitDiffViewer'
@@ -41,13 +37,19 @@ import {
   RIGHT_SIDEBAR_DEFAULT_OUTLINE_RATIO,
   RightSidebarPanel
 } from './RightSidebarPanel'
-import { SidebarResizer } from './SidebarResizer'
+import { ResizableSeparator } from './ResizableSeparator'
 import { SymbolCandidatePopover } from './SymbolCandidatePopover'
 import { SymbolContextMenu } from './SymbolContextMenu'
 import { SymbolSearchPalette } from './SymbolSearchPalette'
 import { isEventOutsideShell, isSymbolSearchShortcut } from '../utils/workspaceSearch'
 
 const DEFAULT_IMAGE_TRANSFER_CONTEXT: ImageTransferContextValue = {}
+const RIGHT_SIDEBAR_DEFAULT_WIDTH = 240
+const RIGHT_SIDEBAR_WIDTH_BOUNDS: RangeBounds = {
+  min: 180,
+  max: 500,
+  defaultValue: RIGHT_SIDEBAR_DEFAULT_WIDTH
+}
 
 interface RightSidebarState {
   isCollapsed: boolean
@@ -194,7 +196,7 @@ export function EditorWindowFrame({
   }, [])
 
   const handleResizeRightSidebar = useCallback((nextWidth: number): void => {
-    const clampedWidth = clampSidebarWidth(nextWidth, RIGHT_SIDEBAR_WIDTH_BOUNDS)
+    const clampedWidth = clampToBounds(nextWidth, RIGHT_SIDEBAR_WIDTH_BOUNDS)
     setRightSidebar((prev) =>
       prev.width === clampedWidth ? prev : { ...prev, width: clampedWidth }
     )
@@ -466,12 +468,16 @@ export function EditorWindowFrame({
 
         {!rightSidebar.isCollapsed ? (
           <>
-            <SidebarResizer
-              edge="left"
-              width={rightSidebar.width}
+            <ResizableSeparator
+              orientation="vertical"
+              mode="pixel"
+              direction={-1}
+              value={rightSidebar.width}
               bounds={RIGHT_SIDEBAR_WIDTH_BOUNDS}
               ariaLabel="우측 사이드바 너비 조절"
-              onResize={handleResizeRightSidebar}
+              bodyClassName="is-resizing-sidebar"
+              className="sidebar-resizer is-left"
+              onChange={handleResizeRightSidebar}
             />
             <aside
               className="right-sidebar"

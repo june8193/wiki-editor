@@ -32,13 +32,14 @@ import {
   EditorMode,
   normalizeSplitRatio,
   roundSplitRatio,
+  SPLIT_RATIO_BOUNDS,
   TabViewPatch
 } from '../stores/PaneTabStore'
 import { DocumentFindBar } from './DocumentFindBar'
 import { ImagePreview } from './ImagePreview'
 import { MarkdownPreview } from './MarkdownPreview'
 import { RawMarkdownEditor } from './RawMarkdownEditor'
-import { SplitSplitter } from './SplitSplitter'
+import { ResizableSeparator } from './ResizableSeparator'
 import { WysiwygMarkdownEditor } from './WysiwygMarkdownEditor'
 
 interface DocumentEditorProps {
@@ -500,13 +501,18 @@ export function DocumentEditor({
                 <div className="editor-split-region is-raw" style={{ flex: `${rawRatio} 1 0%` }}>
                   {rawEditorElement}
                 </div>
-                <SplitSplitter
+                <ResizableSeparator
+                  orientation="vertical"
+                  mode="ratio"
+                  value={rawRatio}
+                  bounds={SPLIT_RATIO_BOUNDS}
+                  precision={4}
                   containerRef={splitContainerRef}
-                  direction="horizontal"
-                  ratio={rawRatio}
                   ariaLabel="에디터 분할 크기 조절"
-                  onChangeRatio={handleSplitRatioChange}
+                  bodyClassName="is-resizing-split"
+                  className="split-divider is-horizontal"
                   allowReset
+                  onChange={handleSplitRatioChange}
                 />
                 <div className="editor-split-region is-preview" style={{ flex: `${previewRatio} 1 0%` }}>
                   <MarkdownPreview

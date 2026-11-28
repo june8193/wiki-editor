@@ -43,7 +43,8 @@ import { GitGraphHeaderActions, GitGraphSection } from './GitGraphSection'
 import { GitStashDialog } from './GitStashDialog'
 import { GitStashesHeaderActions, GitStashesSection } from './GitStashesSection'
 import { GitTreeContextMenu, useGitTreeContextMenu } from './GitTreeContextMenu'
-import { HorizontalSectionResizer } from './HorizontalSectionResizer'
+import { ResizableSeparator } from './ResizableSeparator'
+import { ACCORDION_SPLIT_BOUNDS } from '../utils/accordionSplit'
 import {
   type AccordionSectionClassNames,
   SidebarAccordionSection
@@ -779,12 +780,17 @@ export const GitSidebarPanel = memo(function GitSidebarPanel({
             </SidebarAccordionSection>
 
             {layout.showResizer && (
-              <HorizontalSectionResizer
-                ratio={splitState.changesHeightRatio}
+              <ResizableSeparator
+                orientation="horizontal"
+                mode="ratio"
+                value={splitState.changesHeightRatio}
+                bounds={ACCORDION_SPLIT_BOUNDS}
+                precision={3}
                 containerRef={splitContainerRef}
                 ariaLabel="Git 섹션 높이 조절"
                 bodyClassName="is-resizing-git-sections"
-                onResizeRatio={actions.resizeChangesRatio}
+                className="section-resizer"
+                onChange={actions.resizeChangesRatio}
               />
             )}
 

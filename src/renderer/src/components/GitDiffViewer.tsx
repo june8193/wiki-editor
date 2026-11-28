@@ -1,6 +1,5 @@
 import {
   memo,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -10,7 +9,12 @@ import {
 } from 'react'
 import type { GitDiffRequest, GitFileDiff } from '@shared/git'
 import type { CompiledSearchMatcher } from '@shared/search'
-import { DEFAULT_SPLIT_RATIO, roundSplitRatio } from '@shared/window'
+import {
+  DEFAULT_SPLIT_RATIO,
+  MAX_SPLIT_RATIO,
+  MIN_SPLIT_RATIO,
+  roundSplitRatio
+} from '@shared/window'
 import type { CodeBlockHighlightSpan, CodeParser } from '../editor/codeBlockHighlight'
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
@@ -31,13 +35,9 @@ import {
 } from '../editor/symbolHoverDom'
 import { isSymbolModifierPressed } from '../editor/symbolNavigation'
 import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSession'
+import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import type { GitDiffViewMode } from '../stores/PaneTabStore'
-import {
-  clampDiffSplitRatio,
-  getDiffSplitColumnWidths,
-  getDiffSplitRatioBounds
-} from '../utils/diffSplitRatio'
-import { SPLITTER_KEYBOARD_STEP } from './SplitSplitter'
+import { ResizableSeparator } from './ResizableSeparator'
 import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
 import {
   formatGitDiffTabKey,
@@ -303,6 +303,40 @@ function findDiffJumpRowIndex<TRow>(
   })
 }
 
+const DIFF_GUTTER_WIDTH_PX = 48
+const DIFF_MIN_CODE_WIDTH_PX = 60
+const DIFF_MIN_SIDE_WIDTH_PX = DIFF_GUTTER_WIDTH_PX + DIFF_MIN_CODE_WIDTH_PX
+
+function getDiffSplitRatioBounds(tableWidth?: number): RangeBounds {
+  if (typeof tableWidth !== 'number' || !Number.isFinite(tableWidth) || tableWidth <= 0) {
+    return { min: MIN_SPLIT_RATIO, max: MAX_SPLIT_RATIO, defaultValue: DEFAULT_SPLIT_RATIO }
+  }
+  if (tableWidth <= DIFF_MIN_SIDE_WIDTH_PX * 2) {
+    return { min: DEFAULT_SPLIT_RATIO, max: DEFAULT_SPLIT_RATIO, defaultValue: DEFAULT_SPLIT_RATIO }
+  }
+  const minSideRatio = DIFF_MIN_SIDE_WIDTH_PX / tableWidth
+  return {
+    min: Math.max(MIN_SPLIT_RATIO, minSideRatio),
+    max: Math.min(MAX_SPLIT_RATIO, 1 - minSideRatio),
+    defaultValue: DEFAULT_SPLIT_RATIO
+  }
+}
+
+function getDiffSplitColumnWidths(
+  ratio: number,
+  tableWidth?: number
+): { effectiveRatio: number; leftCodeWidth: string; rightCodeWidth: string } {
+  const bounds = getDiffSplitRatioBounds(tableWidth)
+  const effectiveRatio = clampToBounds(ratio, bounds, 4)
+  const leftPct = roundSplitRatio(effectiveRatio * 100)
+  const rightPct = roundSplitRatio((1 - effectiveRatio) * 100)
+  return {
+    effectiveRatio,
+    leftCodeWidth: `calc(${leftPct}% - ${DIFF_GUTTER_WIDTH_PX}px)`,
+    rightCodeWidth: `calc(${rightPct}% - ${DIFF_GUTTER_WIDTH_PX}px)`
+  }
+}
+
 function GitDiffViewerInner({
   request,
   viewMode,
@@ -323,7 +357,6 @@ function GitDiffViewerInner({
   const [uncontrolledSplitRatio, setUncontrolledSplitRatio] = useState(DEFAULT_SPLIT_RATIO)
   const [observedScrollElement, setObservedScrollElement] = useState<HTMLDivElement | null>(null)
   const [tableWidth, setTableWidth] = useState(0)
-  const [isResizing, setIsResizing] = useState(false)
   const scrollElementRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
 
@@ -337,8 +370,6 @@ function GitDiffViewerInner({
     },
     [splitRatio, onChangeSplitRatio]
   )
-  const handleChangeSplitRatioRef = useRef(handleChangeSplitRatio)
-  handleChangeSplitRatioRef.current = handleChangeSplitRatio
 
   const { effectiveRatio, leftCodeWidth, rightCodeWidth } = useMemo(
     () => getDiffSplitColumnWidths(activeSplitRatio, tableWidth),
@@ -471,53 +502,6 @@ function GitDiffViewerInner({
       observer.disconnect()
     }
   }, [observedScrollElement, viewMode])
-
-  useEffect(() => {
-    if (!isResizing) {
-      return
-    }
-
-    const handleMouseMove = (event: MouseEvent): void => {
-      const scrollEl = scrollElementRef.current
-      const tableEl = tableRef.current ?? scrollEl
-      if (!scrollEl || !tableEl) {
-        return
-      }
-      const rect = tableEl.getBoundingClientRect()
-      const width = scrollEl.clientWidth > 0 ? scrollEl.clientWidth : rect.width
-      if (width <= 0) {
-        return
-      }
-      const rawRatio = (event.clientX - rect.left) / width
-      handleChangeSplitRatioRef.current(clampDiffSplitRatio(rawRatio, width))
-    }
-
-    const handleDragEnd = (): void => {
-      setIsResizing(false)
-    }
-
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleDragEnd)
-    window.addEventListener('blur', handleDragEnd)
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleDragEnd)
-      window.removeEventListener('blur', handleDragEnd)
-    }
-  }, [isResizing])
-
-  const handleResizerKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      const delta = event.key === 'ArrowLeft' ? -SPLITTER_KEYBOARD_STEP : SPLITTER_KEYBOARD_STEP
-      handleChangeSplitRatio(clampDiffSplitRatio(effectiveRatio + delta, tableWidth))
-    },
-    [effectiveRatio, handleChangeSplitRatio, tableWidth]
-  )
 
   const computeDiffMatches = useCallback(
     (matcher: CompiledSearchMatcher): DiffFindMatch[] => {
@@ -824,27 +808,23 @@ function GitDiffViewerInner({
               )}
             </div>
             {viewMode === 'side-by-side' && (
-              <div
-                role="separator"
-                tabIndex={0}
-                aria-label="Diff 좌우 비교 비율 조절"
-                aria-orientation="vertical"
-                aria-valuemin={Math.round(splitBounds.min * 100)}
-                aria-valuemax={Math.round(splitBounds.max * 100)}
-                aria-valuenow={Math.round(effectiveRatio * 100)}
-                className={`git-diff-split-resizer${isResizing ? ' is-dragging' : ''}`}
+              <ResizableSeparator
+                orientation="vertical"
+                mode="ratio"
+                value={effectiveRatio}
+                bounds={splitBounds}
+                precision={4}
+                containerRef={tableRef}
+                ariaLabel="Diff 좌우 비교 비율 조절"
+                bodyClassName="is-resizing-diff-split"
+                className="git-diff-split-resizer"
                 style={{
                   left:
                     tableWidth > 0
                       ? `${effectiveRatio * tableWidth}px`
                       : `${roundSplitRatio(effectiveRatio * 100)}%`
                 }}
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  setIsResizing(true)
-                }}
-                onDoubleClick={() => handleChangeSplitRatio(DEFAULT_SPLIT_RATIO)}
-                onKeyDown={handleResizerKeyDown}
+                onChange={handleChangeSplitRatio}
               />
             )}
           </div>
