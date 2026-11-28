@@ -6,7 +6,7 @@
 
 **Blocked by:** 01-absorb-symbol-and-link-navigation
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] **편집기 영역**당 4개의 독립된 점프 요청(`scrollRequest`, `searchJumpRequest`, `diffJumpRequest`, `snapshotJumpRequest`)이 단일 판별 점프 타깃 상태로 통합된다.
 - [ ] **편집 공간**과 **편집기 영역**의 프롭 **인터페이스**에서 중복 점프/심볼 배관이 제거되고 활성 탭 문맥에 맞는 단일 타깃만 전달된다.
