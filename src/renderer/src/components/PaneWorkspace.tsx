@@ -2,16 +2,11 @@ import { DragEvent, useCallback, useEffect, useRef, useState } from 'react'
 import type { ThemeMode } from '@shared/config'
 import type { DocumentBufferSnapshot } from '@shared/documentBuffer'
 import type { GitDiffRequest } from '@shared/git'
-import type { DocumentSearchJumpRequest } from '@shared/search'
 import type { ActiveTabDragSession } from '@shared/window'
 import type { WorkspaceEntry } from '@shared/workspace'
 import { DEFAULT_SPLIT_RATIO } from '@shared/window'
-import type { OutlineActiveHeadingReport, OutlineScrollRequest } from '../editor/outlineScrollSpy'
-import type {
-  PaneDiffJumpRequest,
-  PaneHistoryAvailability,
-  PaneSnapshotJumpRequest
-} from '../stores/PaneNavigationCoordinator'
+import type { OutlineActiveHeadingReport } from '../editor/outlineScrollSpy'
+import type { PaneHistoryAvailability, PaneJumpTarget } from '../stores/PaneNavigationCoordinator'
 import {
   canAcceptIncomingSplitDrop,
   canSplitWithTab,
@@ -40,10 +35,7 @@ export interface PaneWorkspaceProps {
   getDiffNavigation?: (request: GitDiffRequest) => GitDiffNavigationProps | undefined
   theme: ThemeMode
   autoSave: boolean
-  scrollRequest?: OutlineScrollRequest | null
-  searchJumpRequest?: DocumentSearchJumpRequest | null
-  diffJumpRequest?: PaneDiffJumpRequest | null
-  snapshotJumpRequest?: PaneSnapshotJumpRequest | null
+  jumpTargetByPane?: Record<PaneId, PaneJumpTarget | null>
   historyByPane?: Record<PaneId, PaneHistoryAvailability>
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
@@ -72,10 +64,7 @@ export function PaneWorkspace({
   getDiffNavigation,
   theme,
   autoSave,
-  scrollRequest = null,
-  searchJumpRequest = null,
-  diffJumpRequest = null,
-  snapshotJumpRequest = null,
+  jumpTargetByPane,
   historyByPane,
   isShortcutDisabled = false,
   workspaceMarkdownFiles,
@@ -163,10 +152,6 @@ export function PaneWorkspace({
     splitMode: layout.splitMode,
     theme,
     autoSave,
-    scrollRequest,
-    searchJumpRequest,
-    diffJumpRequest,
-    snapshotJumpRequest,
     isShortcutDisabled,
     workspaceMarkdownFiles,
     buffers,
@@ -195,6 +180,7 @@ export function PaneWorkspace({
         pane={layout.panes.primary}
         isActivePane={layout.activePaneId === 'primary'}
         flexRatio={isSplit ? layout.splitRatio : undefined}
+        jumpTarget={jumpTargetByPane?.primary ?? null}
         history={historyByPane?.primary}
         findControl={getPaneFindControl?.('primary')}
         {...sharedPaneProps}
@@ -236,6 +222,7 @@ export function PaneWorkspace({
             pane={layout.panes.secondary}
             isActivePane={layout.activePaneId === 'secondary'}
             flexRatio={1 - layout.splitRatio}
+            jumpTarget={jumpTargetByPane?.secondary ?? null}
             history={historyByPane?.secondary}
             findControl={getPaneFindControl?.('secondary')}
             {...sharedPaneProps}

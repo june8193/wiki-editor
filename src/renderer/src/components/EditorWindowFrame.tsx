@@ -56,10 +56,7 @@ interface RightSidebarState {
 
 export type WindowFramePaneWorkspaceProps = Omit<
   PaneWorkspaceProps,
-  | 'scrollRequest'
-  | 'searchJumpRequest'
-  | 'diffJumpRequest'
-  | 'snapshotJumpRequest'
+  | 'jumpTargetByPane'
   | 'historyByPane'
   | 'onActiveHeadingChange'
   | 'getPaneFindControl'
@@ -457,10 +454,7 @@ export function EditorWindowFrame({
             <PaneWorkspace
               {...paneWorkspaceProps}
               isShortcutDisabled={effectiveShortcutDisabled}
-              scrollRequest={navState.outlineScrollRequest}
-              searchJumpRequest={navState.searchJumpRequest}
-              diffJumpRequest={navState.diffJumpRequest}
-              snapshotJumpRequest={navState.snapshotJumpRequest}
+              jumpTargetByPane={navState.jumpTargetByPane}
               historyByPane={navState.historyByPane}
               getPaneFindControl={paneFind.getPaneFindControl}
               onActiveHeadingChange={navigation.reportActiveHeading}

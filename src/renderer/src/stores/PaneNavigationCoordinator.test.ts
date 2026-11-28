@@ -67,15 +67,17 @@ describe('PaneNavigationCoordinator', () => {
       DEFAULT_SEARCH_MATCH_OPTIONS
     )
 
-    const initialJump = coordinator.getSnapshot().searchJumpRequest
-    expect(initialJump).not.toBeNull()
-    expect(initialJump?.query).toBe('Alpha')
-    expect(initialJump?.lineNumber).toBe(2)
+    const initialJump = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(initialJump?.kind).toBe('document-search')
+    if (initialJump?.kind === 'document-search') {
+      expect(initialJump.request.query).toBe('Alpha')
+      expect(initialJump.request.lineNumber).toBe(2)
+    }
 
     // 1. Buffer content edit invalidates jump
     const alphaBuf = bufferStore.getBuffer('C:/wiki/alpha.md')!
     bufferStore.updateContent(alphaBuf.key, '# Title\nEdited Alpha line')
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     // 2. Re-dispatch, then editor-mode-changed invalidates jump
     await coordinator.openSearchLineMatch(
@@ -85,9 +87,9 @@ describe('PaneNavigationCoordinator', () => {
       DEFAULT_SEARCH_MATCH_OPTIONS
     )
     const activeTab = tabStore.getActiveTab('primary')!
-    expect(coordinator.getSnapshot().searchJumpRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('document-search')
     tabStore.updateTabViewState('primary', activeTab.id, { mode: 'preview' })
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     // 3. Re-dispatch, then tab-switched invalidates jump
     await coordinator.openSearchLineMatch(
@@ -96,10 +98,10 @@ describe('PaneNavigationCoordinator', () => {
       'Alpha',
       DEFAULT_SEARCH_MATCH_OPTIONS
     )
-    expect(coordinator.getSnapshot().searchJumpRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('document-search')
     const otherTab = tabStore.getSnapshot().panes.primary.tabs[0]
     tabStore.activateTab('primary', otherTab.id)
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     // 4. Re-dispatch, then tab-opened invalidates jump
     await coordinator.openSearchLineMatch(
@@ -108,9 +110,9 @@ describe('PaneNavigationCoordinator', () => {
       'Alpha',
       DEFAULT_SEARCH_MATCH_OPTIONS
     )
-    expect(coordinator.getSnapshot().searchJumpRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('document-search')
     openDocument('C:/wiki/third.md', '# Third')
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     // 5. Re-dispatch, then tab-closed invalidates jump
     await coordinator.openSearchLineMatch(
@@ -120,9 +122,9 @@ describe('PaneNavigationCoordinator', () => {
       DEFAULT_SEARCH_MATCH_OPTIONS
     )
     const alphaTab = tabStore.getActiveTab('primary')!
-    expect(coordinator.getSnapshot().searchJumpRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('document-search')
     tabStore.closeTab('primary', alphaTab.id)
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     // 6. Re-dispatch, then resetForWorkspaceSwitch invalidates jump
     await coordinator.openSearchLineMatch(
@@ -131,9 +133,9 @@ describe('PaneNavigationCoordinator', () => {
       'Alpha',
       DEFAULT_SEARCH_MATCH_OPTIONS
     )
-    expect(coordinator.getSnapshot().searchJumpRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('document-search')
     coordinator.resetForWorkspaceSwitch()
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     coordinator.dispose()
   })
@@ -201,7 +203,7 @@ describe('PaneNavigationCoordinator', () => {
     await slowDispatch
 
     expect(slowOpenCancelled).toHaveBeenCalledTimes(1)
-    expect(coordinator.getSnapshot().searchJumpRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
 
     coordinator.dispose()
   })
@@ -215,14 +217,19 @@ describe('PaneNavigationCoordinator', () => {
     coordinator.selectOutlineHeading(DETAILS_HEADING, 1)
 
     let snap = coordinator.getSnapshot()
-    expect(snap.outlineScrollRequest).toEqual({
+    expect(snap.jumpTargetByPane[paneId]).toEqual({
+      kind: 'outline',
       paneId,
       tabId: tab.id,
-      mode: 'raw',
-      line: 3,
-      slug: 'details',
-      index: 1,
-      nonce: 1
+      request: {
+        paneId,
+        tabId: tab.id,
+        mode: 'raw',
+        line: 3,
+        slug: 'details',
+        index: 1,
+        nonce: 1
+      }
     })
     expect(snap.activeHeadingIndex).toBe(1)
 
@@ -242,33 +249,33 @@ describe('PaneNavigationCoordinator', () => {
     })
     expect(coordinator.getSnapshot().activeHeadingIndex).toBe(0)
 
-    // Re-select heading, then buffer edit auto-invalidates outlineScrollRequest and pin
+    // Re-select heading, then buffer edit auto-invalidates outline jump target and pin
     coordinator.selectOutlineHeading(DETAILS_HEADING, 1)
-    expect(coordinator.getSnapshot().outlineScrollRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane[paneId]?.kind).toBe('outline')
     bufferStore.updateContent(tab.bufferKey, '# Intro\n\n## Details\nEdited Body')
     snap = coordinator.getSnapshot()
-    expect(snap.outlineScrollRequest).toBeNull()
+    expect(snap.jumpTargetByPane[paneId]).toBeNull()
     expect(snap.activeHeadingIndex).toBe(0)
 
-    // Re-select heading, then editor-mode-changed auto-invalidates outlineScrollRequest
+    // Re-select heading, then editor-mode-changed auto-invalidates outline jump target
     coordinator.selectOutlineHeading(DETAILS_HEADING, 1)
-    expect(coordinator.getSnapshot().outlineScrollRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane[paneId]?.kind).toBe('outline')
     tabStore.updateTabViewState(paneId, tab.id, { mode: 'split' })
-    expect(coordinator.getSnapshot().outlineScrollRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane[paneId]).toBeNull()
 
-    // Re-select heading, then tab-switched auto-invalidates outlineScrollRequest
+    // Re-select heading, then tab-switched auto-invalidates outline jump target
     coordinator.selectOutlineHeading(DETAILS_HEADING, 1)
-    expect(coordinator.getSnapshot().outlineScrollRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane[paneId]?.kind).toBe('outline')
     tabStore.activateTab(paneId, second.tab.id)
-    expect(coordinator.getSnapshot().outlineScrollRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane[paneId]).toBeNull()
 
     // Re-select heading, then resetForWorkspaceSwitch clears state
     tabStore.activateTab(paneId, tab.id)
     coordinator.selectOutlineHeading(DETAILS_HEADING, 1)
-    expect(coordinator.getSnapshot().outlineScrollRequest).not.toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane[paneId]?.kind).toBe('outline')
     coordinator.resetForWorkspaceSwitch()
     snap = coordinator.getSnapshot()
-    expect(snap.outlineScrollRequest).toBeNull()
+    expect(snap.jumpTargetByPane[paneId]).toBeNull()
     expect(snap.activeHeadingIndex).toBeNull()
 
     coordinator.dispose()
@@ -349,7 +356,11 @@ describe('PaneNavigationCoordinator', () => {
     })
     expect(wentBack).toBe(true)
     expect(tabStore.getSnapshot().panes.primary.activeTabId).toBe(first.tab.id)
-    expect(coordinator.getSnapshot().searchJumpRequest?.lineNumber).toBe(2)
+    const backTarget = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(backTarget?.kind).toBe('document-search')
+    if (backTarget?.kind === 'document-search') {
+      expect(backTarget.request.lineNumber).toBe(2)
+    }
     expect(coordinator.getSnapshot().historyByPane.primary).toEqual({
       canGoBack: false,
       canGoForward: true
@@ -359,7 +370,11 @@ describe('PaneNavigationCoordinator', () => {
     tabStore.closeTab('primary', second.tab.id)
     const wentForward = await coordinator.goForward('primary')
     expect(wentForward).toBe(true)
-    expect(coordinator.getSnapshot().searchJumpRequest?.lineNumber).toBe(1)
+    const forwardTarget = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(forwardTarget?.kind).toBe('document-search')
+    if (forwardTarget?.kind === 'document-search') {
+      expect(forwardTarget.request.lineNumber).toBe(1)
+    }
     expect(coordinator.getSnapshot().historyByPane.primary).toEqual({
       canGoBack: true,
       canGoForward: false
@@ -402,10 +417,18 @@ describe('PaneNavigationCoordinator', () => {
     })
     coordinator.jumpToSnapshotLine('primary', snapTab.id, 17, 0, 5)
     expect(await coordinator.goBack('primary')).toBe(true)
-    expect(coordinator.getSnapshot().diffJumpRequest?.lineNumber).toBe(42)
-    expect(coordinator.getSnapshot().diffJumpRequest?.side).toBe('old')
+    const diffBack = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(diffBack?.kind).toBe('diff')
+    if (diffBack?.kind === 'diff') {
+      expect(diffBack.request.lineNumber).toBe(42)
+      expect(diffBack.request.side).toBe('old')
+    }
     expect(await coordinator.goForward('primary')).toBe(true)
-    expect(coordinator.getSnapshot().snapshotJumpRequest?.lineNumber).toBe(17)
+    const snapForward = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(snapForward?.kind).toBe('snapshot')
+    if (snapForward?.kind === 'snapshot') {
+      expect(snapForward.request.lineNumber).toBe(17)
+    }
 
     // Workspace switch clears all history
     coordinator.resetForWorkspaceSwitch()
@@ -635,7 +658,11 @@ describe('PaneNavigationCoordinator', () => {
       shiftKey: false
     })
     await vi.waitFor(() => {
-      expect(coordinator.getSnapshot().searchJumpRequest?.lineNumber).toBe(1)
+      const target = coordinator.getSnapshot().jumpTargetByPane.primary
+      expect(target?.kind).toBe('document-search')
+      if (target?.kind === 'document-search') {
+        expect(target.request.lineNumber).toBe(1)
+      }
     })
     expect(tabStore.getActiveTab('primary')?.kind).toBe('document')
     expect(coordinator.getSnapshot().historyByPane.primary.canGoBack).toBe(true)
@@ -737,7 +764,7 @@ describe('PaneNavigationCoordinator', () => {
       shiftKey: false
     })
     await vi.waitFor(() => {
-      expect(coordinator.getSnapshot().snapshotJumpRequest).not.toBeNull()
+      expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('snapshot')
     })
     const activeAfterDiffJump = tabStore.getActiveTab('primary')
     expect(activeAfterDiffJump?.kind).toBe('snapshot')
@@ -804,7 +831,11 @@ describe('PaneNavigationCoordinator', () => {
       false
     )
     await vi.waitFor(() => {
-      expect(coordinator.getSnapshot().searchJumpRequest?.lineNumber).toBe(5)
+      const target = coordinator.getSnapshot().jumpTargetByPane.primary
+      expect(target?.kind).toBe('document-search')
+      if (target?.kind === 'document-search') {
+        expect(target.request.lineNumber).toBe(5)
+      }
     })
     expect(coordinator.getSnapshot().historyByPane.primary.canGoBack).toBe(true)
 
@@ -820,7 +851,7 @@ describe('PaneNavigationCoordinator', () => {
     expect(diffScope.isInCurrentDiffHunk?.('src/a.ts', 2)).toBe(true)
     expect(diffScope.isInCurrentDiffHunk?.('src/a.ts', 1)).toBe(false)
 
-    // Jump to line inside diff hunk -> diffJumpRequest
+    // Jump to line inside diff hunk -> diff jump target
     coordinator.jumpToPaletteMatch(
       {
         path: 'src/a.ts',
@@ -832,7 +863,11 @@ describe('PaneNavigationCoordinator', () => {
       diffScope,
       false
     )
-    expect(coordinator.getSnapshot().diffJumpRequest?.lineNumber).toBe(2)
+    const diffTarget = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(diffTarget?.kind).toBe('diff')
+    if (diffTarget?.kind === 'diff') {
+      expect(diffTarget.request.lineNumber).toBe(2)
+    }
 
     // Jump to another file in commit scope -> opens snapshot tab
     coordinator.jumpToPaletteMatch(
@@ -846,7 +881,11 @@ describe('PaneNavigationCoordinator', () => {
       diffScope,
       true
     )
-    expect(coordinator.getSnapshot().snapshotJumpRequest?.lineNumber).toBe(10)
+    const snapTarget = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(snapTarget?.kind).toBe('snapshot')
+    if (snapTarget?.kind === 'snapshot') {
+      expect(snapTarget.request.lineNumber).toBe(10)
+    }
     const snapTab = tabStore.getActiveTab('primary')
     expect(snapTab?.kind).toBe('snapshot')
 
@@ -895,7 +934,11 @@ describe('PaneNavigationCoordinator', () => {
 
     // 1. Same-doc heading
     coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, '#details')
-    expect(coordinator.getSnapshot().outlineScrollRequest?.slug).toBe('details')
+    const sameDocTarget = coordinator.getSnapshot().jumpTargetByPane.primary
+    expect(sameDocTarget?.kind).toBe('outline')
+    if (sameDocTarget?.kind === 'outline') {
+      expect(sameDocTarget.request.slug).toBe('details')
+    }
     expect(reportErrorBanner).toHaveBeenCalledWith(null)
 
     // 2. Missing same-doc heading
@@ -909,7 +952,11 @@ describe('PaneNavigationCoordinator', () => {
     // 4. Relative workspace file with heading
     coordinator.navigateMarkdownLink('primary', mainDoc.tab.id, './other.md#target')
     await vi.waitFor(() => {
-      expect(coordinator.getSnapshot().outlineScrollRequest?.slug).toBe('target')
+      const target = coordinator.getSnapshot().jumpTargetByPane.primary
+      expect(target?.kind).toBe('outline')
+      if (target?.kind === 'outline') {
+        expect(target.request.slug).toBe('target')
+      }
     })
 
     // 5. Stale in-flight workspace file link cancelled on workspace switch
@@ -918,7 +965,41 @@ describe('PaneNavigationCoordinator', () => {
     const slowDoc = openDoc('C:/wiki/slow.md', '# Slow\n\n## Target\nText')
     resolveSlowOpen(slowDoc)
     await Promise.resolve()
-    expect(coordinator.getSnapshot().outlineScrollRequest).toBeNull()
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary).toBeNull()
+
+    coordinator.dispose()
+  })
+
+  it('maintains independent jumpTargetByPane state for primary and secondary panes', async () => {
+    const { tabStore, coordinator, openDocument } = setupNavigation()
+    const primaryDoc = openDocument('C:/wiki/primary.md', '# Intro\n\n## Details\nBody', 'primary')
+    const secondarySeed = openDocument('C:/wiki/seed.md', '# Seed', 'primary')
+    tabStore.splitWithTab('primary', secondarySeed.tab.id, 'horizontal')
+    tabStore.focusPane('primary')
+    const secondaryDiff = { kind: 'unstaged' as const, path: 'src/a.ts', status: 'M' as const }
+
+    coordinator.selectOutlineHeading(DETAILS_HEADING, 1)
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('outline')
+    expect(coordinator.getSnapshot().jumpTargetByPane.secondary).toBeNull()
+
+    tabStore.focusPane('secondary')
+    await coordinator.openSearchLineMatch(
+      { path: 'C:/wiki/secondary.md', name: 'secondary.md' },
+      { lineNumber: 2, lineOffset: 0, lineText: 'Alpha line', matches: [{ start: 0, end: 5 }] },
+      'Alpha',
+      DEFAULT_SEARCH_MATCH_OPTIONS
+    )
+
+    const snap = coordinator.getSnapshot()
+    expect(snap.jumpTargetByPane.primary?.kind).toBe('outline')
+    expect(snap.jumpTargetByPane.primary?.tabId).toBe(primaryDoc.tab.id)
+    expect(snap.jumpTargetByPane.secondary?.kind).toBe('document-search')
+
+    // Diff jump in secondary does not clobber primary outline target
+    const diffTab = tabStore.openDiffTab(secondaryDiff, { paneId: 'secondary' })
+    coordinator.jumpToDiffLine('secondary', diffTab.id, 12, 'new')
+    expect(coordinator.getSnapshot().jumpTargetByPane.primary?.kind).toBe('outline')
+    expect(coordinator.getSnapshot().jumpTargetByPane.secondary?.kind).toBe('diff')
 
     coordinator.dispose()
   })

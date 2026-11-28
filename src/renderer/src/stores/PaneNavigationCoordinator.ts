@@ -161,11 +161,34 @@ export interface CapturePaneEntryOptions {
   fallbackOrigin?: PaneNavigationEntry | null
 }
 
+export type PaneJumpTarget =
+  | {
+      kind: 'outline'
+      paneId: PaneId
+      tabId: string
+      request: OutlineScrollRequest
+    }
+  | {
+      kind: 'document-search'
+      paneId: PaneId
+      tabId: string
+      request: DocumentSearchJumpRequest
+    }
+  | {
+      kind: 'diff'
+      paneId: PaneId
+      tabId: string
+      request: PaneDiffJumpRequest
+    }
+  | {
+      kind: 'snapshot'
+      paneId: PaneId
+      tabId: string
+      request: PaneSnapshotJumpRequest
+    }
+
 export interface PaneNavigationSnapshot {
-  searchJumpRequest: DocumentSearchJumpRequest | null
-  outlineScrollRequest: OutlineScrollRequest | null
-  diffJumpRequest: PaneDiffJumpRequest | null
-  snapshotJumpRequest: PaneSnapshotJumpRequest | null
+  jumpTargetByPane: Record<PaneId, PaneJumpTarget | null>
   activeHeadingIndex: number | null
   historyByPane: Record<PaneId, PaneHistoryAvailability>
   candidatePopover: SymbolCandidatePopoverState | null
@@ -208,18 +231,32 @@ interface NavigationTargetBase {
   content: string
 }
 
-interface ActiveJumpRecord extends NavigationTargetBase {
-  request: DocumentSearchJumpRequest
-}
-
 interface InFlightJumpRecord {
   seq: number
   targetBufferKey: string
 }
 
-interface ActiveOutlineRecord extends NavigationTargetBase {
-  request: OutlineScrollRequest
-}
+type InternalPaneJumpRecord =
+  | (NavigationTargetBase & {
+      kind: 'outline'
+      target: Extract<PaneJumpTarget, { kind: 'outline' }>
+    })
+  | (NavigationTargetBase & {
+      kind: 'document-search'
+      target: Extract<PaneJumpTarget, { kind: 'document-search' }>
+    })
+  | {
+      kind: 'diff'
+      paneId: PaneId
+      tabId: string
+      target: Extract<PaneJumpTarget, { kind: 'diff' }>
+    }
+  | {
+      kind: 'snapshot'
+      paneId: PaneId
+      tabId: string
+      target: Extract<PaneJumpTarget, { kind: 'snapshot' }>
+    }
 
 interface ActiveOutlineHeadingState {
   context: OutlineContextTarget
@@ -416,14 +453,13 @@ export class PaneNavigationCoordinator {
 
   private searchJumpSeq = 0
   private inFlightJump: InFlightJumpRecord | null = null
-  private activeJump: ActiveJumpRecord | null = null
-
   private outlineScrollSeq = 0
-  private activeOutlineScroll: ActiveOutlineRecord | null = null
   private diffJumpSeq = 0
-  private activeDiffJump: PaneDiffJumpRequest | null = null
   private snapshotJumpSeq = 0
-  private activeSnapshotJump: PaneSnapshotJumpRequest | null = null
+  private activeJumpTargetByPane: Record<PaneId, InternalPaneJumpRecord | null> = {
+    primary: null,
+    secondary: null
+  }
   private spyOutlineHeading: ActiveOutlineHeadingState | null = null
   private pinnedOutlineHeading: PinnedOutlineHeadingState | null = null
   private latestSpyByPane: Partial<Record<PaneId, ActiveOutlineHeadingState>> = {}
@@ -460,10 +496,10 @@ export class PaneNavigationCoordinator {
     this.reportErrorBannerFn = options.reportErrorBanner
 
     this.cachedSnapshot = {
-      searchJumpRequest: null,
-      outlineScrollRequest: null,
-      diffJumpRequest: null,
-      snapshotJumpRequest: null,
+      jumpTargetByPane: {
+        primary: null,
+        secondary: null
+      },
       activeHeadingIndex: null,
       historyByPane: {
         primary: EMPTY_HISTORY_AVAILABILITY,
@@ -501,10 +537,7 @@ export class PaneNavigationCoordinator {
     this.referencesSeq += 1
     this.linkNavigationSeq += 1
     this.inFlightJump = null
-    this.activeJump = null
-    this.activeOutlineScroll = null
-    this.activeDiffJump = null
-    this.activeSnapshotJump = null
+    this.activeJumpTargetByPane = { primary: null, secondary: null }
     this.activeReferencesContext = null
     this.candidatePopoverState = null
     this.notFoundTooltipState = null
@@ -599,8 +632,9 @@ export class PaneNavigationCoordinator {
   }): Promise<void> => {
     const jumpSeq = ++this.searchJumpSeq
     const targetBufferKey = getWorkspacePathKey(filePath)
+    const resolvedPaneId = targetPaneId ?? this.tabStore.getSnapshot().activePaneId
     this.inFlightJump = { seq: jumpSeq, targetBufferKey }
-    this.activeJump = null
+    this.activeJumpTargetByPane[resolvedPaneId] = null
     this.syncSnapshot()
 
     const isCancelled = (): boolean => this.disposed || this.searchJumpSeq !== jumpSeq
@@ -623,24 +657,19 @@ export class PaneNavigationCoordinator {
       return
     }
 
-    this.activeJump = {
+    this.setDocumentSearchJumpTarget({
       paneId: opened.paneId,
       tabId: opened.tab.id,
       bufferKey: opened.tab.bufferKey,
       mode: opened.tab.mode,
       content: buffer.content,
-      request: {
-        paneId: opened.paneId,
-        tabId: opened.tab.id,
-        query,
-        options,
-        lineNumber,
-        columnStart,
-        columnEnd,
-        nonce: jumpSeq
-      }
-    }
-    this.syncSnapshot()
+      lineNumber,
+      columnStart,
+      columnEnd,
+      query,
+      options,
+      nonce: jumpSeq
+    })
   }
 
   dispatchOutlineHeadingScroll = (
@@ -659,13 +688,19 @@ export class PaneNavigationCoordinator {
       index,
       nonce: this.outlineScrollSeq
     }
-    this.activeOutlineScroll = {
+    this.activeJumpTargetByPane[context.paneId] = {
+      kind: 'outline',
       paneId: context.paneId,
       tabId: context.tabId,
       bufferKey,
       mode: context.mode,
       content,
-      request
+      target: {
+        kind: 'outline',
+        paneId: context.paneId,
+        tabId: context.tabId,
+        request
+      }
     }
     this.pinnedOutlineHeading = {
       context,
@@ -718,9 +753,10 @@ export class PaneNavigationCoordinator {
 
     if (targetTab.kind === 'diff') {
       const remembered = this.lastLocationByTabId.get(targetTab.id)
+      const activeRecord = this.activeJumpTargetByPane[paneId]
       const activeJump =
-        this.activeDiffJump && this.activeDiffJump.tabId === targetTab.id
-          ? this.activeDiffJump
+        activeRecord?.kind === 'diff' && activeRecord.tabId === targetTab.id
+          ? activeRecord.target.request
           : null
       return {
         kind: 'diff',
@@ -734,9 +770,10 @@ export class PaneNavigationCoordinator {
     }
     if (targetTab.kind === 'snapshot') {
       const remembered = this.lastLocationByTabId.get(targetTab.id)
+      const activeRecord = this.activeJumpTargetByPane[paneId]
       const activeJump =
-        this.activeSnapshotJump && this.activeSnapshotJump.tabId === targetTab.id
-          ? this.activeSnapshotJump
+        activeRecord?.kind === 'snapshot' && activeRecord.tabId === targetTab.id
+          ? activeRecord.target.request
           : null
       return {
         kind: 'snapshot',
@@ -906,12 +943,23 @@ export class PaneNavigationCoordinator {
   ): void => {
     this.lastLocationByTabId.set(tabId, { lineNumber, side })
     this.diffJumpSeq += 1
-    this.activeDiffJump = {
+    const request: PaneDiffJumpRequest = {
       paneId,
       tabId,
       lineNumber,
       side,
       nonce: this.diffJumpSeq
+    }
+    this.activeJumpTargetByPane[paneId] = {
+      kind: 'diff',
+      paneId,
+      tabId,
+      target: {
+        kind: 'diff',
+        paneId,
+        tabId,
+        request
+      }
     }
     this.syncSnapshot()
   }
@@ -925,13 +973,24 @@ export class PaneNavigationCoordinator {
   ): void => {
     this.lastLocationByTabId.set(tabId, { lineNumber })
     this.snapshotJumpSeq += 1
-    this.activeSnapshotJump = {
+    const request: PaneSnapshotJumpRequest = {
       paneId,
       tabId,
       lineNumber,
       columnStart,
       columnEnd,
       nonce: this.snapshotJumpSeq
+    }
+    this.activeJumpTargetByPane[paneId] = {
+      kind: 'snapshot',
+      paneId,
+      tabId,
+      target: {
+        kind: 'snapshot',
+        paneId,
+        tabId,
+        request
+      }
     }
     this.syncSnapshot()
   }
@@ -988,21 +1047,69 @@ export class PaneNavigationCoordinator {
     columnEnd: number
   ): void {
     const jumpSeq = ++this.searchJumpSeq
-    this.activeJump = {
+    this.setDocumentSearchJumpTarget({
       paneId,
       tabId,
       bufferKey,
       mode,
       content,
-      request: {
+      lineNumber,
+      columnStart,
+      columnEnd,
+      query: '',
+      options: { caseSensitive: false, wholeWord: false, useRegex: false },
+      nonce: jumpSeq
+    })
+  }
+
+  private setDocumentSearchJumpTarget(params: {
+    paneId: PaneId
+    tabId: string
+    bufferKey: string
+    mode: EditorMode
+    content: string
+    lineNumber: number
+    columnStart: number
+    columnEnd: number
+    query: string
+    options: SearchMatchOptions
+    nonce: number
+  }): void {
+    const {
+      paneId,
+      tabId,
+      bufferKey,
+      mode,
+      content,
+      lineNumber,
+      columnStart,
+      columnEnd,
+      query,
+      options,
+      nonce
+    } = params
+    const request: DocumentSearchJumpRequest = {
+      paneId,
+      tabId,
+      query,
+      options,
+      lineNumber,
+      columnStart,
+      columnEnd,
+      nonce
+    }
+    this.activeJumpTargetByPane[paneId] = {
+      kind: 'document-search',
+      paneId,
+      tabId,
+      bufferKey,
+      mode,
+      content,
+      target: {
+        kind: 'document-search',
         paneId,
         tabId,
-        query: '',
-        options: { caseSensitive: false, wholeWord: false, useRegex: false },
-        lineNumber,
-        columnStart,
-        columnEnd,
-        nonce: jumpSeq
+        request
       }
     }
     this.syncSnapshot()
@@ -1082,28 +1189,17 @@ export class PaneNavigationCoordinator {
       }
     }
 
-    if (this.activeJump) {
-      if (this.shouldInvalidateTarget(this.activeJump, transition)) {
-        this.activeJump = null
+    for (const paneId of ['primary', 'secondary'] as const) {
+      const record = this.activeJumpTargetByPane[paneId]
+      if (!record) continue
+      const shouldInvalidate =
+        record.kind === 'outline' || record.kind === 'document-search'
+          ? this.shouldInvalidateTarget(record, transition)
+          : this.shouldInvalidateTabJump(record, transition)
+      if (shouldInvalidate) {
+        this.activeJumpTargetByPane[paneId] = null
         changed = true
       }
-    }
-
-    if (this.activeOutlineScroll) {
-      if (this.shouldInvalidateTarget(this.activeOutlineScroll, transition)) {
-        this.activeOutlineScroll = null
-        changed = true
-      }
-    }
-
-    if (this.activeDiffJump && this.shouldInvalidateTabJump(this.activeDiffJump, transition)) {
-      this.activeDiffJump = null
-      changed = true
-    }
-
-    if (this.activeSnapshotJump && this.shouldInvalidateTabJump(this.activeSnapshotJump, transition)) {
-      this.activeSnapshotJump = null
-      changed = true
     }
 
     if (changed) {
@@ -1162,11 +1258,15 @@ export class PaneNavigationCoordinator {
   }
 
   private handleBufferUpdate = (): void => {
-    if (this.activeJump && this.isTargetBufferStale(this.activeJump)) {
-      this.activeJump = null
-    }
-    if (this.activeOutlineScroll && this.isTargetBufferStale(this.activeOutlineScroll)) {
-      this.activeOutlineScroll = null
+    for (const paneId of ['primary', 'secondary'] as const) {
+      const record = this.activeJumpTargetByPane[paneId]
+      if (
+        record &&
+        (record.kind === 'outline' || record.kind === 'document-search') &&
+        this.isTargetBufferStale(record)
+      ) {
+        this.activeJumpTargetByPane[paneId] = null
+      }
     }
     this.syncSnapshot()
   }
@@ -1830,10 +1930,9 @@ export class PaneNavigationCoordinator {
     }
     this.spyOutlineHeading = this.resolveValidSpyState(active.context)
 
-    const nextSearchJump = this.activeJump?.request ?? null
-    const nextOutlineScroll = this.activeOutlineScroll?.request ?? null
-    const nextDiffJump = this.activeDiffJump
-    const nextSnapshotJump = this.activeSnapshotJump
+    const nextPrimaryJump = this.activeJumpTargetByPane.primary?.target ?? null
+    const nextSecondaryJump = this.activeJumpTargetByPane.secondary?.target ?? null
+    const prevJump = this.cachedSnapshot.jumpTargetByPane
     const nextActiveHeadingIndex = this.pinnedOutlineHeading
       ? this.pinnedOutlineHeading.index
       : this.spyOutlineHeading
@@ -1850,10 +1949,8 @@ export class PaneNavigationCoordinator {
     const prevHistory = this.cachedSnapshot.historyByPane
 
     if (
-      this.cachedSnapshot.searchJumpRequest === nextSearchJump &&
-      this.cachedSnapshot.outlineScrollRequest === nextOutlineScroll &&
-      this.cachedSnapshot.diffJumpRequest === nextDiffJump &&
-      this.cachedSnapshot.snapshotJumpRequest === nextSnapshotJump &&
+      prevJump.primary === nextPrimaryJump &&
+      prevJump.secondary === nextSecondaryJump &&
       this.cachedSnapshot.activeHeadingIndex === nextActiveHeadingIndex &&
       this.cachedSnapshot.candidatePopover === nextCandidatePopover &&
       this.cachedSnapshot.notFoundTooltip === nextNotFoundTooltip &&
@@ -1868,10 +1965,10 @@ export class PaneNavigationCoordinator {
     }
 
     this.cachedSnapshot = {
-      searchJumpRequest: nextSearchJump,
-      outlineScrollRequest: nextOutlineScroll,
-      diffJumpRequest: nextDiffJump,
-      snapshotJumpRequest: nextSnapshotJump,
+      jumpTargetByPane: {
+        primary: nextPrimaryJump,
+        secondary: nextSecondaryJump
+      },
       activeHeadingIndex: nextActiveHeadingIndex,
       historyByPane: {
         primary: { canGoBack: nextPrimaryBack, canGoForward: nextPrimaryForward },
