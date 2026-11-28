@@ -1,7 +1,8 @@
-import { SHELL_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import { normalizeAllowedHttpUrl } from '@shared/urlSecurity'
 import type { LogService } from '../logging/LogService'
-import { type IpcHandlerTuple, type IpcMainLike, registerIpcHandlers } from './ipcHelpers'
+import { registerContractIpc } from './ipcDispatcher'
+import type { IpcMainLike } from './ipcHelpers'
 
 export interface RegisterShellIpcOptions {
   ipcMain: IpcMainLike
@@ -18,10 +19,11 @@ export function registerShellIpc({
   openExternal,
   logService
 }: RegisterShellIpcOptions): () => void {
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      SHELL_IPC_CHANNELS.openExternalUrl,
-      async (_event, rawUrl) => {
+  return registerContractIpc(
+    ipcMain,
+    WIKI_IPC_CONTRACT.shell,
+    {
+      openExternalUrl: async (_sender, rawUrl) => {
         const normalizedUrl = normalizeAllowedHttpUrl(rawUrl)
         if (!normalizedUrl) {
           return false
@@ -29,8 +31,7 @@ export function registerShellIpc({
         await openExternal(normalizedUrl)
         return true
       }
-    ]
-  ]
-
-  return registerIpcHandlers(ipcMain, handlers, { logService })
+    },
+    { logService }
+  )
 }

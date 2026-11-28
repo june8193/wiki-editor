@@ -1,23 +1,20 @@
 import type { AutoSaveConfig } from '@shared/bufferAutoSaveScheduler'
-import { BUFFER_IPC_CHANNELS } from '@shared/ipc'
 import {
   EMPTY_SHARED_BUFFER_SNAPSHOT,
-  type SaveBufferOptions,
   type SharedBufferStateSnapshot,
   type SyncWindowTabsOptions
 } from '@shared/documentBuffer'
-import type { TextEncoding } from '@shared/encoding'
+import { BUFFER_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import { SharedDocumentBufferHub } from '@shared/sharedDocumentBufferHub'
-import type { WorkspaceChangeEvent } from '@shared/workspace'
 import type { ConfigService } from '../config/ConfigService'
 import type { LogService } from '../logging/LogService'
 import type { WorkspaceFsService } from '../workspace/WorkspaceFsService'
+import { createIpcDispatcher } from './ipcDispatcher'
 import {
   broadcastIpcEvent,
   type IpcMainLike,
   type IpcSessionSource,
-  registerIpcHandlers,
-  resolveSenderWebContents,
   subscribeIpcSessions,
   type WebContentsLike
 } from './ipcHelpers'
@@ -132,30 +129,6 @@ export function registerBufferIpc({
   sessionSource,
   logService
 }: RegisterBufferIpcDependencies): () => void {
-  const resolveContext = (
-    event: unknown
-  ): { session: BufferIpcSession; windowId: number | undefined } | undefined => {
-    const sender = resolveSenderWebContents<BufferWebContentsLike>(event)
-    const session = sessionSource.resolveSession(sender)
-    if (!session) return undefined
-    const windowId = session.resolveWindowId
-      ? session.resolveWindowId(sender)
-      : sender
-        ? trackHubWindowWebContents(session.hub, sender)
-        : undefined
-    return { session, windowId }
-  }
-
-  const requireContext = (
-    event: unknown
-  ): { session: BufferIpcSession; windowId: number | undefined } => {
-    const ctx = resolveContext(event)
-    if (!ctx) {
-      throw new Error('Unknown window session')
-    }
-    return ctx
-  }
-
   const unsubscribeSessions = subscribeIpcSessions(
     sessionSource,
     (session) => session.hub,
@@ -175,162 +148,92 @@ export function registerBufferIpc({
     })
   })
 
-  const unregisterHandlers = registerIpcHandlers(
-    ipcMain,
-    [
-      [
-        BUFFER_IPC_CHANNELS.getSnapshot,
-        (event) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.getSnapshot(ctx.windowId) : EMPTY_SHARED_BUFFER_SNAPSHOT
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.openWorkspaceFile,
-        (event, filePath, name, initialContent) => {
-          const ctx = requireContext(event)
-          return ctx.session.hub.openWorkspaceFile(
-            filePath as string,
-            name as string | undefined,
-            initialContent as string | undefined,
-            ctx.windowId
-          )
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.openConfigDocument,
-        (event) => {
-          const ctx = requireContext(event)
-          return ctx.session.hub.openConfigDocument(ctx.windowId)
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.refreshCleanConfig,
-        (event) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.refreshCleanConfig() : null
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.updateContent,
-        (event, key, nextContent) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.updateContent(key as string, nextContent as string) : null
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.setEncoding,
-        (event, key, encoding) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.setEncoding(key as string, encoding as TextEncoding) : null
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.reopenWithEncoding,
-        (event, key, encoding) => {
-          const ctx = resolveContext(event)
-          return ctx
-            ? ctx.session.hub.reopenWithEncoding(key as string, encoding as TextEncoding)
-            : null
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.saveBuffer,
-        (event, key, options) => {
-          const ctx = resolveContext(event)
-          return ctx
-            ? ctx.session.hub.saveBuffer(key as string, options as SaveBufferOptions | undefined)
-            : { ok: false, buffer: null }
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.syncWindowTabs,
-        (event, bufferKeys, options) => {
-          const ctx = resolveContext(event)
+  const dispatch = createIpcDispatcher(ipcMain, {
+    resolveContext: (sender) => {
+      const bufferSender = sender as BufferWebContentsLike | undefined
+      const session = sessionSource.resolveSession(bufferSender)
+      const windowId = session
+        ? session.resolveWindowId
+          ? session.resolveWindowId(bufferSender)
+          : bufferSender
+            ? trackHubWindowWebContents(session.hub, bufferSender)
+            : undefined
+        : undefined
+      const ctx = session ? { session, windowId } : undefined
+      return {
+        ctx,
+        requireContext: () => {
           if (!ctx) {
-            return EMPTY_SHARED_BUFFER_SNAPSHOT
+            throw new Error('Unknown window session')
           }
-          const releasePending = Boolean(
-            options &&
-              typeof options === 'object' &&
-              (options as { releasePending?: unknown }).releasePending
-          )
-          if (ctx.windowId === undefined) {
-            return ctx.session.hub.getSnapshot()
-          }
-          const bufferKeyList = Array.isArray(bufferKeys) ? (bufferKeys as string[]) : []
-          const syncOptions = releasePending ? { releasePending: true } : undefined
-          return ctx.session.syncWindowTabs
-            ? ctx.session.syncWindowTabs(ctx.windowId, bufferKeyList, syncOptions)
-            : ctx.session.hub.syncWindowTabs(ctx.windowId, bufferKeyList, syncOptions)
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.setAutoSavePaused,
-        (event, paused) => {
-          const ctx = resolveContext(event)
-          if (ctx && ctx.windowId !== undefined) {
-            ctx.session.hub.setAutoSavePaused(ctx.windowId, Boolean(paused))
-          }
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.syncRenamedPath,
-        (event, oldPath, newPath) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.syncRenamedPath(oldPath as string, newPath as string) : []
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.syncDeletedPath,
-        (event, targetPath) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.syncDeletedPath(targetPath as string) : []
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.reconcileWorkspaceBuffersWithDisk,
-        (event, changeEvent) => {
-          const ctx = resolveContext(event)
           return ctx
-            ? ctx.session.hub.reconcileWorkspaceBuffersWithDisk(
-                changeEvent as WorkspaceChangeEvent | undefined
-              )
-            : { warnings: [], closedKeys: [] }
         }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.prepareDiscardPaths,
-        (event, targetPaths) => {
-          const ctx = resolveContext(event)
-          if (!ctx) return undefined
-          return ctx.session.hub.prepareWorkspacePathsForDiscard(
-            Array.isArray(targetPaths) ? (targetPaths as string[]) : []
+      }
+    },
+    logService
+  })
+
+  const unregisterHandlers = dispatch(WIKI_IPC_CONTRACT.buffer, {
+    getSnapshot: ({ ctx }) => (ctx ? ctx.session.hub.getSnapshot(ctx.windowId) : EMPTY_SHARED_BUFFER_SNAPSHOT),
+    openWorkspaceFile: ({ requireContext }, filePath, name, initialContent) => {
+      const ctx = requireContext()
+      return ctx.session.hub.openWorkspaceFile(filePath, name, initialContent, ctx.windowId)
+    },
+    openConfigDocument: ({ requireContext }) => {
+      const ctx = requireContext()
+      return ctx.session.hub.openConfigDocument(ctx.windowId)
+    },
+    refreshCleanConfig: ({ ctx }) => (ctx ? ctx.session.hub.refreshCleanConfig() : null),
+    updateContent: ({ ctx }, key, nextContent) =>
+      ctx ? ctx.session.hub.updateContent(key, nextContent) : null,
+    setEncoding: ({ ctx }, key, encoding) => (ctx ? ctx.session.hub.setEncoding(key, encoding) : null),
+    reopenWithEncoding: ({ ctx }, key, encoding) =>
+      ctx ? ctx.session.hub.reopenWithEncoding(key, encoding) : null,
+    saveBuffer: ({ ctx }, key, options) =>
+      ctx ? ctx.session.hub.saveBuffer(key, options) : { ok: false, buffer: null },
+    syncWindowTabs: ({ ctx }, bufferKeys, options) => {
+      if (!ctx) {
+        return EMPTY_SHARED_BUFFER_SNAPSHOT
+      }
+      const releasePending = Boolean(
+        options && typeof options === 'object' && options.releasePending
+      )
+      if (ctx.windowId === undefined) {
+        return ctx.session.hub.getSnapshot()
+      }
+      const bufferKeyList = Array.isArray(bufferKeys) ? bufferKeys : []
+      const syncOptions = releasePending ? { releasePending: true } : undefined
+      return ctx.session.syncWindowTabs
+        ? ctx.session.syncWindowTabs(ctx.windowId, bufferKeyList, syncOptions)
+        : ctx.session.hub.syncWindowTabs(ctx.windowId, bufferKeyList, syncOptions)
+    },
+    setAutoSavePaused: ({ ctx }, paused) => {
+      if (ctx && ctx.windowId !== undefined) {
+        ctx.session.hub.setAutoSavePaused(ctx.windowId, Boolean(paused))
+      }
+    },
+    syncRenamedPath: ({ ctx }, oldPath, newPath) =>
+      ctx ? ctx.session.hub.syncRenamedPath(oldPath, newPath) : [],
+    syncDeletedPath: ({ ctx }, targetPath) => (ctx ? ctx.session.hub.syncDeletedPath(targetPath) : []),
+    reconcileWorkspaceBuffersWithDisk: ({ ctx }, changeEvent) =>
+      ctx
+        ? ctx.session.hub.reconcileWorkspaceBuffersWithDisk(changeEvent)
+        : { warnings: [], closedKeys: [] },
+    prepareDiscardPaths: ({ ctx }, targetPaths) => {
+      if (!ctx) return undefined
+      return ctx.session.hub.prepareWorkspacePathsForDiscard(
+        Array.isArray(targetPaths) ? targetPaths : []
+      )
+    },
+    finishDiscardPaths: ({ ctx }, targetPaths, forceSync) =>
+      ctx
+        ? ctx.session.hub.finishWorkspacePathsDiscard(
+            Array.isArray(targetPaths) ? targetPaths : [],
+            Boolean(forceSync)
           )
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.finishDiscardPaths,
-        (event, targetPaths, forceSync) => {
-          const ctx = resolveContext(event)
-          return ctx
-            ? ctx.session.hub.finishWorkspacePathsDiscard(
-                Array.isArray(targetPaths) ? (targetPaths as string[]) : [],
-                Boolean(forceSync)
-              )
-            : []
-        }
-      ],
-      [
-        BUFFER_IPC_CHANNELS.clearWorkspaceBuffers,
-        (event) => {
-          const ctx = resolveContext(event)
-          return ctx ? ctx.session.hub.clearWorkspaceBuffers() : []
-        }
-      ]
-    ],
-    { logService }
-  )
+        : [],
+    clearWorkspaceBuffers: ({ ctx }) => (ctx ? ctx.session.hub.clearWorkspaceBuffers() : [])
+  })
 
   return () => {
     unsubscribeSessions()

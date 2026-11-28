@@ -1,13 +1,10 @@
 import { types } from 'node:util'
 import { normalizeDiagramSuggestedFileName } from '@shared/diagram'
-import {
-  DIAGRAM_IPC_CHANNELS,
-  type DiagramExportFormat,
-  type DiagramSaveRequest,
-  type DiagramSaveResult
-} from '@shared/ipc'
+import type { DiagramExportFormat, DiagramSaveRequest, DiagramSaveResult } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type { LogService } from '../logging/LogService'
-import { type IpcHandlerTuple, type IpcMainLike, registerIpcHandlers } from './ipcHelpers'
+import { registerContractIpc } from './ipcDispatcher'
+import type { IpcMainLike } from './ipcHelpers'
 
 export interface NativeImageLike {
   isEmpty(): boolean
@@ -65,30 +62,25 @@ export function registerDiagramIpc<TImage extends NativeImageLike = NativeImageL
   writeFile,
   logService
 }: RegisterDiagramIpcOptions<TImage>): () => void {
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      DIAGRAM_IPC_CHANNELS.copyText,
-      async (_event, text) => {
+  return registerContractIpc(
+    ipcMain,
+    WIKI_IPC_CONTRACT.diagram,
+    {
+      copyText: async (_sender, text) => {
         if (typeof text !== 'string') {
           throw new TypeError('클립보드에 복사할 다이어그램 코드는 문자열이어야 합니다.')
         }
         await writeClipboardText(text)
-      }
-    ],
-    [
-      DIAGRAM_IPC_CHANNELS.copyImage,
-      async (_event, pngBytes) => {
+      },
+      copyImage: async (_sender, pngBytes) => {
         const buffer = toNonEmptyBuffer(pngBytes, '클립보드에 복사할 다이어그램 이미지')
         const image = createImageFromBuffer(buffer)
         if (!image || image.isEmpty()) {
           throw new Error('유효한 다이어그램 PNG 이미지를 생성할 수 없습니다.')
         }
         await writeClipboardImage(image)
-      }
-    ],
-    [
-      DIAGRAM_IPC_CHANNELS.saveFile,
-      async (_event, request): Promise<DiagramSaveResult> => {
+      },
+      saveFile: async (_sender, request): Promise<DiagramSaveResult> => {
         if (!request || typeof request !== 'object') {
           throw new TypeError('다이어그램 저장 요청 형식이 올바르지 않습니다.')
         }
@@ -127,8 +119,7 @@ export function registerDiagramIpc<TImage extends NativeImageLike = NativeImageL
           filePath: dialogResult.filePath
         }
       }
-    ]
-  ]
-
-  return registerIpcHandlers(ipcMain, handlers, { logService })
+    },
+    { logService }
+  )
 }

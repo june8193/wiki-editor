@@ -1,14 +1,13 @@
 import { TERMINAL_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type { TerminalCreateRequest } from '@shared/terminal'
 import { normalizeAllowedHttpUrl } from '@shared/urlSecurity'
 import type { LogService } from '../logging/LogService'
 import type { TerminalService } from '../terminal/TerminalService'
+import { createIpcDispatcher, requireMainSession } from './ipcDispatcher'
 import {
-  type IpcHandlerTuple,
   type IpcMainLike,
   type IpcSessionSource,
-  registerIpcHandlers,
-  resolveSenderWebContents,
   subscribeIpcSessions,
   type WebContentsLike
 } from './ipcHelpers'
@@ -72,84 +71,67 @@ export function registerTerminalIpc({
     }
   )
 
-  const requireMainSession = (event: unknown): TerminalIpcSession => {
-    const sender = resolveSenderWebContents(event)
-    const session = sessionSource.resolveSession(sender)
-    if (!session || !session.isMainWindow(sender)) {
-      throw new Error('Only the main window can access the terminal')
+  const dispatch = createIpcDispatcher(ipcMain, {
+    resolveContext: (sender) => {
+      const requireMain = (): TerminalIpcSession =>
+        requireMainSession(
+          sender,
+          (target) => sessionSource.resolveSession(target),
+          'Only the main window can access the terminal'
+        )
+      const requireMainWorkspaceSession = (): TerminalIpcSession => {
+        const session = requireMain()
+        if (!session.getWorkspaceRoot()) {
+          throw new Error('열린 워크스페이스가 없습니다.')
+        }
+        return session
+      }
+      return { requireMainSession: requireMain, requireMainWorkspaceSession }
+    },
+    logService
+  })
+
+  const removeHandlers = dispatch(WIKI_IPC_CONTRACT.terminal, {
+    listProfiles: ({ requireMainSession }) => requireMainSession().terminalService.listProfiles(),
+    createSession: ({ requireMainWorkspaceSession }, request) => {
+      const session = requireMainWorkspaceSession()
+      const payload =
+        request && typeof request === 'object'
+          ? (request as TerminalCreateRequest)
+          : { cols: 80, rows: 24 }
+      return session.terminalService.createSession(payload)
+    },
+    write: ({ requireMainWorkspaceSession }, sessionId, data) => {
+      const session = requireMainWorkspaceSession()
+      if (typeof sessionId !== 'string' || typeof data !== 'string') {
+        throw new Error('Invalid terminal write arguments')
+      }
+      session.terminalService.write(sessionId, data)
+    },
+    resize: ({ requireMainWorkspaceSession }, sessionId, cols, rows) => {
+      const session = requireMainWorkspaceSession()
+      if (typeof sessionId !== 'string') {
+        throw new Error('Invalid terminal resize arguments')
+      }
+      session.terminalService.resize(sessionId, Number(cols), Number(rows))
+    },
+    closeSession: ({ requireMainWorkspaceSession }, sessionId) => {
+      const session = requireMainWorkspaceSession()
+      if (typeof sessionId !== 'string') {
+        throw new Error('Invalid terminal sessionId')
+      }
+      session.terminalService.closeSession(sessionId)
+    },
+    openExternalUrl: async ({ requireMainSession }, rawUrl) => {
+      requireMainSession()
+      const normalizedUrl = normalizeAllowedHttpUrl(rawUrl)
+      if (!normalizedUrl) {
+        return false
+      }
+      await openExternal(normalizedUrl)
+      return true
     }
-    return session
-  }
-
-  const requireMainWorkspaceSession = (event: unknown): TerminalIpcSession => {
-    const session = requireMainSession(event)
-    if (!session.getWorkspaceRoot()) {
-      throw new Error('열린 워크스페이스가 없습니다.')
-    }
-    return session
-  }
-
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      TERMINAL_IPC_CHANNELS.listProfiles,
-      (event) => requireMainSession(event).terminalService.listProfiles()
-    ],
-    [
-      TERMINAL_IPC_CHANNELS.createSession,
-      (event, request) => {
-        const session = requireMainWorkspaceSession(event)
-        const payload =
-          request && typeof request === 'object'
-            ? (request as TerminalCreateRequest)
-            : { cols: 80, rows: 24 }
-        return session.terminalService.createSession(payload)
-      }
-    ],
-    [
-      TERMINAL_IPC_CHANNELS.write,
-      (event, sessionId, data) => {
-        const session = requireMainWorkspaceSession(event)
-        if (typeof sessionId !== 'string' || typeof data !== 'string') {
-          throw new Error('Invalid terminal write arguments')
-        }
-        session.terminalService.write(sessionId, data)
-      }
-    ],
-    [
-      TERMINAL_IPC_CHANNELS.resize,
-      (event, sessionId, cols, rows) => {
-        const session = requireMainWorkspaceSession(event)
-        if (typeof sessionId !== 'string') {
-          throw new Error('Invalid terminal resize arguments')
-        }
-        session.terminalService.resize(sessionId, Number(cols), Number(rows))
-      }
-    ],
-    [
-      TERMINAL_IPC_CHANNELS.closeSession,
-      (event, sessionId) => {
-        const session = requireMainWorkspaceSession(event)
-        if (typeof sessionId !== 'string') {
-          throw new Error('Invalid terminal sessionId')
-        }
-        session.terminalService.closeSession(sessionId)
-      }
-    ],
-    [
-      TERMINAL_IPC_CHANNELS.openExternalUrl,
-      async (event, rawUrl) => {
-        requireMainSession(event)
-        const normalizedUrl = normalizeAllowedHttpUrl(rawUrl)
-        if (!normalizedUrl) {
-          return false
-        }
-        await openExternal(normalizedUrl)
-        return true
-      }
-    ]
-  ]
-
-  const removeHandlers = registerIpcHandlers(ipcMain, handlers, { logService })
+  })
 
   return () => {
     unsubscribeSessions()
