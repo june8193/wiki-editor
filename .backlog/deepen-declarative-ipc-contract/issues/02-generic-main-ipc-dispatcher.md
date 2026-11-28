@@ -6,7 +6,7 @@
 
 **Blocked by:** 01-declarative-ipc-contract-and-preload
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 세션 해석 및 활성 워크스페이스 루트 일치 검증을 공통으로 처리하는 제네릭 Main IPC 디스패처가 구현된다.
 - [ ] 워크스페이스·Git·버퍼·프론트매터·터미널·창 IPC 등록부가 공통 디스패처와 선언적 계약 바인딩을 사용해 1:1 포워딩 보일러플레이트를 축소한다.

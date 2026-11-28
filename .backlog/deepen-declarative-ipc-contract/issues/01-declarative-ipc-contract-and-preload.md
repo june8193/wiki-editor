@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 기존 채널 문자열과 `WikiApi` 형태를 유지한 채 채널별 요청/응답/이벤트 타입을 연결하는 선언적 IPC 계약이 정의된다.
 - [ ] Preload 브리지가 수동 `as Promise<...>` 단언 80여 개 대신 제네릭 계약 생성기로 파생된다.
