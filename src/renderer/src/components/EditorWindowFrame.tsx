@@ -1,19 +1,33 @@
-import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import { ListTree } from 'lucide-react'
 import { toErrorMessage } from '@shared/errors'
 import { FRONTMATTER_SCHEMA_FILE } from '@shared/frontmatter'
 import type { GitDiffRequest } from '@shared/git'
-import type { ConfirmDialogState } from '../hooks/useConfirmDialog'
+import { useConfirmDialog, type ConfirmDialogState } from '../hooks/useConfirmDialog'
 import {
   ImageTransferContext,
   type ImageTransferContextValue
 } from '../hooks/useEditorImageTransfer'
-import type { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValues'
-import type { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
 import type { OpenedWorkspaceDocument } from '../hooks/useEditorWorkspace'
+import { useErrorBanner } from '../hooks/useErrorBanner'
+import { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValues'
+import { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
 import { usePaneDocumentFind } from '../hooks/usePaneDocumentFind'
 import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
 import { useWikiApi } from '../hooks/useWikiApi'
+import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
+import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import type { PaneNavigationCoordinator } from '../stores/PaneNavigationCoordinator'
 import { getPaneActiveTab, type PaneId } from '../stores/PaneTabStore'
 import { resolveActiveTabContext } from '../stores/tabDescriptor'
@@ -24,20 +38,19 @@ import {
   type TwoSectionSplitState,
   updateTopSectionRatio
 } from '../utils/accordionSplit'
-import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
+import { isEventOutsideShell, isSymbolSearchShortcut } from '../utils/workspaceSearch'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FrontmatterSchemaModal } from './FrontmatterSchemaModal'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { PaneWorkspace, type PaneWorkspaceProps } from './PaneWorkspace'
+import { ResizableSeparator } from './ResizableSeparator'
 import {
   RIGHT_SIDEBAR_DEFAULT_OUTLINE_RATIO,
   RightSidebarPanel
 } from './RightSidebarPanel'
-import { ResizableSeparator } from './ResizableSeparator'
 import { SymbolCandidatePopover } from './SymbolCandidatePopover'
 import { SymbolContextMenu } from './SymbolContextMenu'
 import { SymbolSearchPalette } from './SymbolSearchPalette'
-import { isEventOutsideShell, isSymbolSearchShortcut } from '../utils/workspaceSearch'
 
 const DEFAULT_IMAGE_TRANSFER_CONTEXT: ImageTransferContextValue = {}
 const RIGHT_SIDEBAR_DEFAULT_WIDTH = 240
@@ -58,97 +71,215 @@ export type WindowFramePaneWorkspaceProps = Omit<
   | 'historyByPane'
   | 'onActiveHeadingChange'
   | 'getPaneFindControl'
+  | 'isShortcutDisabled'
 >
 
 export type FrontmatterSchemaController = ReturnType<typeof useFrontmatterSchema>
 export type FrontmatterFieldValuesController = ReturnType<typeof useFrontmatterFieldValues>
 
+export interface WindowFrameFrontmatterContext {
+  schemaResult: FrontmatterSchemaController['schemaResult']
+  valuesByField: FrontmatterFieldValuesController['valuesByField']
+  createDefaultSchema: FrontmatterSchemaController['createDefaultSchema']
+  refreshFieldValues: FrontmatterFieldValuesController['refreshFieldValues']
+  openSchemaModal: () => void
+}
+
+export interface WindowCloseGuardConfig {
+  getDirtySummary: () => string | null
+  saveDirtyBuffers: () => Promise<boolean>
+  onBeforeShowDialog?: () => void
+  onBeforeApproveClose?: () => Promise<void> | void
+}
+
+interface WindowFrameContextValue {
+  shellRef: RefObject<HTMLDivElement | null>
+  errorMessage: string | null
+  reportErrorBanner: (message: string | null, error?: unknown) => void
+  pendingDialog: ConfirmDialogState | null
+  setPendingDialog: ReturnType<typeof useConfirmDialog>['setPendingDialog']
+  dismissDialog: ReturnType<typeof useConfirmDialog>['dismissDialog']
+  isDialogOpenRef: ReturnType<typeof useConfirmDialog>['isDialogOpenRef']
+  confirmCloseDirtyTab: ReturnType<typeof useConfirmDialog>['confirmCloseDirtyTab']
+  confirmUnsavedChanges: ReturnType<typeof useConfirmDialog>['confirmUnsavedChanges']
+  requestUnsavedChanges: ReturnType<typeof useConfirmDialog>['requestUnsavedChanges']
+  requestConfirm: ReturnType<typeof useConfirmDialog>['requestConfirm']
+  isDialogOpen: boolean
+  isSchemaModalOpen: boolean
+  openSchemaModal: () => void
+  closeSchemaModal: () => void
+  isSymbolPaletteOpen: boolean
+  setIsSymbolPaletteOpen: (open: boolean) => void
+  isFrameModalOpen: boolean
+}
+
+const WindowFrameContext = createContext<WindowFrameContextValue | null>(null)
+
+/**
+ * Provides window-frame-level error banner, confirm dialog, schema modal,
+ * symbol palette state, and shell ref to window shells and `EditorWindowFrame`.
+ */
+export function WindowFrameProvider({ children }: { children: ReactNode }) {
+  const shellRef = useRef<HTMLDivElement | null>(null)
+  const { errorMessage, reportErrorBanner } = useErrorBanner()
+  const {
+    pendingDialog,
+    setPendingDialog,
+    dismissDialog,
+    isDialogOpenRef,
+    confirmCloseDirtyTab,
+    confirmUnsavedChanges,
+    requestUnsavedChanges,
+    requestConfirm
+  } = useConfirmDialog()
+  const [isSchemaModalOpen, setIsSchemaModalOpen] = useState(false)
+  const [isSymbolPaletteOpen, setIsSymbolPaletteOpen] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      dismissDialog()
+    }
+  }, [dismissDialog])
+
+  const openSchemaModal = useCallback((): void => {
+    setIsSchemaModalOpen(true)
+  }, [])
+
+  const closeSchemaModal = useCallback((): void => {
+    setIsSchemaModalOpen(false)
+  }, [])
+
+  const isDialogOpen = pendingDialog !== null
+  const isFrameModalOpen = isDialogOpen || isSchemaModalOpen || isSymbolPaletteOpen
+
+  const value = useMemo<WindowFrameContextValue>(
+    () => ({
+      shellRef,
+      errorMessage,
+      reportErrorBanner,
+      pendingDialog,
+      setPendingDialog,
+      dismissDialog,
+      isDialogOpenRef,
+      confirmCloseDirtyTab,
+      confirmUnsavedChanges,
+      requestUnsavedChanges,
+      requestConfirm,
+      isDialogOpen,
+      isSchemaModalOpen,
+      openSchemaModal,
+      closeSchemaModal,
+      isSymbolPaletteOpen,
+      setIsSymbolPaletteOpen,
+      isFrameModalOpen
+    }),
+    [
+      closeSchemaModal,
+      confirmCloseDirtyTab,
+      confirmUnsavedChanges,
+      dismissDialog,
+      errorMessage,
+      isDialogOpen,
+      isDialogOpenRef,
+      isFrameModalOpen,
+      isSchemaModalOpen,
+      isSymbolPaletteOpen,
+      openSchemaModal,
+      pendingDialog,
+      reportErrorBanner,
+      requestConfirm,
+      requestUnsavedChanges,
+      setPendingDialog
+    ]
+  )
+
+  return <WindowFrameContext.Provider value={value}>{children}</WindowFrameContext.Provider>
+}
+
+export function useWindowFrame(): WindowFrameContextValue {
+  const context = useContext(WindowFrameContext)
+  if (!context) {
+    throw new Error('useWindowFrame must be used within WindowFrameProvider')
+  }
+  return context
+}
+
 export interface EditorWindowFrameProps {
-  shellRef?: Ref<HTMLDivElement>
   paneWorkspaceProps: WindowFramePaneWorkspaceProps
   navigation: PaneNavigationCoordinator
-  showHeadingNumbers: boolean
-  onToggleHeadingNumbers: () => void
-  workspaceRootPath?: string | null
-  getActiveDiffChangedFiles?: (request: GitDiffRequest) => ReadonlySet<string> | undefined
-  frontmatterSchema: FrontmatterSchemaController
-  frontmatterFieldValues: FrontmatterFieldValuesController
   openWorkspaceFile: (
     filePath: string,
     targetPaneId?: PaneId,
     explicitName?: string,
     isCancelled?: () => boolean
   ) => Promise<OpenedWorkspaceDocument | null>
-  reportErrorBanner: (message: string | null, error?: unknown) => void
+  closeGuard: WindowCloseGuardConfig
+  showHeadingNumbers: boolean
+  onToggleHeadingNumbers: () => void
+  workspaceRootPath?: string | null
+  activeDocumentKey?: string | null
+  getActiveDiffChangedFiles?: (request: GitDiffRequest) => ReadonlySet<string> | undefined
   imageTransferContextValue?: ImageTransferContextValue
   initialRightSidebarCollapsed?: boolean
-  errorMessage: string | null
-  pendingDialog: ConfirmDialogState | null
-  onDismissDialog: () => void
-  isSchemaModalOpen: boolean
-  onOpenSchemaModal: () => void
-  onCloseSchemaModal: () => void
-  onSymbolPaletteOpenChange?: (isOpen: boolean) => void
+  isExternalModalOpen?: boolean
+  isSchemaModalDismissDisabled?: boolean
+  onBeforeOpenSchemaModal?: () => void
   titleBarSlot?: ReactNode
-  leftSidebarSlot?: ReactNode
+  leftSidebarSlot?: ReactNode | ((frontmatter: WindowFrameFrontmatterContext) => ReactNode)
   terminalPanelSlot?: ReactNode
   settingsPanelSlot?: ReactNode
   manualModalSlot?: ReactNode
-  isSchemaModalDismissDisabled?: boolean
 }
 
 /**
- * Shared window frame rendering the error banner, optional activity bar and left sidebar slot,
- * pane workspace, collapsible right sidebar (document outline), optional settings panel slot,
- * schema management modal, and confirm dialog.
+ * Shared window frame owning the error banner, confirm dialog, window close guard,
+ * frontmatter schema & field-values controllers, symbol search palette state,
+ * modal shortcut suppression, pane workspace, and right sidebar.
  */
 export function EditorWindowFrame({
-  shellRef,
   paneWorkspaceProps,
   navigation,
+  openWorkspaceFile,
+  closeGuard,
   showHeadingNumbers,
   onToggleHeadingNumbers,
   workspaceRootPath = null,
+  activeDocumentKey = null,
   getActiveDiffChangedFiles,
-  frontmatterSchema,
-  frontmatterFieldValues,
-  openWorkspaceFile,
-  reportErrorBanner,
   imageTransferContextValue,
   initialRightSidebarCollapsed = false,
-  errorMessage,
-  pendingDialog,
-  onDismissDialog,
-  isSchemaModalOpen,
-  onOpenSchemaModal,
-  onCloseSchemaModal,
-  onSymbolPaletteOpenChange,
+  isExternalModalOpen = false,
+  isSchemaModalDismissDisabled = false,
+  onBeforeOpenSchemaModal,
   titleBarSlot,
   leftSidebarSlot,
   terminalPanelSlot,
   settingsPanelSlot,
-  manualModalSlot,
-  isSchemaModalDismissDisabled = false
+  manualModalSlot
 }: EditorWindowFrameProps) {
   const wikiApi = useWikiApi()
+  const frame = useWindowFrame()
+  const {
+    shellRef,
+    errorMessage,
+    reportErrorBanner,
+    pendingDialog,
+    dismissDialog,
+    confirmUnsavedChanges,
+    isSchemaModalOpen,
+    openSchemaModal: openFrameSchemaModal,
+    closeSchemaModal,
+    isSymbolPaletteOpen,
+    setIsSymbolPaletteOpen,
+    isFrameModalOpen
+  } = frame
+
   const [rightSidebar, setRightSidebar] = useState<RightSidebarState>(() => ({
     isCollapsed: initialRightSidebarCollapsed,
     width: RIGHT_SIDEBAR_DEFAULT_WIDTH
   }))
   const [rightSidebarSplit, setRightSidebarSplit] = useState<TwoSectionSplitState>(() =>
     createTwoSectionSplitState(RIGHT_SIDEBAR_DEFAULT_OUTLINE_RATIO)
-  )
-  const localShellRef = useRef<HTMLDivElement | null>(null)
-  const setMergedShellRef = useCallback(
-    (node: HTMLDivElement | null): void => {
-      localShellRef.current = node
-      if (typeof shellRef === 'function') {
-        shellRef(node)
-      } else if (shellRef && 'current' in shellRef) {
-        ;(shellRef as { current: HTMLDivElement | null }).current = node
-      }
-    },
-    [shellRef]
   )
 
   const handleCollapseRightSidebar = useCallback((): void => {
@@ -187,6 +318,16 @@ export function EditorWindowFrame({
     )
   }, [])
 
+  const frontmatterSchema = useFrontmatterSchema({
+    workspaceRootPath,
+    onError: reportErrorBanner
+  })
+  const frontmatterFieldValues = useFrontmatterFieldValues({
+    workspaceRootPath,
+    schema: frontmatterSchema.schemaResult?.schema ?? null,
+    activeDocumentKey
+  })
+
   const {
     schemaResult,
     isSchemaLoading,
@@ -197,8 +338,32 @@ export function EditorWindowFrame({
   const { valuesByField, refreshFieldValues } = frontmatterFieldValues
   const canManageSchema = Boolean(workspaceRootPath || schemaResult !== null)
 
+  const openSchemaModal = useCallback((): void => {
+    onBeforeOpenSchemaModal?.()
+    openFrameSchemaModal()
+  }, [onBeforeOpenSchemaModal, openFrameSchemaModal])
+
   const workspaceRootRef = useRef(workspaceRootPath)
   workspaceRootRef.current = workspaceRootPath
+
+  useEffect(() => {
+    closeSchemaModal()
+    setIsSymbolPaletteOpen(false)
+  }, [closeSchemaModal, setIsSymbolPaletteOpen, workspaceRootPath])
+
+  useWindowCloseGuard({
+    wikiApi,
+    getDirtySummary: closeGuard.getDirtySummary,
+    saveDirtyBuffers: closeGuard.saveDirtyBuffers,
+    confirmUnsavedChanges,
+    onBeforeShowDialog: closeGuard.onBeforeShowDialog
+      ? () => {
+          closeGuard.onBeforeShowDialog?.()
+          dismissDialog()
+        }
+      : undefined,
+    onBeforeApproveClose: closeGuard.onBeforeApproveClose
+  })
 
   const openSchemaRawJsonFile = useCallback(async (): Promise<boolean> => {
     const startedRoot = workspaceRootRef.current
@@ -217,27 +382,14 @@ export function EditorWindowFrame({
     return Boolean(opened)
   }, [ensureSchemaFilePath, openWorkspaceFile])
 
-  const [isSymbolPaletteOpen, setIsSymbolPaletteOpen] = useState(false)
-  const updateSymbolPaletteOpen = useCallback(
-    (nextOpen: boolean): void => {
-      setIsSymbolPaletteOpen(nextOpen)
-      onSymbolPaletteOpenChange?.(nextOpen)
-    },
-    [onSymbolPaletteOpenChange]
-  )
-
-  useEffect(() => {
-    updateSymbolPaletteOpen(false)
-  }, [updateSymbolPaletteOpen, workspaceRootPath])
-
-  const effectiveShortcutDisabled = Boolean(paneWorkspaceProps.isShortcutDisabled) || isSymbolPaletteOpen
+  const effectiveShortcutDisabled = isFrameModalOpen || isExternalModalOpen
 
   const paneFind = usePaneDocumentFind({
     layout: paneWorkspaceProps.layout,
     buffers: paneWorkspaceProps.buffers,
     workspaceRootPath,
     isShortcutDisabled: effectiveShortcutDisabled,
-    shellRef: localShellRef
+    shellRef
   })
 
   const navState = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot)
@@ -295,33 +447,38 @@ export function EditorWindowFrame({
   )
 
   const activePaneId = paneWorkspaceProps.layout.activePaneId
-  const isShortcutDisabled = effectiveShortcutDisabled
-  const isOtherModalOpen = Boolean(paneWorkspaceProps.isShortcutDisabled) && !isSymbolPaletteOpen
+  const isOtherModalOpen = effectiveShortcutDisabled && !isSymbolPaletteOpen
   const resolveActivePaletteScope = navigation.resolveActivePaletteScope
   useEffect(() => {
     const handleSymbolPaletteShortcut = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || !isSymbolSearchShortcut(event)) return
-      if (isEventOutsideShell(event.target, localShellRef.current)) return
+      if (isEventOutsideShell(event.target, shellRef.current)) return
       if (isSymbolPaletteOpen) {
         event.preventDefault()
-        updateSymbolPaletteOpen(false)
+        setIsSymbolPaletteOpen(false)
         return
       }
       if (isOtherModalOpen) return
       const scopeInfo = resolveActivePaletteScope()
       if (!scopeInfo.workspaceRootPath) return
       event.preventDefault()
-      updateSymbolPaletteOpen(true)
+      setIsSymbolPaletteOpen(true)
     }
     window.addEventListener('keydown', handleSymbolPaletteShortcut)
     return () => {
       window.removeEventListener('keydown', handleSymbolPaletteShortcut)
     }
-  }, [isOtherModalOpen, isSymbolPaletteOpen, resolveActivePaletteScope, updateSymbolPaletteOpen])
+  }, [
+    isOtherModalOpen,
+    isSymbolPaletteOpen,
+    resolveActivePaletteScope,
+    setIsSymbolPaletteOpen,
+    shellRef
+  ])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || isShortcutDisabled) return
+      if (event.defaultPrevented || effectiveShortcutDisabled) return
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
@@ -332,7 +489,7 @@ export function EditorWindowFrame({
       }
     }
     const handleMouseUp = (event: MouseEvent): void => {
-      if (isShortcutDisabled) return
+      if (effectiveShortcutDisabled) return
       if (event.button === 3) {
         event.preventDefault()
         void navigation.goBack(activePaneId)
@@ -347,7 +504,7 @@ export function EditorWindowFrame({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('mouseup', handleMouseUp)
     }
-  }, [activePaneId, isShortcutDisabled, navigation])
+  }, [activePaneId, effectiveShortcutDisabled, navigation])
 
   const activePane = paneWorkspaceProps.layout.panes[paneWorkspaceProps.layout.activePaneId]
   const activeTab = getPaneActiveTab(activePane)
@@ -368,8 +525,22 @@ export function EditorWindowFrame({
     [activeBufferKey, onPaneChangeContent]
   )
 
+  const frontmatterContext = useMemo<WindowFrameFrontmatterContext>(
+    () => ({
+      schemaResult,
+      valuesByField,
+      createDefaultSchema,
+      refreshFieldValues,
+      openSchemaModal
+    }),
+    [createDefaultSchema, openSchemaModal, refreshFieldValues, schemaResult, valuesByField]
+  )
+
+  const resolvedLeftSidebarSlot =
+    typeof leftSidebarSlot === 'function' ? leftSidebarSlot(frontmatterContext) : leftSidebarSlot
+
   return (
-    <div ref={setMergedShellRef} className="app-shell" data-theme={paneWorkspaceProps.theme}>
+    <div ref={shellRef} className="app-shell" data-theme={paneWorkspaceProps.theme}>
       {titleBarSlot}
       {errorMessage && (
         <div className="error-banner" role="alert">
@@ -378,7 +549,7 @@ export function EditorWindowFrame({
       )}
 
       <main className="app-main">
-        {leftSidebarSlot}
+        {resolvedLeftSidebarSlot}
 
         <div className="center-workspace-column">
           <ImageTransferContext.Provider
@@ -437,7 +608,7 @@ export function EditorWindowFrame({
                   onChangeContent: handlePropertiesChangeContent,
                   onCreateDefaultSchema: createDefaultSchema,
                   onRequestFieldValues: refreshFieldValues,
-                  onOpenSchemaModal,
+                  onOpenSchemaModal: openSchemaModal,
                   onOpenSchemaRawJson: () => {
                     const startedRoot = workspaceRootRef.current
                     reportErrorBanner(null)
@@ -474,7 +645,7 @@ export function EditorWindowFrame({
         <FrontmatterSchemaModal
           schemaResult={schemaResult}
           isDismissDisabled={pendingDialog !== null || isSchemaModalDismissDisabled}
-          shellRef={localShellRef}
+          shellRef={shellRef}
           onSaveSchema={saveSchema}
           onOpenRawJson={async () => {
             const startedRoot = workspaceRootRef.current
@@ -484,9 +655,9 @@ export function EditorWindowFrame({
               reportErrorBanner(null)
               throw new Error('스키마 JSON 파일을 열지 못했습니다.')
             }
-            onCloseSchemaModal()
+            closeSchemaModal()
           }}
-          onClose={onCloseSchemaModal}
+          onClose={closeSchemaModal}
         />
       )}
 
@@ -519,7 +690,7 @@ export function EditorWindowFrame({
           onSelectMatch={(match, pinned) => {
             navigation.jumpToPaletteMatch(match, navigation.resolveActivePaletteScope(), pinned)
           }}
-          onClose={() => updateSymbolPaletteOpen(false)}
+          onClose={() => setIsSymbolPaletteOpen(false)}
         />
       )}
 
@@ -536,7 +707,7 @@ export function EditorWindowFrame({
           }
           onCancel={() => {
             pendingDialog.onCancel?.()
-            onDismissDialog()
+            dismissDialog()
           }}
         />
       )}

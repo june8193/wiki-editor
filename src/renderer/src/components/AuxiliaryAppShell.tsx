@@ -1,19 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createWindowInitContextLoader } from '@shared/window'
 import { getWorkspaceDisplayName } from '@shared/workspace'
-import { useVirtualTabRuntime, VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useConfigController } from '../hooks/useConfigController'
-import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
-import { useErrorBanner } from '../hooks/useErrorBanner'
-import { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValues'
-import { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
+import { useVirtualTabRuntime, VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useWikiApi } from '../hooks/useWikiApi'
-import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
 import { useWindowTitle } from '../hooks/useWindowTitle'
 import { getPaneActiveTab } from '../stores/PaneTabStore'
 import { describeTab, resolveActiveTabContext } from '../stores/tabDescriptor'
-import { EditorWindowFrame } from './EditorWindowFrame'
+import { EditorWindowFrame, useWindowFrame, WindowFrameProvider } from './EditorWindowFrame'
 import { TitleBar } from './TitleBar'
 
 /**
@@ -22,15 +17,19 @@ import { TitleBar } from './TitleBar'
  * tracks the active document title; and closes when open tabs drop to zero.
  */
 export function AuxiliaryAppShell() {
+  return (
+    <WindowFrameProvider>
+      <AuxiliaryAppShellContent />
+    </WindowFrameProvider>
+  )
+}
+
+function AuxiliaryAppShellContent() {
   const wikiApi = useWikiApi()
-  const { errorMessage, reportErrorBanner } = useErrorBanner()
-  const { pendingDialog, dismissDialog, confirmCloseDirtyTab, confirmUnsavedChanges, requestConfirm } =
-    useConfirmDialog()
+  const frame = useWindowFrame()
   const { config, toggleShowHeadingNumbers } = useConfigController({
-    onError: reportErrorBanner
+    onError: frame.reportErrorBanner
   })
-  const [isSchemaModalOpen, setIsSchemaModalOpen] = useState(false)
-  const [isSymbolPaletteOpen, setIsSymbolPaletteOpen] = useState(false)
   const loadInitContext = useMemo(
     () => createWindowInitContextLoader(wikiApi.window),
     [wikiApi.window]
@@ -47,24 +46,14 @@ export function AuxiliaryAppShell() {
       cancelled = true
     }
   }, [loadInitContext])
-  const isDialogOpen = pendingDialog !== null
-  const isShortcutDisabled = isDialogOpen || isSchemaModalOpen || isSymbolPaletteOpen
+
   const editor = useEditorWorkspace({
-    isAutoSavePaused: isDialogOpen,
-    isShortcutDisabled,
+    isAutoSavePaused: frame.isDialogOpen,
+    isShortcutDisabled: frame.isFrameModalOpen,
     loadInitContext,
-    onError: reportErrorBanner,
-    onConfirmCloseDirtyTab: confirmCloseDirtyTab,
-    onConfirmAction: requestConfirm
-  })
-  const frontmatterSchema = useFrontmatterSchema({
-    workspaceRootPath: null,
-    onError: reportErrorBanner
-  })
-  const frontmatterFieldValues = useFrontmatterFieldValues({
-    workspaceRootPath: null,
-    schema: frontmatterSchema.schemaResult?.schema ?? null,
-    activeDocumentKey: editor.activeBuffer?.key ?? null
+    onError: frame.reportErrorBanner,
+    onConfirmCloseDirtyTab: frame.confirmCloseDirtyTab,
+    onConfirmAction: frame.requestConfirm
   })
 
   const activeTab = getPaneActiveTab(editor.layout.panes[editor.layout.activePaneId])
@@ -89,13 +78,6 @@ export function AuxiliaryAppShell() {
     subscribeLayout: editor.subscribeLayout
   })
 
-  useWindowCloseGuard({
-    wikiApi,
-    getDirtySummary: editor.getDirtyCloseSummary,
-    saveDirtyBuffers: editor.ensureCloseBuffersSaved,
-    confirmUnsavedChanges
-  })
-
   const activeTitleName = resolveActiveTabContext(activeTab, {
     buffers: editor.buffers
   }).windowTitleContribution
@@ -111,27 +93,21 @@ export function AuxiliaryAppShell() {
       <EditorWindowFrame
         initialRightSidebarCollapsed
         workspaceRootPath={auxiliaryWorkspaceRootPath}
+        activeDocumentKey={editor.activeBuffer?.key ?? null}
         titleBarSlot={<TitleBar title={windowTitle} />}
-        errorMessage={errorMessage}
-        pendingDialog={pendingDialog}
-        onDismissDialog={dismissDialog}
-        isSchemaModalOpen={isSchemaModalOpen}
-        onOpenSchemaModal={() => setIsSchemaModalOpen(true)}
-        onCloseSchemaModal={() => setIsSchemaModalOpen(false)}
-        onSymbolPaletteOpenChange={setIsSymbolPaletteOpen}
+        closeGuard={{
+          getDirtySummary: editor.getDirtyCloseSummary,
+          saveDirtyBuffers: editor.ensureCloseBuffersSaved
+        }}
         showHeadingNumbers={config.showHeadingNumbers}
         onToggleHeadingNumbers={toggleShowHeadingNumbers}
-        frontmatterSchema={frontmatterSchema}
-        frontmatterFieldValues={frontmatterFieldValues}
         openWorkspaceFile={editor.openWorkspaceFile}
-        reportErrorBanner={reportErrorBanner}
         navigation={editor.navigation}
         paneWorkspaceProps={{
           layout: editor.layout,
           buffers: editor.buffers,
           theme: config.theme,
           autoSave: config.autoSave,
-          isShortcutDisabled,
           dragState: editor.dragState,
           onSetSplitRatio: editor.setSplitRatio,
           onSplitWithTab: editor.splitWithTab,
