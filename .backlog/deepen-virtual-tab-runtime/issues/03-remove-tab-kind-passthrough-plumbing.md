@@ -6,7 +6,7 @@
 
 **Blocked by:** 02-polymorphic-tab-descriptor
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 창 프레임과 **편집 공간** 사이의 `buildPaneWorkspaceProps`·`diffsByKey`·`snapshotsByKey` 다단계 패스스루 배관이 제거되고, **편집기 영역**과 **탭 바**가 다형성 디스크립터 및 가상 탭 런타임 뷰 모델을 직접 소비한다.
 - [ ] **메인 창**·**보조 창** 셸, 창 프레임, **탭 바**에서 중복되던 `tab.kind` 분기 및 파일명/라벨 조합 코드가 제거된다.
