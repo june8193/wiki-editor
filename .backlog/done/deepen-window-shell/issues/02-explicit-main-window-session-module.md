@@ -6,7 +6,7 @@
 
 **Blocked by:** 01-absorb-common-window-frame-concerns
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] **메인 창**의 워크스페이스 수명주기, Git 세션, **폴더 트리**, 편집기 워크스페이스 협력자 연결이 렌더 중 `collaboratorsRef.current` 재할당 없이 명시적 조립 **모듈**로 통합된다.
 - [ ] 단일 호출처 브리지 훅(`useGitSession`, `useMainWorkspaceLifecycle`) 및 `refreshConfigDocRef` 우회가 제거된다.
