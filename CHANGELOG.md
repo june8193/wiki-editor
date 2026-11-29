@@ -5,6 +5,11 @@
 
 ---
 
+## [1.14.0] - 2026-11-29
+
+### Added
+- 주기적 백그라운드 Git Fetch(`git fetch --prune`) 및 원격 수신 표시 기능 추가: 전역 설정(`gitAutoFetch` 기본 활성화, `gitAutoFetchIntervalMs` 기본 3분·최소 30초, 설정 패널 토글 및 주기 선택기 1/3/5/10/30분·다중 창 즉시 반영), 워크스페이스 열기·창 활성 주기·포커스/가시성 복귀 쿨다운 기반 비차단 자동 Fetch(수동 Git 조작 및 오래된 응답 경합 방지, 원격 미설정 로컬 저장소 자동 건너뜀), 백그라운드 실패 시 오류 배너 대신 Git 패널 헤더 `CloudOff` 경고 아이콘 및 호버/클릭 상세 팝오버(발생 시각·사유·`지금 재시도`), 원격 신규 커밋(`behind > 0`) 감지 시 액티비티 바 Git 아이콘 우상단 원격 수신 인디케이터(`↓`) 및 툴팁(`원격 커밋 ↓N`) 표시 지원 ([상세 스펙](.backlog/done/periodic-git-fetch/spec.md), [티켓 01](.backlog/done/periodic-git-fetch/issues/01-config-and-git-fetch-backend.md), [티켓 02](.backlog/done/periodic-git-fetch/issues/02-auto-fetch-scheduler-and-failure-ui.md), [티켓 03](.backlog/done/periodic-git-fetch/issues/03-activity-bar-remote-indicator-and-docs.md))
+
 ## [1.13.1] - 2026-11-29
 
 ### Changed
