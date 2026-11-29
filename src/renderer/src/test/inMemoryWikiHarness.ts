@@ -26,7 +26,7 @@ import {
   FRONTMATTER_SCHEMA_RELATIVE_PATH,
   type FrontmatterSchemaLoadResult
 } from '@shared/frontmatter'
-import { createEmptyGitStatus } from '@shared/git'
+import { createEmptyGitStatus, type GitAutoFetchResult } from '@shared/git'
 import {
   WORKSPACE_OUTSIDE_ERROR_MESSAGE,
   hasBlockedPathSegment,
@@ -1241,7 +1241,10 @@ export function createMultiWindowWikiHarness(
           pull: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
           push: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
           fetch: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          autoFetch: async (workspacePath) => ({ status: createEmptyGitStatus(true, workspacePath) }),
+          autoFetch: async (workspacePath): Promise<GitAutoFetchResult> => ({
+            status: await api.git.status(workspacePath),
+            skipped: 'no-remote'
+          }),
           sync: async (workspacePath) => ({
             status: createEmptyGitStatus(true, workspacePath),
             pulled: true,

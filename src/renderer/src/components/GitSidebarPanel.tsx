@@ -11,6 +11,7 @@ import {
 import {
   Check,
   ChevronDown,
+  CloudOff,
   CloudUpload,
   GitBranch,
   MoreHorizontal,
@@ -24,6 +25,7 @@ import {
 } from '@shared/git'
 import { type DismissReason, useDismissable } from '../hooks/useDismissable'
 import {
+  type AutoFetchFailureState,
   computeGitSectionLayout,
   type GitPanelActions,
   type GitPanelState
@@ -147,28 +149,118 @@ type GitMoreMenuEntry =
 
 interface GitPanelHeaderProps {
   workspaceRootPath: string | null
+  autoFetchFailure: AutoFetchFailureState
+  isRetryAutoFetchDisabled: boolean
   isRefreshDisabled: boolean
   isMoreDisabled: boolean
+  onRetryAutoFetch: () => void
   onRefresh: () => void
   moreMenuEntries: readonly GitMoreMenuEntry[]
 }
 
+function formatAutoFetchFailureTime(iso: string): string {
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) {
+    return iso
+  }
+  return parsed.toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  })
+}
+
 /**
- * Renders the top Git panel header with refresh and the overflow (...) actions menu.
+ * Renders the top Git panel header with auto-fetch warning, refresh, and the overflow (...) actions menu.
  */
 function GitPanelHeader({
   workspaceRootPath,
+  autoFetchFailure,
+  isRetryAutoFetchDisabled,
   isRefreshDisabled,
   isMoreDisabled,
+  onRetryAutoFetch,
   onRefresh,
   moreMenuEntries
 }: GitPanelHeaderProps) {
   const moreMenu = useMenuPopover(isMoreDisabled, workspaceRootPath)
+  const [isFailurePinned, setIsFailurePinned] = useState(false)
+  const [isFailureHovered, setIsFailureHovered] = useState(false)
+  const failureContainerRef = useRef<HTMLDivElement | null>(null)
+  const failureTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const isFailureOpen = autoFetchFailure !== null && (isFailurePinned || isFailureHovered)
+
+  const closeFailurePopover = useCallback((reason?: DismissReason): void => {
+    setIsFailurePinned(false)
+    setIsFailureHovered(false)
+    if (reason === 'escape' && failureContainerRef.current?.contains(document.activeElement)) {
+      failureTriggerRef.current?.focus()
+    }
+  }, [])
+
+  useDismissable(isFailureOpen, failureContainerRef, closeFailurePopover)
+
+  useEffect(() => {
+    setIsFailurePinned(false)
+    setIsFailureHovered(false)
+  }, [workspaceRootPath, autoFetchFailure])
 
   return (
     <div className="git-header">
       <span className="git-header-title">Source Control</span>
       <div className="git-header-actions">
+        {autoFetchFailure && (
+          <div
+            ref={failureContainerRef}
+            className="git-menu-anchor git-auto-fetch-warning-anchor"
+            onMouseEnter={() => setIsFailureHovered(true)}
+            onMouseLeave={() => setIsFailureHovered(false)}
+          >
+            <button
+              ref={failureTriggerRef}
+              type="button"
+              className="git-icon-btn git-auto-fetch-warning-btn"
+              aria-label="자동 Fetch 실패"
+              title="자동 Fetch 실패"
+              aria-haspopup="dialog"
+              aria-expanded={isFailureOpen}
+              onClick={() => setIsFailurePinned((open) => !open)}
+            >
+              <CloudOff size={14} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            {isFailureOpen && (
+              <div
+                className="git-auto-fetch-popover"
+                role="dialog"
+                aria-label="자동 Fetch 실패 정보"
+              >
+                <div className="git-auto-fetch-popover-header">
+                  <span className="git-auto-fetch-popover-title">자동 Fetch 실패</span>
+                  <span className="git-auto-fetch-popover-time">
+                    {formatAutoFetchFailureTime(autoFetchFailure.failedAt)}
+                  </span>
+                </div>
+                <p className="git-auto-fetch-popover-message">{autoFetchFailure.message}</p>
+                <div className="git-auto-fetch-popover-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm git-auto-fetch-retry-btn"
+                    disabled={isRetryAutoFetchDisabled}
+                    onClick={() => {
+                      setIsFailurePinned(false)
+                      setIsFailureHovered(false)
+                      onRetryAutoFetch()
+                    }}
+                  >
+                    지금 재시도
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           className="git-icon-btn"
@@ -581,6 +673,7 @@ export const GitSidebarPanel = memo(function GitSidebarPanel({
     graphState,
     pendingAction,
     errorMessage,
+    autoFetchFailure,
     splitState,
     changesViewState,
     stashDialogScope
@@ -685,8 +778,11 @@ export const GitSidebarPanel = memo(function GitSidebarPanel({
     <section className="git-sidebar" aria-label="Git 소스 제어">
       <GitPanelHeader
         workspaceRootPath={workspaceRootPath}
+        autoFetchFailure={autoFetchFailure}
+        isRetryAutoFetchDisabled={isBusy}
         isRefreshDisabled={!workspaceRootPath || isBusy}
         isMoreDisabled={!workspaceRootPath || !status?.isRepo || isBusy}
+        onRetryAutoFetch={() => void actions.retryAutoFetch()}
         onRefresh={actions.refreshStatus}
         moreMenuEntries={moreMenuEntries}
       />

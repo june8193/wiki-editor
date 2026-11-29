@@ -40,6 +40,7 @@ function buildGitStatus(overrides: Partial<GitStatus> = {}): GitStatus {
 
 interface GitSidebarPanelTestOverrides extends Partial<GitPanelState> {
   onDismissError?: GitPanelActions['dismissError']
+  onRetryAutoFetch?: GitPanelActions['retryAutoFetch']
   onRefresh?: () => void
   onInitRepo?: () => void
   onStageFile?: (path: string) => void
@@ -96,6 +97,7 @@ function buildProps(overrides: GitSidebarPanelTestOverrides = {}): GitSidebarPan
     graphState: overrides.graphState ?? createInitialGitGraphState(),
     pendingAction: overrides.pendingAction ?? null,
     errorMessage: overrides.errorMessage ?? null,
+    autoFetchFailure: overrides.autoFetchFailure ?? null,
     splitState: overrides.splitState ?? createDefaultGitPanelSplitState(),
     changesViewState: overrides.changesViewState ?? createDefaultGitChangesViewState(),
     stashDialogScope: overrides.stashDialogScope ?? null
@@ -129,6 +131,7 @@ function buildProps(overrides: GitSidebarPanelTestOverrides = {}): GitSidebarPan
     push: (overrides.onPush ?? vi.fn()) as GitPanelActions['push'],
     fetch: (overrides.onFetch ?? vi.fn()) as GitPanelActions['fetch'],
     sync: (overrides.onSync ?? vi.fn()) as GitPanelActions['sync'],
+    retryAutoFetch: (overrides.onRetryAutoFetch ?? vi.fn()) as GitPanelActions['retryAutoFetch'],
     openStashDialog: overrides.onOpenStashDialog ?? vi.fn(),
     closeStashDialog: vi.fn(),
     submitStashDialog: vi.fn(async () => true),
@@ -2764,5 +2767,55 @@ describe('GitSidebarPanel', () => {
     fireEvent.contextMenu(within(changesGroup).getByTitle('a/b/c'))
     await user.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '절대 경로 복사' }))
     expect(onCopyPath).toHaveBeenCalledWith('a/b/c', 'absolute')
+  })
+
+  it('renders auto-fetch failure CloudOff warning left of Refresh with hover/click popover and retry action', async () => {
+    const user = userEvent.setup()
+    const onRetryAutoFetch = vi.fn(async () => undefined)
+    const noFailureProps = buildProps({ autoFetchFailure: null, onRetryAutoFetch })
+    const { rerender } = render(<GitSidebarPanel {...noFailureProps} />)
+
+    expect(screen.queryByRole('button', { name: '자동 Fetch 실패' })).not.toBeInTheDocument()
+
+    const failureProps = buildProps({
+      autoFetchFailure: {
+        message: 'Authentication failed for remote',
+        failedAt: '2026-11-29T12:34:56.000Z'
+      },
+      onRetryAutoFetch
+    })
+    rerender(<GitSidebarPanel {...failureProps} />)
+
+    const header = screen.getByText('Source Control').closest('.git-header') as HTMLElement
+    const headerButtons = within(header).getAllByRole('button')
+    expect(headerButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
+      '자동 Fetch 실패',
+      'Git 상태 새로고침',
+      '더 보기'
+    ])
+
+    const warningBtn = screen.getByRole('button', { name: '자동 Fetch 실패' })
+
+    // Hover opens popover, mouseLeave closes when not pinned
+    await user.hover(warningBtn)
+    const hoverPopover = screen.getByRole('dialog', { name: '자동 Fetch 실패 정보' })
+    expect(within(hoverPopover).getByText('자동 Fetch 실패')).toBeInTheDocument()
+    expect(within(hoverPopover).getByText('Authentication failed for remote')).toBeInTheDocument()
+    expect(within(hoverPopover).getByRole('button', { name: '지금 재시도' })).toBeInTheDocument()
+    await user.unhover(warningBtn)
+    expect(screen.queryByRole('dialog', { name: '자동 Fetch 실패 정보' })).not.toBeInTheDocument()
+
+    // Click pins popover open, clicking 지금 재시도 calls retryAutoFetch and closes
+    await user.click(warningBtn)
+    const clickPopover = screen.getByRole('dialog', { name: '자동 Fetch 실패 정보' })
+    await user.click(within(clickPopover).getByRole('button', { name: '지금 재시도' }))
+    expect(onRetryAutoFetch).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: '자동 Fetch 실패 정보' })).not.toBeInTheDocument()
+
+    // Escape closes pinned popover
+    await user.click(warningBtn)
+    expect(screen.getByRole('dialog', { name: '자동 Fetch 실패 정보' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: '자동 Fetch 실패 정보' })).not.toBeInTheDocument()
   })
 })

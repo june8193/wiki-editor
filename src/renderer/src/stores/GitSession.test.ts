@@ -12,6 +12,7 @@ import {
 } from '@shared/git'
 import type { WikiGitApi } from '@shared/ipc'
 import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
+import * as rendererLogger from '../logging/rendererLogger'
 import {
   computeGitSectionLayout,
   GitSession,
@@ -67,8 +68,9 @@ function makeCommitDetail(hash: string): GitCommitDetail {
 }
 
 function createTestGitApi(overrides: Partial<WikiGitApi> = {}): WikiGitApi {
+  const statusFn = overrides.status ?? vi.fn(async (ws: string) => makeStatus('main', 0, ws))
   return {
-    status: vi.fn(async (ws) => makeStatus('main', 0, ws)),
+    status: statusFn,
     init: vi.fn(async (ws) => makeStatus('main', 0, ws)),
     stage: vi.fn(async (ws) => makeStatus('main', 0, ws)),
     stageAll: vi.fn(async (ws) => makeStatus('main', 0, ws)),
@@ -82,7 +84,7 @@ function createTestGitApi(overrides: Partial<WikiGitApi> = {}): WikiGitApi {
     pull: vi.fn(async (ws) => makeStatus('main', 0, ws)),
     push: vi.fn(async (ws) => makeStatus('main', 0, ws)),
     fetch: vi.fn(async (ws) => makeStatus('main', 0, ws)),
-    autoFetch: vi.fn(async (ws) => ({ status: makeStatus('main', 0, ws) })),
+    autoFetch: overrides.autoFetch ?? vi.fn(async (ws) => ({ status: await statusFn(ws) })),
     sync: vi.fn(async (ws) => ({
       status: makeStatus('main', 0, ws),
       pulled: true,
@@ -1143,6 +1145,218 @@ describe('GitSession', () => {
     expect(session.getSnapshot().panelState.status?.repoRoot).toBe('C:/repo-b')
 
     session.dispose()
+  })
+
+  it('runs initial autoFetch once on repo open, repeats on interval while visible, pauses when hidden, and responds immediately to config changes', async () => {
+    vi.useFakeTimers()
+    try {
+      const autoFetchMock = vi.fn<WikiGitApi['autoFetch']>(async (ws) => ({
+        status: makeStatus('main', 0, ws)
+      }))
+      const session = new GitSession({
+        gitApi: createTestGitApi({ autoFetch: autoFetchMock }),
+        buffers: createStubBuffers(),
+        diffTabs: createStubDiffTabs(),
+        confirm: createStubConfirm(),
+        refreshTree: async () => undefined,
+        workspaceRootPath: 'C:/repo'
+      })
+      session.setAutoFetchConfig({ enabled: true, intervalMs: 180_000 })
+      await vi.advanceTimersByTimeAsync(0)
+
+      // Initial status confirms isRepo=true -> 1 initial autoFetch
+      expect(autoFetchMock).toHaveBeenCalledTimes(1)
+      expect(autoFetchMock).toHaveBeenCalledWith('C:/repo')
+
+      // Manual refreshStatus does not re-trigger initial autoFetch
+      await session.actions.refreshStatus()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(1)
+
+      // Periodic execution at 180s
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(autoFetchMock).toHaveBeenCalledTimes(2)
+
+      // Pause when window is hidden
+      session.setWindowVisible(false)
+      await vi.advanceTimersByTimeAsync(360_000)
+      expect(autoFetchMock).toHaveBeenCalledTimes(2)
+
+      // Resume when visible (and cooldown >= 60s elapsed -> immediate fetch + timer resumed)
+      session.setWindowVisible(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(3)
+
+      // Disable via config -> cancels scheduled timer
+      session.setAutoFetchConfig({ enabled: false, intervalMs: 180_000 })
+      await vi.advanceTimersByTimeAsync(360_000)
+      expect(autoFetchMock).toHaveBeenCalledTimes(3)
+
+      // Re-enable with shorter interval (30s) -> immediately schedules with new interval
+      session.setAutoFetchConfig({ enabled: true, intervalMs: 30_000 })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(autoFetchMock).toHaveBeenCalledTimes(4)
+
+      session.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('enforces focus/visibility cooldown (including manual fetch/pull/sync), skips during mutations, and discards stale autoFetch results', async () => {
+    vi.useFakeTimers()
+    try {
+      const autoFetchDeferred = createDeferred<{ status: GitStatus }>()
+      let resolveAutoFetchImmediately = true
+      const autoFetchMock = vi.fn<WikiGitApi['autoFetch']>(async (ws) => {
+        if (!resolveAutoFetchImmediately) {
+          return autoFetchDeferred.promise
+        }
+        return { status: makeStatus('main', 0, ws) }
+      })
+      const manualFetchDeferred = createDeferred<GitStatus>()
+      const manualFetchMock = vi.fn<WikiGitApi['fetch']>(() => manualFetchDeferred.promise)
+
+      const session = new GitSession({
+        gitApi: createTestGitApi({
+          autoFetch: autoFetchMock,
+          fetch: manualFetchMock
+        }),
+        buffers: createStubBuffers(),
+        diffTabs: createStubDiffTabs(),
+        confirm: createStubConfirm(),
+        refreshTree: async () => undefined,
+        workspaceRootPath: 'C:/repo-a'
+      })
+      session.setAutoFetchConfig({ enabled: true, intervalMs: 180_000 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(1)
+
+      // Focus before 60s cooldown -> skipped
+      await vi.advanceTimersByTimeAsync(30_000)
+      session.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(1)
+
+      // Focus after 60s cooldown -> triggers immediately
+      await vi.advanceTimersByTimeAsync(30_000)
+      session.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(2)
+
+      // Manual fetch resets cooldown
+      await vi.advanceTimersByTimeAsync(50_000)
+      const manualFetchPromise = session.actions.fetch()
+      expect(session.getSnapshot().isMutating).toBe(true)
+      // Periodic timer fires while manual fetch is in flight -> skipped
+      await vi.advanceTimersByTimeAsync(130_000)
+      expect(autoFetchMock).toHaveBeenCalledTimes(2)
+
+      manualFetchDeferred.resolve(makeStatus('main', 1, 'C:/repo-a'))
+      await manualFetchPromise
+      await vi.advanceTimersByTimeAsync(0)
+
+      // Focus 20s after manual fetch (< 60s) -> skipped
+      await vi.advanceTimersByTimeAsync(20_000)
+      session.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(2)
+
+      // Cooldown uses min(60_000, intervalMs) when intervalMs < 60_000
+      session.setAutoFetchConfig({ enabled: true, intervalMs: 30_000 })
+      await vi.advanceTimersByTimeAsync(10_000) // total 30s since manual fetch
+      session.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(autoFetchMock).toHaveBeenCalledTimes(3)
+
+      // In-flight autoFetch does NOT lock isMutating / pendingAction, and discards stale result on workspace switch
+      resolveAutoFetchImmediately = false
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(autoFetchMock).toHaveBeenCalledTimes(4)
+      expect(session.getSnapshot().isMutating).toBe(false)
+      expect(session.getSnapshot().panelState.pendingAction).toBeNull()
+
+      resolveAutoFetchImmediately = true
+      session.setWorkspaceRootPath('C:/repo-b')
+      autoFetchDeferred.resolve({ status: makeStatus('stale-branch', 9, 'C:/repo-a') })
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(session.getSnapshot().panelState.workspaceRootPath).toBe('C:/repo-b')
+      expect(session.getSnapshot().panelState.status?.branch).toBe('main')
+      expect(session.getSnapshot().panelState.status?.ahead).toBe(0)
+
+      session.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tracks autoFetchFailure with warn log without errorMessage, skips no-remote silently, and clears on retry/sync/workspace switch', async () => {
+    vi.useFakeTimers()
+    const warnSpy = vi.spyOn(rendererLogger, 'logRendererWarn').mockImplementation(() => undefined)
+    try {
+      vi.setSystemTime(new Date('2026-11-29T12:00:00.000Z'))
+      let mode: 'no-remote' | 'fail' | 'ok' = 'no-remote'
+      const autoFetchMock = vi.fn<WikiGitApi['autoFetch']>(async (ws) => {
+        if (mode === 'no-remote') {
+          return { status: makeStatus('main', 0, ws), skipped: 'no-remote' }
+        }
+        if (mode === 'fail') {
+          throw new Error('Could not resolve host')
+        }
+        return { status: makeStatus('main', 0, ws) }
+      })
+
+      const session = new GitSession({
+        gitApi: createTestGitApi({ autoFetch: autoFetchMock }),
+        buffers: createStubBuffers(),
+        diffTabs: createStubDiffTabs(),
+        confirm: createStubConfirm(),
+        refreshTree: async () => undefined,
+        workspaceRootPath: 'C:/repo-a'
+      })
+      await vi.advanceTimersByTimeAsync(0)
+
+      // no-remote skips silently
+      expect(session.getSnapshot().panelState.autoFetchFailure).toBeNull()
+      expect(session.getSnapshot().panelState.errorMessage).toBeNull()
+      expect(warnSpy).not.toHaveBeenCalled()
+
+      // Periodic failure sets autoFetchFailure + warn log, without errorMessage
+      mode = 'fail'
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(session.getSnapshot().panelState.errorMessage).toBeNull()
+      expect(session.getSnapshot().panelState.autoFetchFailure).toEqual({
+        message: 'Could not resolve host',
+        failedAt: '2026-11-29T12:03:00.000Z'
+      })
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+
+      // retryAutoFetch succeeds -> clears autoFetchFailure
+      mode = 'ok'
+      await session.actions.retryAutoFetch()
+      expect(session.getSnapshot().panelState.autoFetchFailure).toBeNull()
+
+      // Fail again, then manual pull clears autoFetchFailure
+      mode = 'fail'
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(session.getSnapshot().panelState.autoFetchFailure).not.toBeNull()
+      await session.actions.pull()
+      expect(session.getSnapshot().panelState.autoFetchFailure).toBeNull()
+
+      // Fail again, then workspace switch clears autoFetchFailure
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(session.getSnapshot().panelState.autoFetchFailure).not.toBeNull()
+      mode = 'ok'
+      session.setWorkspaceRootPath('C:/repo-b')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(session.getSnapshot().panelState.autoFetchFailure).toBeNull()
+
+      session.dispose()
+    } finally {
+      warnSpy.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
 })

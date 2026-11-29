@@ -12,6 +12,7 @@
   --danger-color: #cf222e;
   --danger-hover: #a40e26;
   --danger-contrast: #ffffff;
+  --warning-color: #9a6700;
   --code-bg: #f6f8fa;
   --cm-heading: #0550ae;
   --cm-link: #0969da;
@@ -65,6 +66,7 @@
   --danger-color: #f85149;
   --danger-hover: #ff7b72;
   --danger-contrast: #0d1117;
+  --warning-color: #d29922;
   --code-bg: #161b22;
   --cm-heading: #79c0ff;
   --cm-link: #58a6ff;
@@ -2784,6 +2786,59 @@ body.is-resizing-mermaid * {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.git-auto-fetch-warning-btn,
+.git-auto-fetch-warning-btn:hover:not(:disabled) {
+  color: var(--warning-color);
+}
+
+.git-auto-fetch-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  width: 240px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background-color: var(--bg-surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.git-auto-fetch-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-auto-fetch-popover-title {
+  color: var(--warning-color);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.git-auto-fetch-popover-time {
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.git-auto-fetch-popover-message {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.git-auto-fetch-popover-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .git-icon-btn,

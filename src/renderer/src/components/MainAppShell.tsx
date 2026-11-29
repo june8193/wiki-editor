@@ -223,6 +223,29 @@ function MainAppShellContent() {
 
   useEffect(() => session.start(), [session])
 
+  useEffect(() => {
+    session.git.setAutoFetchConfig({
+      enabled: config.gitAutoFetch,
+      intervalMs: config.gitAutoFetchIntervalMs
+    })
+  }, [config.gitAutoFetch, config.gitAutoFetchIntervalMs, session])
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      session.git.setWindowVisible(document.visibilityState !== 'hidden')
+    }
+    const handleFocus = () => {
+      session.git.onWindowFocus()
+    }
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
+    window.addEventListener('focus', handleFocus)
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility)
+      window.removeEventListener('focus', handleFocus)
+    }
+  }, [session])
+
   const hasExternalModalOpen =
     git.panelState.stashDialogScope !== null || isSettingsOpen || isManualOpen
   const isEditorShortcutDisabled = isFrameModalOpen || hasExternalModalOpen

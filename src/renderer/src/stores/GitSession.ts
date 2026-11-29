@@ -1,5 +1,9 @@
 import { toErrorMessage } from '@shared/errors'
 import {
+  DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS,
+  MIN_GIT_AUTO_FETCH_INTERVAL_MS
+} from '@shared/config'
+import {
   collectGitStagedPaths,
   collectGitStatusPaths,
   collectGitUnstagedPaths,
@@ -142,6 +146,16 @@ export function createDefaultGitChangesViewState(): GitChangesViewState {
   }
 }
 
+export type AutoFetchFailureState = {
+  message: string
+  failedAt: string
+} | null
+
+export interface GitAutoFetchConfig {
+  enabled: boolean
+  intervalMs: number
+}
+
 export interface GitPanelState {
   workspaceRootPath: string | null
   status: GitStatus | null
@@ -151,6 +165,7 @@ export interface GitPanelState {
   graphState: GitGraphState
   pendingAction: string | null
   errorMessage: string | null
+  autoFetchFailure: AutoFetchFailureState
   splitState: GitPanelSplitState
   changesViewState: GitChangesViewState
   stashDialogScope: 'unstaged' | 'all' | null
@@ -166,6 +181,7 @@ function createDefaultGitPanelState(workspaceRootPath: string | null = null): Gi
     graphState: createInitialGitGraphState(),
     pendingAction: null,
     errorMessage: null,
+    autoFetchFailure: null,
     splitState: createDefaultGitPanelSplitState(),
     changesViewState: createDefaultGitChangesViewState(),
     stashDialogScope: null
@@ -238,6 +254,7 @@ export interface GitPanelActions {
   push: () => Promise<void>
   fetch: () => Promise<void>
   sync: () => Promise<void>
+  retryAutoFetch: () => Promise<void>
   openStashDialog: (initialScope?: 'unstaged' | 'all') => void
   closeStashDialog: () => void
   submitStashDialog: (options: GitStashCreateOptions) => Promise<boolean>
@@ -261,6 +278,7 @@ interface ApplyWorkspaceGitStateOptions {
   fetchRepoMetadata?: boolean
   refreshStashes?: boolean
   skipWorkingTreeDiffRefresh?: boolean
+  silentGraphRefresh?: boolean
 }
 
 interface WorkspaceBufferMutationTarget {
@@ -272,6 +290,7 @@ interface GitActionExecutionOptions {
   affectsWorkspaceFiles?: boolean
   fetchRepoMetadata?: boolean
   refreshStashes?: boolean
+  isRemoteSyncAction?: boolean
   bufferMutationTarget?: WorkspaceBufferMutationTarget
   fallbackError: string
   fallbackStatusOnFailure?: GitStatus
@@ -425,6 +444,13 @@ export class GitSession {
   private mutationCounter = 0
 
   private isStatusRefreshInFlight = false
+  private autoFetchEnabled = true
+  private autoFetchIntervalMs = DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS
+  private isWindowVisible = true
+  private autoFetchTimer: ReturnType<typeof setTimeout> | null = null
+  private isAutoFetchInFlight = false
+  private initialAutoFetchTriggeredForEpoch = false
+  private lastFetchCompletedAtMs: number | null = null
 
   private readonly commitDetailChannel: DetailSelectionChannel<string, GitCommitDetail>
   private readonly stashDetailChannel: DetailSelectionChannel<GitStashEntry, GitStashDetail>
@@ -522,6 +548,7 @@ export class GitSession {
       push: this.push,
       fetch: this.fetch,
       sync: this.sync,
+      retryAutoFetch: this.retryAutoFetch,
       openStashDialog: this.openStashDialog,
       closeStashDialog: this.closeStashDialog,
       submitStashDialog: this.submitStashDialog,
@@ -558,8 +585,168 @@ export class GitSession {
       !this.isStatusRefreshInFlight
     ) {
       void this.refreshStatus()
+    } else if (this.snapshot.panelState.status?.isRepo) {
+      this.scheduleNextAutoFetch()
     }
     return this.dispose
+  }
+
+  setAutoFetchConfig = (config: GitAutoFetchConfig): void => {
+    const nextIntervalMs =
+      Number.isFinite(config.intervalMs) && config.intervalMs >= MIN_GIT_AUTO_FETCH_INTERVAL_MS
+        ? Math.floor(config.intervalMs)
+        : DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS
+    const changed =
+      this.autoFetchEnabled !== config.enabled || this.autoFetchIntervalMs !== nextIntervalMs
+    this.autoFetchEnabled = config.enabled
+    this.autoFetchIntervalMs = nextIntervalMs
+    if (!changed) {
+      return
+    }
+    this.clearAutoFetchTimer()
+    if (this.autoFetchEnabled) {
+      this.scheduleNextAutoFetch()
+    }
+  }
+
+  setWindowVisible = (visible: boolean): void => {
+    const wasVisible = this.isWindowVisible
+    this.isWindowVisible = visible
+    if (!visible) {
+      this.clearAutoFetchTimer()
+      return
+    }
+    if (!wasVisible) {
+      this.maybeRunCooldownAutoFetch()
+    }
+    this.scheduleNextAutoFetch()
+  }
+
+  onWindowFocus = (): void => {
+    this.isWindowVisible = true
+    this.maybeRunCooldownAutoFetch()
+    this.scheduleNextAutoFetch()
+  }
+
+  private clearAutoFetchFailure(): void {
+    if (this.snapshot.panelState.autoFetchFailure !== null) {
+      this.updatePanelState({ autoFetchFailure: null })
+    }
+  }
+
+  private clearAutoFetchTimer(): void {
+    if (this.autoFetchTimer !== null) {
+      clearTimeout(this.autoFetchTimer)
+      this.autoFetchTimer = null
+    }
+  }
+
+  private scheduleNextAutoFetch(): void {
+    this.clearAutoFetchTimer()
+    if (
+      !this.active ||
+      !this.autoFetchEnabled ||
+      !this.isWindowVisible ||
+      !this.snapshot.panelState.status?.isRepo ||
+      this.isAutoFetchInFlight
+    ) {
+      return
+    }
+    this.autoFetchTimer = setTimeout(() => {
+      this.autoFetchTimer = null
+      void this.runBackgroundAutoFetch()
+    }, this.autoFetchIntervalMs)
+  }
+
+  private maybeRunCooldownAutoFetch(): void {
+    if (
+      !this.active ||
+      !this.autoFetchEnabled ||
+      !this.isWindowVisible ||
+      !this.snapshot.panelState.status?.isRepo
+    ) {
+      return
+    }
+    const cooldownMs = Math.min(60_000, this.autoFetchIntervalMs)
+    const elapsed =
+      this.lastFetchCompletedAtMs === null ? Number.POSITIVE_INFINITY : Date.now() - this.lastFetchCompletedAtMs
+    if (elapsed >= cooldownMs) {
+      void this.runBackgroundAutoFetch()
+    }
+  }
+
+  private async runBackgroundAutoFetch(options?: { bypassEnabled?: boolean }): Promise<void> {
+    this.clearAutoFetchTimer()
+    const ctx = this.currentRequestContext()
+    if (
+      !ctx ||
+      !this.snapshot.panelState.status?.isRepo ||
+      this.mutationToken !== null ||
+      this.isAutoFetchInFlight
+    ) {
+      this.scheduleNextAutoFetch()
+      return
+    }
+    if (!options?.bypassEnabled && !this.autoFetchEnabled) {
+      return
+    }
+
+    const startMutationCounter = this.mutationCounter
+    const startRequestSeq = this.requestSeq
+    const startLogRequestSeq = this.logRequestSeq
+    this.isAutoFetchInFlight = true
+    try {
+      const result = await this.gitApi.autoFetch(ctx.rootPath)
+      if (
+        !this.isCurrentRequest(ctx) ||
+        this.mutationToken !== null ||
+        this.mutationCounter !== startMutationCounter ||
+        this.requestSeq !== startRequestSeq ||
+        this.logRequestSeq !== startLogRequestSeq
+      ) {
+        return
+      }
+      this.lastFetchCompletedAtMs = Date.now()
+      this.clearAutoFetchFailure()
+      if (result.skipped === 'no-remote') {
+        return
+      }
+      await this.applyWorkspaceGitState(ctx, result.status, {
+        fetchRepoMetadata: true,
+        refreshStashes: false,
+        skipWorkingTreeDiffRefresh: true,
+        silentGraphRefresh: true
+      })
+    } catch (error: unknown) {
+      if (
+        !this.isCurrentRequest(ctx) ||
+        this.mutationToken !== null ||
+        this.mutationCounter !== startMutationCounter
+      ) {
+        return
+      }
+      this.lastFetchCompletedAtMs = Date.now()
+      const message = toErrorMessage(error, '자동 Fetch에 실패했습니다.')
+      logRendererWarn('git', 'Git auto fetch failed', {
+        data: { workspaceRootPath: ctx.rootPath, errorMessage: message },
+        error
+      })
+      this.updatePanelState({
+        autoFetchFailure: {
+          message,
+          failedAt: new Date().toISOString()
+        }
+      })
+    } finally {
+      if (this.workspaceEpoch === ctx.epoch) {
+        this.isAutoFetchInFlight = false
+        this.scheduleNextAutoFetch()
+      }
+    }
+  }
+
+  private retryAutoFetch = async (): Promise<void> => {
+    await this.runBackgroundAutoFetch({ bypassEnabled: true })
   }
 
   private resetTransientTracking(): void {
@@ -568,6 +755,10 @@ export class GitSession {
     this.logRequestSeq += 1
     this.mutationToken = null
     this.isStatusRefreshInFlight = false
+    this.clearAutoFetchTimer()
+    this.isAutoFetchInFlight = false
+    this.initialAutoFetchTriggeredForEpoch = false
+    this.lastFetchCompletedAtMs = null
     this.commitDetailChannel.invalidate()
     this.stashDetailChannel.invalidate()
   }
@@ -718,7 +909,8 @@ export class GitSession {
   private async fetchCommitLog(
     ctx: GitRequestContext,
     scope: GitLogScope,
-    append: boolean
+    append: boolean,
+    silent = false
   ): Promise<void> {
     if (!this.isCurrentRequest(ctx)) {
       return
@@ -727,14 +919,16 @@ export class GitSession {
     const currentGraph = this.snapshot.panelState.graphState
     const skip = append ? currentGraph.commits.length : 0
 
-    this.updatePanelState({
-      graphState: {
-        ...currentGraph,
-        isLoading: append ? currentGraph.isLoading : true,
-        isLoadingMore: append,
-        errorMessage: null
-      }
-    })
+    if (!silent) {
+      this.updatePanelState({
+        graphState: {
+          ...currentGraph,
+          isLoading: append ? currentGraph.isLoading : true,
+          isLoadingMore: append,
+          errorMessage: null
+        }
+      })
+    }
 
     try {
       const result = await this.gitApi.log(ctx.rootPath, {
@@ -761,22 +955,21 @@ export class GitSession {
         }
       })
     } catch (error: unknown) {
-      if (!this.isCurrentLogRequest(ctx, logSeq, scope)) {
-        return
+      if (!silent && this.isCurrentLogRequest(ctx, logSeq, scope)) {
+        const message = toErrorMessage(error, '커밋 히스토리를 불러오지 못했습니다.')
+        this.updatePanelState({
+          graphState: {
+            ...this.snapshot.panelState.graphState,
+            errorMessage: message
+          }
+        })
+        logRendererError('git', 'Git commit log fetch failed', {
+          data: { workspaceRootPath: ctx.rootPath, scope, skip, errorMessage: message },
+          error
+        })
       }
-      const message = toErrorMessage(error, '커밋 히스토리를 불러오지 못했습니다.')
-      this.updatePanelState({
-        graphState: {
-          ...this.snapshot.panelState.graphState,
-          errorMessage: message
-        }
-      })
-      logRendererError('git', 'Git commit log fetch failed', {
-        data: { workspaceRootPath: ctx.rootPath, scope, skip, errorMessage: message },
-        error
-      })
     } finally {
-      if (this.active && this.logRequestSeq === logSeq) {
+      if (!silent && this.active && this.logRequestSeq === logSeq) {
         const latest = this.snapshot.panelState.graphState
         this.updatePanelState({
           graphState: {
@@ -841,7 +1034,12 @@ export class GitSession {
         runNonFatalQuery(this.gitApi.branches(ctx.rootPath), (branchList) =>
           this.updatePanelState({ branchList })
         ),
-        this.fetchCommitLog(ctx, this.snapshot.panelState.graphState.scope, false)
+        this.fetchCommitLog(
+          ctx,
+          this.snapshot.panelState.graphState.scope,
+          false,
+          options.silentGraphRefresh ?? false
+        )
       )
     }
     await Promise.all(tasks)
@@ -881,6 +1079,16 @@ export class GitSession {
         return
       }
       await this.applyWorkspaceGitState(ctx, nextStatus, { fetchRepoMetadata: true })
+      if (
+        this.isCurrentRequest(ctx) &&
+        nextStatus.isRepo &&
+        !this.initialAutoFetchTriggeredForEpoch
+      ) {
+        this.initialAutoFetchTriggeredForEpoch = true
+        if (this.autoFetchEnabled && this.isWindowVisible) {
+          void this.runBackgroundAutoFetch()
+        }
+      }
     } catch (error: unknown) {
       if (!this.isCurrentRequest(ctx)) {
         return
@@ -1148,6 +1356,11 @@ export class GitSession {
       }
 
       const nextStatus = await options.run(ctx.rootPath)
+      if (options.isRemoteSyncAction && this.isCurrentRequest(ctx)) {
+        this.lastFetchCompletedAtMs = Date.now()
+        this.clearAutoFetchFailure()
+        this.scheduleNextAutoFetch()
+      }
       await this.applyWorkspaceGitState(ctx, nextStatus, {
         fetchRepoMetadata: options.fetchRepoMetadata,
         refreshStashes: options.refreshStashes,
@@ -1191,6 +1404,7 @@ export class GitSession {
     return {
       affectsWorkspaceFiles: true,
       fetchRepoMetadata: true,
+      isRemoteSyncAction: true,
       fallbackError: 'Sync에 실패했습니다.',
       run: async (rootPath) => (await this.gitApi.sync(rootPath)).status
     }
@@ -1358,6 +1572,7 @@ export class GitSession {
     await this.runGitAction('Pull', {
       affectsWorkspaceFiles: true,
       fetchRepoMetadata: true,
+      isRemoteSyncAction: true,
       fallbackError: 'Pull에 실패했습니다.',
       run: (rootPath) => this.gitApi.pull(rootPath)
     })
@@ -1370,6 +1585,7 @@ export class GitSession {
   private fetch = async (): Promise<void> => {
     await this.runGitAction('Fetch', {
       fetchRepoMetadata: true,
+      isRemoteSyncAction: true,
       fallbackError: 'Fetch에 실패했습니다.',
       run: (rootPath) => this.gitApi.fetch(rootPath)
     })
