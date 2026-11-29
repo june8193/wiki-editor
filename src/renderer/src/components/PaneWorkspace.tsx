@@ -2,21 +2,17 @@ import { DragEvent, useCallback, useEffect, useRef, useState } from 'react'
 import type { ThemeMode } from '@shared/config'
 import type { DocumentBufferSnapshot } from '@shared/documentBuffer'
 import type { GitDiffRequest } from '@shared/git'
-import type { DocumentSearchJumpRequest } from '@shared/search'
 import type { ActiveTabDragSession } from '@shared/window'
 import type { WorkspaceEntry } from '@shared/workspace'
 import { DEFAULT_SPLIT_RATIO } from '@shared/window'
-import type { OutlineActiveHeadingReport, OutlineScrollRequest } from '../editor/outlineScrollSpy'
-import type {
-  PaneDiffJumpRequest,
-  PaneHistoryAvailability,
-  PaneSnapshotJumpRequest
-} from '../stores/PaneNavigationCoordinator'
+import type { OutlineActiveHeadingReport } from '../editor/outlineScrollSpy'
+import type { PaneHistoryAvailability, PaneJumpTarget } from '../stores/PaneNavigationCoordinator'
 import {
   canAcceptIncomingSplitDrop,
   canSplitWithTab,
   PaneId,
   PaneLayoutState,
+  SPLIT_RATIO_BOUNDS,
   SplitDirection
 } from '../stores/PaneTabStore'
 import {
@@ -25,30 +21,24 @@ import {
   isExternalTabDragEvent,
   type TabDragUiState
 } from '../stores/tabDragDrop'
-import type { DocumentEditorFindControl } from './DocumentEditor'
-import type { GitDiffContentState, GitDiffNavigationProps } from './GitDiffViewer'
+import type { PaneFindControl } from '../hooks/usePaneFindSession'
+import type { GitDiffNavigationProps } from './GitDiffViewer'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { PaneView } from './PaneView'
-import type { SnapshotContentState } from './SnapshotViewer'
-import { SplitSplitter } from './SplitSplitter'
+import { ResizableSeparator } from './ResizableSeparator'
 
 export interface PaneWorkspaceProps {
   layout: PaneLayoutState
   buffers: DocumentBufferSnapshot
-  diffsByKey: Record<string, GitDiffContentState>
-  snapshotsByKey?: Record<string, SnapshotContentState>
   getDiffNavigation?: (request: GitDiffRequest) => GitDiffNavigationProps | undefined
   theme: ThemeMode
   autoSave: boolean
-  scrollRequest?: OutlineScrollRequest | null
-  searchJumpRequest?: DocumentSearchJumpRequest | null
-  diffJumpRequest?: PaneDiffJumpRequest | null
-  snapshotJumpRequest?: PaneSnapshotJumpRequest | null
+  jumpTargetByPane?: Record<PaneId, PaneJumpTarget | null>
   historyByPane?: Record<PaneId, PaneHistoryAvailability>
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
   dragState: TabDragUiState
-  getPaneFindControl?: (paneId: PaneId) => DocumentEditorFindControl
+  getPaneFindControl?: (paneId: PaneId) => PaneFindControl
   onSetSplitRatio: (ratio: number) => void
   onSplitWithTab: (sourcePaneId: PaneId, tabId: string, splitDirection: SplitDirection) => void
   onActiveHeadingChange?: (report: OutlineActiveHeadingReport) => void
@@ -67,15 +57,10 @@ const SPLIT_DROP_ZONES: ReadonlyArray<{
 export function PaneWorkspace({
   layout,
   buffers,
-  diffsByKey,
-  snapshotsByKey,
   getDiffNavigation,
   theme,
   autoSave,
-  scrollRequest = null,
-  searchJumpRequest = null,
-  diffJumpRequest = null,
-  snapshotJumpRequest = null,
+  jumpTargetByPane,
   historyByPane,
   isShortcutDisabled = false,
   workspaceMarkdownFiles,
@@ -163,15 +148,9 @@ export function PaneWorkspace({
     splitMode: layout.splitMode,
     theme,
     autoSave,
-    scrollRequest,
-    searchJumpRequest,
-    diffJumpRequest,
-    snapshotJumpRequest,
     isShortcutDisabled,
     workspaceMarkdownFiles,
     buffers,
-    diffsByKey,
-    snapshotsByKey,
     getDiffNavigation,
     diffSplitRatio,
     onChangeDiffSplitRatio: setDiffSplitRatio,
@@ -195,6 +174,7 @@ export function PaneWorkspace({
         pane={layout.panes.primary}
         isActivePane={layout.activePaneId === 'primary'}
         flexRatio={isSplit ? layout.splitRatio : undefined}
+        jumpTarget={jumpTargetByPane?.primary ?? null}
         history={historyByPane?.primary}
         findControl={getPaneFindControl?.('primary')}
         {...sharedPaneProps}
@@ -224,18 +204,25 @@ export function PaneWorkspace({
 
       {layout.splitMode !== 'single' && (
         <>
-          <SplitSplitter
+          <ResizableSeparator
+            orientation={layout.splitMode === 'horizontal' ? 'vertical' : 'horizontal'}
+            mode="ratio"
+            value={layout.splitRatio}
+            bounds={SPLIT_RATIO_BOUNDS}
+            precision={4}
             containerRef={containerRef}
-            direction={layout.splitMode}
-            ratio={layout.splitRatio}
             ariaLabel="화면 분할 크기 조절"
-            onChangeRatio={onSetSplitRatio}
+            bodyClassName="is-resizing-split"
+            className={`split-divider is-${layout.splitMode}`}
+            allowReset={false}
+            onChange={onSetSplitRatio}
           />
 
           <PaneView
             pane={layout.panes.secondary}
             isActivePane={layout.activePaneId === 'secondary'}
             flexRatio={1 - layout.splitRatio}
+            jumpTarget={jumpTargetByPane?.secondary ?? null}
             history={historyByPane?.secondary}
             findControl={getPaneFindControl?.('secondary')}
             {...sharedPaneProps}

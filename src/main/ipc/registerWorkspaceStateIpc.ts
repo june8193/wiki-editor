@@ -1,14 +1,8 @@
-import { WORKSPACE_STATE_IPC_CHANNELS } from '@shared/ipc'
-import type { WorkspaceStateUpdate } from '@shared/workspaceState'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type { LogService } from '../logging/LogService'
 import type { WorkspaceStateService } from '../workspace/WorkspaceStateService'
-import {
-  type IpcHandlerTuple,
-  type IpcMainLike,
-  registerIpcHandlers,
-  resolveSenderWebContents,
-  type WebContentsLike
-} from './ipcHelpers'
+import { createIpcDispatcher } from './ipcDispatcher'
+import type { IpcMainLike, WebContentsLike } from './ipcHelpers'
 
 export interface RegisterWorkspaceStateIpcOptions {
   ipcMain: IpcMainLike
@@ -26,31 +20,18 @@ export function registerWorkspaceStateIpc({
   isMainWindowSender = () => true,
   logService
 }: RegisterWorkspaceStateIpcOptions): () => void {
-  const assertMainWindowSender = (event: unknown): void => {
-    if (!isMainWindowSender(resolveSenderWebContents(event))) {
-      throw new Error('Only the main window can access workspace state')
-    }
-  }
-
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      WORKSPACE_STATE_IPC_CHANNELS.get,
-      (event, rootPath) => {
-        assertMainWindowSender(event)
-        return workspaceStateService.getWorkspaceState(rootPath as string)
+  const dispatch = createIpcDispatcher(ipcMain, {
+    resolveContext: (sender) => {
+      if (!isMainWindowSender(sender)) {
+        throw new Error('Only the main window can access workspace state')
       }
-    ],
-    [
-      WORKSPACE_STATE_IPC_CHANNELS.save,
-      (event, rootPath, update) => {
-        assertMainWindowSender(event)
-        return workspaceStateService.saveWorkspaceState(
-          rootPath as string,
-          update as WorkspaceStateUpdate
-        )
-      }
-    ]
-  ]
+      return sender
+    },
+    logService
+  })
 
-  return registerIpcHandlers(ipcMain, handlers, { logService })
+  return dispatch(WIKI_IPC_CONTRACT.workspaceState, {
+    get: (_sender, rootPath) => workspaceStateService.getWorkspaceState(rootPath),
+    save: (_sender, rootPath, update) => workspaceStateService.saveWorkspaceState(rootPath, update)
+  })
 }

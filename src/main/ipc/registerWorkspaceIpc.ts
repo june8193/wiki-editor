@@ -1,25 +1,16 @@
-import type { WorkspaceImageIngestInput } from '@shared/assets'
 import { WORKSPACE_IPC_CHANNELS } from '@shared/ipc'
-import type { WorkspaceSearchRequest } from '@shared/search'
-import type { SymbolQueryRequest } from '@shared/symbol'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type {
   FocusOpenWorkspaceResult,
   OpenWorkspaceInNewWindowResult,
-  WorkspaceEntryKind,
   WorkspaceInfo
 } from '@shared/workspace'
 import type { WorkspaceQueryAndSchemaHub } from '@shared/workspaceQueryAndSchema'
 import { ConfigService } from '../config/ConfigService'
 import type { LogService } from '../logging/LogService'
 import { WorkspaceFsService } from '../workspace/WorkspaceFsService'
-import {
-  broadcastIpcEvent,
-  IpcHandlerTuple,
-  IpcMainLike,
-  registerIpcHandlers,
-  resolveSenderWebContents,
-  WebContentsLike
-} from './ipcHelpers'
+import { createIpcDispatcher, requireMainSession, requireSession } from './ipcDispatcher'
+import { broadcastIpcEvent, type IpcMainLike, type WebContentsLike } from './ipcHelpers'
 
 export interface WorkspaceIpcSession {
   workspaceService: WorkspaceFsService
@@ -81,159 +72,92 @@ export function registerWorkspaceIpc({
     clearWatcher(session.workspaceService)
   })
 
-  const requireSession = (event: unknown): WorkspaceIpcSession => {
-    const sender = resolveSenderWebContents(event)
-    const session = coordinator.resolveSession(sender)
-    if (!session) {
-      throw new Error('열린 워크스페이스가 없습니다.')
+  const dispatch = createIpcDispatcher(ipcMain, {
+    resolveContext: (sender) => {
+      const resolveMainSession = (): WorkspaceIpcSession | undefined => {
+        const session = coordinator.resolveSession(sender)
+        return session && session.isMainWindow(sender) ? session : undefined
+      }
+      return {
+        sender,
+        requireSession: () =>
+          requireSession(sender, (target) => coordinator.resolveSession(target)),
+        resolveMainSession,
+        requireMainSession: () =>
+          requireMainSession(
+            sender,
+            (target) => coordinator.resolveSession(target),
+            'Only the main window can open a workspace'
+          )
+      }
+    },
+    logService
+  })
+
+  const removeHandlers = dispatch(WIKI_IPC_CONTRACT.workspace, {
+    selectFolder: ({ sender }) => selectDirectory(sender),
+    open: async ({ sender, requireMainSession }, rootPath) => {
+      const session = requireMainSession()
+      const info = await coordinator.openWorkspaceInSession(sender, rootPath)
+      watchersByService.delete(session.workspaceService)
+      await configService.recordRecentWorkspace(info.rootPath)
+      return info
+    },
+    openInNewWindow: ({ sender, requireMainSession }, rootPath) => {
+      requireMainSession()
+      if (!coordinator.openWorkspaceInNewWindow) {
+        throw new Error('Multi-window workspace opening is not configured')
+      }
+      return coordinator.openWorkspaceInNewWindow(sender, rootPath)
+    },
+    focusIfOpen: ({ sender, requireMainSession }, rootPath) => {
+      requireMainSession()
+      return coordinator.focusWorkspaceIfOpen
+        ? coordinator.focusWorkspaceIfOpen(sender, rootPath)
+        : { focused: false }
+    },
+    readDir: ({ requireSession: getSession }, dirPath) =>
+      getSession().workspaceService.readDir(dirPath),
+    listMarkdownFiles: ({ requireSession: getSession }) =>
+      getSession().workspaceService.listMarkdownFiles(),
+    search: ({ requireSession: getSession }, request) =>
+      getSession().queryAndSchemaHub.search(request),
+    searchSymbols: ({ requireSession: getSession }, request) =>
+      getSession().queryAndSchemaHub.searchSymbols(request),
+    readFile: ({ requireSession: getSession }, filePath) =>
+      getSession().workspaceService.readFile(filePath),
+    writeFile: ({ requireSession: getSession }, filePath, content) =>
+      getSession().workspaceService.writeFile(filePath, content),
+    createEntry: ({ requireSession: getSession }, parentDirPath, name, kind, initialContent) =>
+      getSession().workspaceService.createEntry(parentDirPath, name, kind, initialContent),
+    renameEntry: ({ requireSession: getSession }, targetPath, newName) =>
+      getSession().workspaceService.renameEntry(targetPath, newName),
+    moveEntries: ({ requireSession: getSession }, sourcePaths, targetDirPath) =>
+      getSession().workspaceService.moveEntries(sourcePaths, targetDirPath),
+    deleteEntry: ({ requireSession: getSession }, targetPath) =>
+      getSession().workspaceService.deleteEntry(targetPath),
+    ingestImage: ({ requireSession: getSession }, input) =>
+      getSession().workspaceService.ingestImage(input),
+    watch: ({ resolveMainSession }) => {
+      const session = resolveMainSession()
+      if (!session) {
+        return
+      }
+      if (!watchersByService.has(session.workspaceService)) {
+        const stop = session.workspaceService.watch((changeEvent) => {
+          broadcastIpcEvent(session.getTargets, WORKSPACE_IPC_CHANNELS.changed, changeEvent)
+        })
+        watchersByService.set(session.workspaceService, stop)
+      }
+    },
+    unwatch: ({ resolveMainSession }) => {
+      const session = resolveMainSession()
+      if (!session) {
+        return
+      }
+      clearWatcher(session.workspaceService)
     }
-    return session
-  }
-
-  const resolveMainSession = (
-    event: unknown
-  ): { sender: WebContentsLike | undefined; session: WorkspaceIpcSession } | undefined => {
-    const sender = resolveSenderWebContents(event)
-    const session = coordinator.resolveSession(sender)
-    if (!session || !session.isMainWindow(sender)) {
-      return undefined
-    }
-    return { sender, session }
-  }
-
-  const requireMainSession = (
-    event: unknown
-  ): { sender: WebContentsLike | undefined; session: WorkspaceIpcSession } => {
-    const resolved = resolveMainSession(event)
-    if (!resolved) {
-      throw new Error('Only the main window can open a workspace')
-    }
-    return resolved
-  }
-
-  const handlers: readonly IpcHandlerTuple[] = [
-    [WORKSPACE_IPC_CHANNELS.selectFolder, (event) => selectDirectory(resolveSenderWebContents(event))],
-    [
-      WORKSPACE_IPC_CHANNELS.open,
-      async (event, rootPath) => {
-        const { sender, session } = requireMainSession(event)
-        const info = await coordinator.openWorkspaceInSession(sender, rootPath as string)
-        watchersByService.delete(session.workspaceService)
-        await configService.recordRecentWorkspace(info.rootPath)
-        return info
-      }
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.openInNewWindow,
-      (event, rootPath) => {
-        const { sender } = requireMainSession(event)
-        if (!coordinator.openWorkspaceInNewWindow) {
-          throw new Error('Multi-window workspace opening is not configured')
-        }
-        return coordinator.openWorkspaceInNewWindow(sender, rootPath as string)
-      }
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.focusIfOpen,
-      (event, rootPath) => {
-        const { sender } = requireMainSession(event)
-        return coordinator.focusWorkspaceIfOpen
-          ? coordinator.focusWorkspaceIfOpen(sender, rootPath as string)
-          : { focused: false }
-      }
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.readDir,
-      (event, dirPath) => requireSession(event).workspaceService.readDir(dirPath as string | undefined)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.listMarkdownFiles,
-      (event) => requireSession(event).workspaceService.listMarkdownFiles()
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.search,
-      (event, request) =>
-        requireSession(event).queryAndSchemaHub.search(request as WorkspaceSearchRequest)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.searchSymbols,
-      (event, request) =>
-        requireSession(event).queryAndSchemaHub.searchSymbols(request as SymbolQueryRequest)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.readFile,
-      (event, filePath) => requireSession(event).workspaceService.readFile(filePath as string)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.writeFile,
-      (event, filePath, content) =>
-        requireSession(event).workspaceService.writeFile(filePath as string, content as string)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.createEntry,
-      (event, parentDirPath, name, kind, initialContent) =>
-        requireSession(event).workspaceService.createEntry(
-          parentDirPath as string,
-          name as string,
-          kind as WorkspaceEntryKind,
-          initialContent as string | undefined
-        )
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.renameEntry,
-      (event, targetPath, newName) =>
-        requireSession(event).workspaceService.renameEntry(
-          targetPath as string,
-          newName as string
-        )
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.moveEntries,
-      (event, sourcePaths, targetDirPath) =>
-        requireSession(event).workspaceService.moveEntries(
-          sourcePaths as string[],
-          targetDirPath as string
-        )
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.deleteEntry,
-      (event, targetPath) =>
-        requireSession(event).workspaceService.deleteEntry(targetPath as string)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.ingestImage,
-      (event, input) =>
-        requireSession(event).workspaceService.ingestImage(input as WorkspaceImageIngestInput)
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.watch,
-      (event) => {
-        const resolved = resolveMainSession(event)
-        if (!resolved) {
-          return
-        }
-        const { session } = resolved
-        if (!watchersByService.has(session.workspaceService)) {
-          const stop = session.workspaceService.watch((changeEvent) => {
-            broadcastIpcEvent(session.getTargets, WORKSPACE_IPC_CHANNELS.changed, changeEvent)
-          })
-          watchersByService.set(session.workspaceService, stop)
-        }
-      }
-    ],
-    [
-      WORKSPACE_IPC_CHANNELS.unwatch,
-      (event) => {
-        const resolved = resolveMainSession(event)
-        if (!resolved) {
-          return
-        }
-        clearWatcher(resolved.session.workspaceService)
-      }
-    ]
-  ]
-
-  const removeHandlers = registerIpcHandlers(ipcMain, handlers, { logService })
+  })
 
   return () => {
     unsubscribeSessionDisposed?.()

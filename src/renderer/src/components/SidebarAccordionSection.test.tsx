@@ -2,8 +2,9 @@ import { useRef, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { ACCORDION_SPLIT_BOUNDS } from '../utils/accordionSplit'
 import { DocumentOutlinePanel } from './DocumentOutlinePanel'
-import { HorizontalSectionResizer } from './HorizontalSectionResizer'
+import { ResizableSeparator } from './ResizableSeparator'
 import { SidebarAccordionSection } from './SidebarAccordionSection'
 
 describe('SidebarAccordionSection & HorizontalSectionResizer', () => {
@@ -73,13 +74,17 @@ describe('SidebarAccordionSection & HorizontalSectionResizer', () => {
       const [ratio, setRatio] = useState(0.35)
       return (
         <div ref={containerRef} data-testid="split-container">
-          <HorizontalSectionResizer
-            ratio={ratio}
-            fallbackRatio={0.35}
+          <ResizableSeparator
+            orientation="horizontal"
+            mode="ratio"
+            value={ratio}
+            bounds={ACCORDION_SPLIT_BOUNDS}
+            precision={3}
             containerRef={containerRef}
             ariaLabel="우측 사이드바 섹션 높이 조절"
             bodyClassName="is-resizing-right-sections"
-            onResizeRatio={setRatio}
+            className="section-resizer"
+            onChange={setRatio}
           />
         </div>
       )

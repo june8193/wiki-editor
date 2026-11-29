@@ -1,13 +1,12 @@
 import { FRONTMATTER_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type { WorkspaceQueryAndSchemaHub } from '@shared/workspaceQueryAndSchema'
 import type { LogService } from '../logging/LogService'
+import { createIpcDispatcher, requireSession } from './ipcDispatcher'
 import {
   broadcastIpcEvent,
-  type IpcHandlerTuple,
   type IpcMainLike,
   type IpcSessionSource,
-  registerIpcHandlers,
-  resolveSenderWebContents,
   subscribeIpcSessions,
   type WebContentsLike
 } from './ipcHelpers'
@@ -43,41 +42,23 @@ export function registerFrontmatterIpc({
       })
   )
 
-  const requireSession = (event: unknown): FrontmatterIpcSession => {
-    const sender = resolveSenderWebContents(event)
-    const session = sessionSource.resolveSession(sender)
-    if (!session) {
-      throw new Error('열린 워크스페이스가 없습니다.')
+  const dispatch = createIpcDispatcher(ipcMain, {
+    resolveContext: (sender) =>
+      requireSession(sender, (target) => sessionSource.resolveSession(target)),
+    logService
+  })
+
+  const removeHandlers = dispatch(WIKI_IPC_CONTRACT.frontmatter, {
+    getSchema: (session) => session.queryAndSchemaHub.getSchema(),
+    createDefaultSchema: (session) => session.queryAndSchemaHub.createDefaultSchema(),
+    saveSchema: (session, schema) => session.queryAndSchemaHub.saveSchema(schema),
+    getFieldValues: (session, fieldKeys) => {
+      const normalizedKeys = Array.isArray(fieldKeys)
+        ? fieldKeys.filter((item): item is string => typeof item === 'string')
+        : undefined
+      return session.queryAndSchemaHub.collectFieldValues(normalizedKeys)
     }
-    return session
-  }
-
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      FRONTMATTER_IPC_CHANNELS.getSchema,
-      (event) => requireSession(event).queryAndSchemaHub.getSchema()
-    ],
-    [
-      FRONTMATTER_IPC_CHANNELS.createDefaultSchema,
-      (event) => requireSession(event).queryAndSchemaHub.createDefaultSchema()
-    ],
-    [
-      FRONTMATTER_IPC_CHANNELS.saveSchema,
-      (event, schema) => requireSession(event).queryAndSchemaHub.saveSchema(schema)
-    ],
-    [
-      FRONTMATTER_IPC_CHANNELS.getFieldValues,
-      (event, fieldKeys) => {
-        const session = requireSession(event)
-        const normalizedKeys = Array.isArray(fieldKeys)
-          ? fieldKeys.filter((item): item is string => typeof item === 'string')
-          : undefined
-        return session.queryAndSchemaHub.collectFieldValues(normalizedKeys)
-      }
-    ]
-  ]
-
-  const removeHandlers = registerIpcHandlers(ipcMain, handlers, { logService })
+  })
 
   return () => {
     unsubscribeSessions()

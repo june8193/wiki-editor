@@ -834,10 +834,14 @@ describe('GitDiffViewer', () => {
       expect((codeCols[0] as HTMLElement).style.width).toBe('calc(50% - 48px)')
       expect((codeCols[1] as HTMLElement).style.width).toBe('calc(50% - 48px)')
 
-      // Mouse drag to 65%
+      // Mouse drag to 65% with unified cursor lock & body class
       fireEvent.mouseDown(resizer, { clientX: 500 })
+      expect(document.body.style.cursor).toBe('col-resize')
+      expect(document.body).toHaveClass('is-resizing-diff-split')
       fireEvent.mouseMove(window, { clientX: 650 })
       fireEvent.mouseUp(window)
+      expect(document.body.style.cursor).toBe('')
+      expect(document.body).not.toHaveClass('is-resizing-diff-split')
 
       expect(onChangeSplitRatio).toHaveBeenLastCalledWith(0.65)
       expect(resizer.getAttribute('aria-valuenow')).toBe('65')

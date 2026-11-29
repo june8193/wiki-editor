@@ -4,7 +4,6 @@ import type { WikiWindowApi } from '@shared/ipc'
 import {
   isDiffTabTransferPayload,
   isSnapshotTabTransferPayload,
-  toTabTransferPayload,
   type ActiveTabDragSession,
   type PaneId,
   type ScreenPoint,
@@ -13,6 +12,7 @@ import {
   type TabDragResolution,
   type TabTransferPayload
 } from '@shared/window'
+import { toTabTransferPayload } from './tabDescriptor'
 import {
   EMPTY_TAB_DRAG_STATE,
   type DraggingTabPayload,

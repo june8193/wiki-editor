@@ -1,4 +1,4 @@
-import { LOG_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import {
   LOG_CATEGORIES,
   LOG_LEVELS,
@@ -7,7 +7,8 @@ import {
   sanitizeLogData
 } from '@shared/logging'
 import type { LogService } from '../logging/LogService'
-import { type IpcHandlerTuple, type IpcMainLike, registerIpcHandlers } from './ipcHelpers'
+import { registerContractIpc } from './ipcDispatcher'
+import type { IpcMainLike } from './ipcHelpers'
 
 function isLogLevel(value: unknown): value is LogLevel {
   return typeof value === 'string' && (LOG_LEVELS as readonly string[]).includes(value)
@@ -47,20 +48,15 @@ function parseRendererPayload(
  * Registers the log:write IPC handler for forwarding sanitized renderer logs into LogService.
  */
 export function registerLogIpc(ipcMain: IpcMainLike, logService: LogService): () => void {
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      LOG_IPC_CHANNELS.write,
-      async (_event, payload) => {
-        const parsed = parseRendererPayload(payload)
-        if (!parsed) return
-        await logService.write({
-          ...parsed,
-          process: 'renderer'
-        })
-      }
-    ]
-  ]
-
-  // Intentionally omit logService from registerIpcHandlers to avoid recursive IPC audit logs on log:write.
-  return registerIpcHandlers(ipcMain, handlers)
+  // Intentionally omit logService from registerContractIpc options to avoid recursive IPC audit logs on log:write.
+  return registerContractIpc(ipcMain, WIKI_IPC_CONTRACT.log, {
+    write: async (_sender, payload) => {
+      const parsed = parseRendererPayload(payload)
+      if (!parsed) return
+      await logService.write({
+        ...parsed,
+        process: 'renderer'
+      })
+    }
+  })
 }

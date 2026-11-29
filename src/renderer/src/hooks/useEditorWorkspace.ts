@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { DocumentBufferStore } from '@shared/documentBufferStore'
 import { TEXT_ENCODING_LABELS, type TextEncoding } from '@shared/encoding'
 import { toErrorMessage } from '@shared/errors'
 import { canDetachTabFromWindow, type WindowInitContext } from '@shared/window'
@@ -10,22 +9,19 @@ import {
   resolveEditorShortcut,
   resolveEffectiveEditorMode
 } from '../editor/editorModes'
-import { logRendererInfo } from '../logging/rendererLogger'
+import {
+  createEditorWorkspaceStores,
+  type EditorWorkspaceStores
+} from '../stores/EditorWorkspaceStores'
 import {
   countLayoutTabs,
   extractLayoutBufferKeys,
-  getPaneActiveTab,
-  PaneTabStore,
-  type PaneTabTransition,
-  type TabItem
+  getPaneActiveTab
 } from '../stores/PaneTabStore'
-import { PaneNavigationCoordinator } from '../stores/PaneNavigationCoordinator'
 import {
   type DirtyTabClosePrompt,
-  type OpenedWorkspaceDocument,
-  RendererBufferSyncClient
+  type OpenedWorkspaceDocument
 } from '../stores/RendererBufferSyncClient'
-import { RendererTabDragController } from '../stores/RendererTabDragController'
 import {
   type RestoreWorkspaceLayoutOptions,
   restoreWorkspacePaneLayout,
@@ -37,82 +33,8 @@ export type { OpenedWorkspaceDocument }
 
 export type DirtyTabCloseRequest = DirtyTabClosePrompt
 
-function logPaneTabTransition(
-  bufferStore: DocumentBufferStore,
-  transition: PaneTabTransition
-): void {
-  const resolveTabPath = (tab: TabItem): string =>
-    tab.kind === 'diff'
-      ? tab.diff.request.path
-      : tab.kind === 'snapshot'
-        ? tab.snapshot.request.path
-        : (bufferStore.getBuffer(tab.bufferKey)?.path ?? tab.bufferKey)
-  const resolveTabModeMeta = (tab: TabItem): Record<string, string> =>
-    tab.kind === 'document' ? { mode: tab.mode } : { kind: tab.kind }
-
-  switch (transition.type) {
-    case 'tab-opened':
-      logRendererInfo('ui', 'Tab opened', {
-        paneId: transition.paneId,
-        tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...resolveTabModeMeta(transition.tab)
-      })
-      return
-    case 'tab-duplicated':
-      logRendererInfo('ui', 'Tab duplicated', {
-        sourcePaneId: transition.sourcePaneId,
-        targetPaneId: transition.targetPaneId,
-        sourceTabId: transition.sourceTabId,
-        tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...resolveTabModeMeta(transition.tab)
-      })
-      return
-    case 'tab-switched':
-      logRendererInfo('ui', 'Tab switched', {
-        paneId: transition.paneId,
-        tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...resolveTabModeMeta(transition.tab)
-      })
-      return
-    case 'tab-moved':
-      logRendererInfo('ui', 'Tab moved', {
-        sourcePaneId: transition.sourcePaneId,
-        targetPaneId: transition.targetPaneId,
-        tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        ...(transition.targetIndex !== undefined ? { targetIndex: transition.targetIndex } : {})
-      })
-      return
-    case 'tab-closed':
-      logRendererInfo('ui', 'Tab closed', {
-        paneId: transition.paneId,
-        tabId: transition.closedTab.id,
-        filePath: resolveTabPath(transition.closedTab),
-        isLastReferenceForBuffer: transition.isLastReferenceForBuffer
-      })
-      return
-    case 'editor-mode-changed':
-      logRendererInfo('ui', 'Editor mode changed', {
-        paneId: transition.paneId,
-        tabId: transition.tab.id,
-        filePath: resolveTabPath(transition.tab),
-        from: transition.from,
-        to: transition.to
-      })
-      return
-    case 'split-mode-changed':
-      logRendererInfo('ui', 'Split mode changed', {
-        from: transition.from,
-        to: transition.to
-      })
-      return
-  }
-}
-
 interface UseEditorWorkspaceOptions {
+  existingStores?: EditorWorkspaceStores
   isAutoSavePaused: boolean
   isShortcutDisabled?: boolean
   loadInitContext?: () => Promise<WindowInitContext | null>
@@ -126,6 +48,7 @@ interface UseEditorWorkspaceOptions {
  * Provides React-bound workspace buffer and 2-pane tab actions backed by the shared buffer hub.
  */
 export function useEditorWorkspace({
+  existingStores,
   isAutoSavePaused,
   isShortcutDisabled = isAutoSavePaused,
   loadInitContext,
@@ -135,6 +58,7 @@ export function useEditorWorkspace({
   onConfirmAction
 }: UseEditorWorkspaceOptions) {
   const wikiApi = useWikiApi()
+  const ownsLifecycle = !existingStores
   const isShortcutDisabledRef = useRef<boolean>(isShortcutDisabled)
   const callbacksRef = useRef({
     onWorkspaceSaved,
@@ -151,55 +75,17 @@ export function useEditorWorkspace({
     onConfirmAction
   }
 
-  const storesRef = useRef<{
-    bufferStore: DocumentBufferStore
-    tabStore: PaneTabStore
-    syncClient: RendererBufferSyncClient
-    tabDragController: RendererTabDragController
-    navigation: PaneNavigationCoordinator
-  } | null>(null)
+  const storesRef = useRef<EditorWorkspaceStores | null>(existingStores ?? null)
   if (!storesRef.current) {
-    const bufferStore = new DocumentBufferStore()
-    const tabStore = new PaneTabStore({
-      onTransition: (transition) => logPaneTabTransition(bufferStore, transition)
-    })
-    const syncClient = new RendererBufferSyncClient({
-      bufferStore,
-      tabStore,
-      bufferApi: wikiApi.buffer,
-      windowApi: wikiApi.window,
+    storesRef.current = createEditorWorkspaceStores({
+      wikiApi,
       loadInitContext,
       onWorkspaceSaved: () => callbacksRef.current.onWorkspaceSaved?.(),
       onError: (message, error) => callbacksRef.current.onError(message, error),
       onConfirmCloseDirtyTab: (request) => callbacksRef.current.onConfirmCloseDirtyTab(request),
-      onConfirmLossySave: async ({ bufferName, encoding, unencodableChars }) => {
-        const confirmAction = callbacksRef.current.onConfirmAction
-        if (!confirmAction) return false
-        const label = TEXT_ENCODING_LABELS[encoding]
-        const samplePreview = unencodableChars.samples.join(' ')
-        return confirmAction({
-          title: '표현할 수 없는 문자 포함',
-          message:
-            `"${bufferName}"에 ${label} 인코딩으로 표현할 수 없는 문자 ${unencodableChars.count}개` +
-            (samplePreview ? `(${samplePreview})` : '') +
-            `가 포함되어 있습니다. 그대로 저장하면 해당 문자가 '?'로 대체됩니다. 계속 저장할까요?`,
-          confirmLabel: "'?'로 대체하여 저장",
-          confirmTone: 'danger'
-        })
-      }
+      onConfirmAction: (request) =>
+        callbacksRef.current.onConfirmAction?.(request) ?? Promise.resolve(false)
     })
-    const tabDragController = new RendererTabDragController({
-      tabStore,
-      bufferSync: syncClient,
-      windowApi: wikiApi.window,
-      onError: (message, error) => callbacksRef.current.onError(message, error)
-    })
-    const navigation = new PaneNavigationCoordinator({
-      tabStore,
-      bufferStore,
-      openWorkspaceFile: syncClient.openWorkspaceFile
-    })
-    storesRef.current = { bufferStore, tabStore, syncClient, tabDragController, navigation }
   }
   const { bufferStore, tabStore, syncClient, tabDragController, navigation } = storesRef.current
 
@@ -275,15 +161,15 @@ export function useEditorWorkspace({
       },
       onUpdateTabViewState: tabStore.updateTabViewState,
       onChangeDiffViewMode: tabStore.updateDiffTabViewMode,
-      onPinDiffTab: tabStore.pinDiffTab,
-      onPinSnapshotTab: tabStore.pinSnapshotTab,
+      onPinTab: tabStore.pinTab,
       onOpenSnapshotTab: tabStore.openSnapshotTab,
       onUpdateSnapshotScrollTop: tabStore.updateSnapshotTabScrollTop
     }),
-    [canDetachToNewWindow, syncClient, tabDragController, tabStore]
+    [bufferStore, canDetachToNewWindow, syncClient, tabDragController, tabStore]
   )
 
   useEffect(() => {
+    if (!ownsLifecycle) return
     const stopSync = syncClient.start()
     const stopDrag = tabDragController.start()
     return () => {
@@ -291,11 +177,12 @@ export function useEditorWorkspace({
       stopDrag()
       stopSync()
     }
-  }, [navigation, syncClient, tabDragController])
+  }, [navigation, ownsLifecycle, syncClient, tabDragController])
 
   useEffect(() => {
+    if (!ownsLifecycle) return
     void wikiApi.buffer.setAutoSavePaused(isAutoSavePaused).catch(() => undefined)
-  }, [isAutoSavePaused, wikiApi])
+  }, [isAutoSavePaused, ownsLifecycle, wikiApi])
 
   useEffect(() => {
     const bufferKeys = extractLayoutBufferKeys(layout)

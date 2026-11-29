@@ -7,10 +7,11 @@ import {
   createDocumentFindActions,
   type DocumentFindState
 } from '../editor/documentFind'
-import { isDocumentFindShortcut, isEventOutsideShell } from '../utils/workspaceSearch'
-import type { DocumentEditorFindControl } from './useDocumentEditorFind'
-import { isImageDocument } from '../editor/editorModes'
+import { createFocusNonceTracker, isEventFromFindBar } from '../editor/paneFindSession'
 import { getPaneActiveTab, type PaneId, type PaneLayoutState } from '../stores/PaneTabStore'
+import { resolveActiveTabContext } from '../stores/tabDescriptor'
+import { isDocumentFindShortcut, isEventOutsideShell } from '../utils/workspaceSearch'
+import { type PaneFindControl, readPaneControlSelection } from './usePaneFindSession'
 
 export interface UsePaneDocumentFindOptions {
   layout: PaneLayoutState
@@ -42,10 +43,9 @@ export function usePaneDocumentFind({
 }: UsePaneDocumentFindOptions) {
   const [paneStates, setPaneStates] = useState<PaneFindStateMap>(createInitialPaneFindMap)
   const focusNonceRef = useRef(0)
-  const handledFocusNoncesRef = useRef<Record<PaneId, number>>({ primary: 0, secondary: 0 })
-  const selectionReadersRef = useRef<Record<PaneId, (() => string | null) | null>>({
-    primary: null,
-    secondary: null
+  const focusTrackersRef = useRef({
+    primary: createFocusNonceTracker(),
+    secondary: createFocusNonceTracker()
   })
   const layoutRef = useRef(layout)
   const buffersRef = useRef(buffers)
@@ -63,7 +63,8 @@ export function usePaneDocumentFind({
     const prevKey = prevWorkspaceKeyRef.current
     prevWorkspaceKeyRef.current = nextKey
     if (prevKey !== null && nextKey !== prevKey) {
-      handledFocusNoncesRef.current = { primary: 0, secondary: 0 }
+      focusTrackersRef.current.primary.reset()
+      focusTrackersRef.current.secondary.reset()
       setPaneStates(createInitialPaneFindMap())
     }
   }, [workspaceRootPath])
@@ -75,8 +76,11 @@ export function usePaneDocumentFind({
       if (layout.panes.primary.tabs.length === 0) {
         nextPrimary = applyCloseDocumentFind(prev.primary)
       }
-      if (layout.panes.secondary.tabs.length === 0 && (prev.secondary.isOpen || prev.secondary.query.length > 0)) {
-        handledFocusNoncesRef.current.secondary = 0
+      if (
+        layout.panes.secondary.tabs.length === 0 &&
+        (prev.secondary.isOpen || prev.secondary.query.length > 0)
+      ) {
+        focusTrackersRef.current.secondary.reset()
         nextSecondary = createDefaultDocumentFindState()
       }
       if (nextPrimary === prev.primary && nextSecondary === prev.secondary) {
@@ -121,20 +125,37 @@ export function usePaneDocumentFind({
     [nextFocusNonce, updatePaneState]
   )
 
-  const registerSelectionReader = useCallback(
-    (paneId: PaneId, reader: (() => string | null) | null): void => {
-      selectionReadersRef.current[paneId] = reader
-    },
+  const consumeFocusNonce = useCallback(
+    (paneId: PaneId, nonce: number): boolean => focusTrackersRef.current[paneId].consume(nonce),
     []
   )
 
-  const markFocusNonceHandled = useCallback((paneId: PaneId, nonce: number): boolean => {
-    if (nonce === 0 || handledFocusNoncesRef.current[paneId] === nonce) {
-      return false
-    }
-    handledFocusNoncesRef.current[paneId] = nonce
-    return true
-  }, [])
+  const buildPaneFindControl = useCallback(
+    (paneId: PaneId): PaneFindControl => ({
+      state: paneStates[paneId],
+      ...paneActions[paneId],
+      onConsumeFocusNonce: (nonce) => consumeFocusNonce(paneId, nonce)
+    }),
+    [consumeFocusNonce, paneActions, paneStates]
+  )
+
+  const primaryFindControl = useMemo(
+    () => buildPaneFindControl('primary'),
+    [buildPaneFindControl]
+  )
+  const secondaryFindControl = useMemo(
+    () => buildPaneFindControl('secondary'),
+    [buildPaneFindControl]
+  )
+
+  const controlsRef = useRef<Record<PaneId, PaneFindControl>>({
+    primary: primaryFindControl,
+    secondary: secondaryFindControl
+  })
+  controlsRef.current = {
+    primary: primaryFindControl,
+    secondary: secondaryFindControl
+  }
 
   useEffect(() => {
     const handleWindowKeyDown = (event: KeyboardEvent): void => {
@@ -156,46 +177,24 @@ export function usePaneDocumentFind({
       }
 
       event.preventDefault()
-      if (activeTab.kind === 'document') {
-        const activeBuffer = buffersRef.current[activeTab.bufferKey]
-        if (!activeBuffer || isImageDocument(activeBuffer)) {
-          return
-        }
-      } else if (activeTab.kind !== 'diff' && activeTab.kind !== 'snapshot') {
+      if (!resolveActiveTabContext(activeTab, { buffers: buffersRef.current }).supportsFindBar) {
         return
       }
 
-      const selectedText = selectionReadersRef.current[activePaneId]?.() ?? null
-      paneActions[activePaneId].onOpen(selectedText)
+      const selectedText = isEventFromFindBar(event.target)
+        ? null
+        : readPaneControlSelection(controlsRef.current[activePaneId])
+      controlsRef.current[activePaneId].onOpen(selectedText)
     }
 
     window.addEventListener('keydown', handleWindowKeyDown)
     return () => {
       window.removeEventListener('keydown', handleWindowKeyDown)
     }
-  }, [paneActions, shellRef])
-
-  const buildPaneFindControl = useCallback(
-    (paneId: PaneId): DocumentEditorFindControl => ({
-      state: paneStates[paneId],
-      ...paneActions[paneId],
-      onRegisterSelectionReader: (reader) => registerSelectionReader(paneId, reader),
-      onConsumeFocusNonce: (nonce) => markFocusNonceHandled(paneId, nonce)
-    }),
-    [markFocusNonceHandled, paneActions, paneStates, registerSelectionReader]
-  )
-
-  const primaryFindControl = useMemo(
-    () => buildPaneFindControl('primary'),
-    [buildPaneFindControl]
-  )
-  const secondaryFindControl = useMemo(
-    () => buildPaneFindControl('secondary'),
-    [buildPaneFindControl]
-  )
+  }, [shellRef])
 
   const getPaneFindControl = useCallback(
-    (paneId: PaneId): DocumentEditorFindControl =>
+    (paneId: PaneId): PaneFindControl =>
       paneId === 'secondary' ? secondaryFindControl : primaryFindControl,
     [primaryFindControl, secondaryFindControl]
   )

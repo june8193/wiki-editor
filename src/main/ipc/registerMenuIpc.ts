@@ -1,6 +1,8 @@
-import { type MainMenuAction, MENU_IPC_CHANNELS } from '@shared/ipc'
+import type { MainMenuAction } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type { LogService } from '../logging/LogService'
-import { type IpcHandlerTuple, type IpcMainLike, registerIpcHandlers } from './ipcHelpers'
+import { registerContractIpc } from './ipcDispatcher'
+import type { IpcMainLike } from './ipcHelpers'
 
 export interface RegisterMenuIpcOptions {
   ipcMain: IpcMainLike
@@ -31,10 +33,11 @@ export function registerMenuIpc({
   onShowVersion,
   logService
 }: RegisterMenuIpcOptions): () => void {
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      MENU_IPC_CHANNELS.runAction,
-      (_event, action) => {
+  return registerContractIpc(
+    ipcMain,
+    WIKI_IPC_CONTRACT.menu,
+    {
+      runAction: (_sender, action) => {
         if (!isMainMenuAction(action)) {
           throw new Error('지원하지 않는 메뉴 작업입니다.')
         }
@@ -53,8 +56,7 @@ export function registerMenuIpc({
             break
         }
       }
-    ]
-  ]
-
-  return registerIpcHandlers(ipcMain, handlers, { logService })
+    },
+    { logService }
+  )
 }

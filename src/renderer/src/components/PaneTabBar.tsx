@@ -13,12 +13,7 @@ import {
   TabItem,
   TabViewPatch
 } from '../stores/PaneTabStore'
-import {
-  formatGitFileLabel,
-  getGitDiffContextLabel,
-  getGitDiffTabLabel,
-  getGitFileBaseName
-} from '../utils/gitFilePresentation'
+import { describeTab } from '../stores/tabDescriptor'
 import {
   allowWikiTabDragOver,
   extractDragEndScreenPoint,
@@ -43,14 +38,11 @@ export interface PaneInteractionActions extends TabDragDropActions {
   onReopenWithEncoding?: (bufferKey: string, targetEncoding: TextEncoding) => void
   onUpdateTabViewState: (paneId: PaneId, tabId: string, patch: TabViewPatch) => void
   onChangeDiffViewMode: (paneId: PaneId, tabId: string, viewMode: GitDiffViewMode) => void
-  onPinDiffTab?: (paneId: PaneId, tabId: string) => void
-  onOpenDiffTargetFile?: (repoRelativePath: string) => void
-  onPinSnapshotTab?: (paneId: PaneId, tabId: string) => void
+  onPinTab?: (paneId: PaneId, tabId: string) => void
   onOpenSnapshotTab?: (
     request: GitBlobSnapshotRequest,
     options?: OpenSnapshotTabOptions
   ) => SnapshotTabItem
-  onOpenSnapshotTargetFile?: (repoRelativePath: string) => void
   onUpdateSnapshotScrollTop?: (paneId: PaneId, tabId: string, scrollTop: number) => void
   onGoBack?: (paneId: PaneId) => void
   onGoForward?: (paneId: PaneId) => void
@@ -86,8 +78,7 @@ interface PaneTabBarProps {
     | 'onStartTabDrag'
     | 'onDropTabInWindow'
     | 'onEndTabDrag'
-    | 'onPinDiffTab'
-    | 'onPinSnapshotTab'
+    | 'onPinTab'
     | 'onGoBack'
     | 'onGoForward'
   >
@@ -148,30 +139,14 @@ export function PaneTabBar({
         </button>
       </div>
       {tabs.map((tab, index) => {
-        const buffer = tab.kind === 'document' ? buffers[tab.bufferKey] : undefined
-        if (tab.kind === 'document' && !buffer) return null
+        const descriptor = describeTab(tab, { buffers })
+        if (!descriptor.isRenderable) return null
         const isActive = tab.id === activeTabId
-        const isDiff = tab.kind === 'diff'
-        const isSnapshot = tab.kind === 'snapshot'
-        const isPreviewDiff = isDiff && tab.diff.isPreview === true
-        const isPreviewSnapshot = isSnapshot && tab.snapshot.isPreview === true
-        const isPreview = isPreviewDiff || isPreviewSnapshot
-        const tabLabel = isDiff
-          ? getGitDiffTabLabel(tab.diff.request)
-          : isSnapshot
-            ? getGitFileBaseName(tab.snapshot.request.path)
-            : buffer!.name
-        const tabTitle = isDiff
-          ? `${formatGitFileLabel(tab.diff.request)} · ${getGitDiffContextLabel(tab.diff.request)}`
-          : isSnapshot
-            ? `${tab.snapshot.request.path} · 🔒 ${tab.snapshot.request.scope.displayRef}`
-            : buffer!.path
-        const isDirty = !isDiff && !isSnapshot && Boolean(buffer?.isDirty)
 
         return (
           <div
             key={tab.id}
-            className={`tab-item${isActive ? ' is-active' : ''}${isDiff ? ' is-diff-tab' : ''}${isSnapshot ? ' is-snapshot-tab' : ''}${isPreview ? ' is-preview' : ''}`}
+            className={`tab-item${isActive ? ' is-active' : ''}${descriptor.tabClassName ? ` ${descriptor.tabClassName}` : ''}`}
             draggable
             onDragStart={(event) => {
               writeTabDragDataTransfer(event, { paneId, tabId: tab.id })
@@ -208,24 +183,15 @@ export function PaneTabBar({
               role="tab"
               aria-selected={isActive}
               className="tab-trigger"
-              title={tabTitle}
+              title={descriptor.tooltip}
               onClick={() => actions.onActivateTab(paneId, tab.id)}
-              onDoubleClick={
-                isPreviewDiff
-                  ? () => actions.onPinDiffTab?.(paneId, tab.id)
-                  : isPreviewSnapshot
-                    ? () => actions.onPinSnapshotTab?.(paneId, tab.id)
-                    : undefined
-              }
+              onDoubleClick={descriptor.canPin ? () => actions.onPinTab?.(paneId, tab.id) : undefined}
             >
-              {isDiff && <span className="tab-diff-badge">Diff</span>}
-              {isSnapshot && (
-                <span className="tab-snapshot-badge">
-                  🔒 {tab.snapshot.request.scope.displayRef}
-                </span>
+              {descriptor.badge && (
+                <span className={descriptor.badge.className}>{descriptor.badge.text}</span>
               )}
-              <span className="tab-label">{tabLabel}</span>
-              {isDirty && (
+              <span className="tab-label">{descriptor.label}</span>
+              {descriptor.isDirty && (
                 <span
                   className="tab-dirty-dot"
                   data-testid="tab-dirty-indicator"
@@ -238,7 +204,7 @@ export function PaneTabBar({
             <button
               type="button"
               className="tab-close-btn"
-              aria-label={`${tabLabel} 탭 닫기`}
+              aria-label={`${descriptor.label} 탭 닫기`}
               onClick={(event) => {
                 event.stopPropagation()
                 actions.onCloseTab(paneId, tab.id)

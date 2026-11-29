@@ -1,23 +1,21 @@
 import { CSSProperties, SyntheticEvent, useCallback, useMemo } from 'react'
 import type { ThemeMode } from '@shared/config'
 import type { DocumentBufferSnapshot } from '@shared/documentBuffer'
-import type { DocumentSearchJumpRequest } from '@shared/search'
 import type { WorkspaceEntry } from '@shared/workspace'
 import type { GitDiffRequest } from '@shared/git'
-import type { OutlineActiveHeadingReport, OutlineScrollRequest } from '../editor/outlineScrollSpy'
-import type {
-  PaneDiffJumpRequest,
-  PaneSnapshotJumpRequest
-} from '../stores/PaneNavigationCoordinator'
+import type { OutlineActiveHeadingReport } from '../editor/outlineScrollSpy'
+import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
+import type { PaneJumpTarget } from '../stores/PaneNavigationCoordinator'
 import {
-  formatGitSnapshotTabKey,
   getPaneActiveTab,
   GitDiffViewMode,
   PaneState,
   SplitMode
 } from '../stores/PaneTabStore'
-import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
-import { DocumentEditor, type DocumentEditorFindControl } from './DocumentEditor'
+import { getTabIdentityKey } from '../stores/tabDescriptor'
+import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
+import type { PaneFindControl } from '../hooks/usePaneFindSession'
+import { DocumentEditor } from './DocumentEditor'
 import {
   type GitDiffContentState,
   type GitDiffNavigationProps,
@@ -39,21 +37,16 @@ interface PaneViewProps {
   flexRatio?: number
   theme: ThemeMode
   autoSave: boolean
-  scrollRequest?: OutlineScrollRequest | null
-  searchJumpRequest?: DocumentSearchJumpRequest | null
-  diffJumpRequest?: PaneDiffJumpRequest | null
-  snapshotJumpRequest?: PaneSnapshotJumpRequest | null
+  jumpTarget?: PaneJumpTarget | null
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
   buffers: DocumentBufferSnapshot
-  diffsByKey: Record<string, GitDiffContentState>
-  snapshotsByKey?: Record<string, SnapshotContentState>
   getDiffNavigation?: (request: GitDiffRequest) => GitDiffNavigationProps | undefined
   diffSplitRatio?: number
   onChangeDiffSplitRatio?: (nextRatio: number) => void
   dragState: TabDragUiState
   history?: { canGoBack: boolean; canGoForward: boolean }
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onActiveHeadingChange?: (report: OutlineActiveHeadingReport) => void
   actions: PaneInteractionActions
 }
@@ -68,15 +61,10 @@ export function PaneView({
   flexRatio,
   theme,
   autoSave,
-  scrollRequest = null,
-  searchJumpRequest = null,
-  diffJumpRequest = null,
-  snapshotJumpRequest = null,
+  jumpTarget = null,
   isShortcutDisabled = false,
   workspaceMarkdownFiles,
   buffers,
-  diffsByKey,
-  snapshotsByKey,
   getDiffNavigation,
   diffSplitRatio,
   onChangeDiffSplitRatio,
@@ -86,18 +74,20 @@ export function PaneView({
   onActiveHeadingChange,
   actions
 }: PaneViewProps) {
+  const virtualTabs = useVirtualTabRuntimeContext()
   const activeTab = getPaneActiveTab(pane)
+  const activeTabKey = activeTab ? getTabIdentityKey(activeTab) : null
   const activeBuffer =
     activeTab?.kind === 'document' ? (buffers[activeTab.bufferKey] ?? null) : null
   const activeDiffState =
-    activeTab?.kind === 'diff'
-      ? (diffsByKey[formatGitDiffTabKey(activeTab.diff.request)] ?? LOADING_DIFF_STATE)
+    activeTab?.kind === 'diff' && activeTabKey
+      ? (virtualTabs.diffsByKey[activeTabKey] ?? LOADING_DIFF_STATE)
       : null
   const activeSnapshotState =
-    activeTab?.kind === 'snapshot'
-      ? (snapshotsByKey?.[formatGitSnapshotTabKey(activeTab.snapshot.request)] ??
-          LOADING_SNAPSHOT_STATE)
+    activeTab?.kind === 'snapshot' && activeTabKey
+      ? (virtualTabs.snapshotsByKey[activeTabKey] ?? LOADING_SNAPSHOT_STATE)
       : null
+  const activeTabId = activeTab?.id ?? null
   const activeDiffTabId = activeTab?.kind === 'diff' ? activeTab.id : null
   const handleChangeDiffViewMode = useCallback(
     (nextMode: GitDiffViewMode) => {
@@ -107,65 +97,34 @@ export function PaneView({
     },
     [actions.onChangeDiffViewMode, pane.id, activeDiffTabId]
   )
-  const onSymbolNavigate = actions.onSymbolNavigate
-  const onSymbolContextMenu = actions.onSymbolContextMenu
-  const onFindReferences = actions.onFindReferences
-  const bindDiffSymbolHandler = useCallback(
-    (
+  const symbolHandlers = useMemo(() => {
+    const bind = (
       handler:
-        | ((
-            paneId: typeof pane.id,
-            tabId: string,
-            req: import('../editor/symbolHoverDom').SymbolNavigateRequest
-          ) => void)
+        | ((paneId: PaneState['id'], tabId: string, req: SymbolNavigateRequest) => void)
         | undefined
     ) =>
-      handler && activeDiffTabId
-        ? (req: import('../editor/symbolHoverDom').SymbolNavigateRequest) =>
-            handler(pane.id, activeDiffTabId, req)
-        : undefined,
-    [pane.id, activeDiffTabId]
-  )
-  const handleDiffSymbolNavigate = useMemo(
-    () => bindDiffSymbolHandler(onSymbolNavigate),
-    [bindDiffSymbolHandler, onSymbolNavigate]
-  )
-  const handleDiffSymbolContextMenu = useMemo(
-    () => bindDiffSymbolHandler(onSymbolContextMenu),
-    [bindDiffSymbolHandler, onSymbolContextMenu]
-  )
-  const handleDiffFindReferences = useMemo(
-    () => bindDiffSymbolHandler(onFindReferences),
-    [bindDiffSymbolHandler, onFindReferences]
-  )
+      handler && activeTabId
+        ? (req: SymbolNavigateRequest) => handler(pane.id, activeTabId, req)
+        : undefined
+    return {
+      onSymbolNavigate: bind(actions.onSymbolNavigate),
+      onSymbolContextMenu: bind(actions.onSymbolContextMenu),
+      onFindReferences: bind(actions.onFindReferences)
+    }
+  }, [
+    actions.onFindReferences,
+    actions.onSymbolContextMenu,
+    actions.onSymbolNavigate,
+    activeTabId,
+    pane.id
+  ])
   const diffNavigation = useMemo(
     () => (activeTab?.kind === 'diff' ? getDiffNavigation?.(activeTab.diff.request) : undefined),
     [activeTab, getDiffNavigation]
   )
-  const activeScrollRequest =
-    activeTab && scrollRequest && scrollRequest.paneId === pane.id && scrollRequest.tabId === activeTab.id
-      ? scrollRequest
-      : null
-  const activeSearchJumpRequest =
-    activeTab &&
-    searchJumpRequest &&
-    searchJumpRequest.paneId === pane.id &&
-    searchJumpRequest.tabId === activeTab.id
-      ? searchJumpRequest
-      : null
-  const activeDiffJumpRequest =
-    activeTab?.kind === 'diff' &&
-    diffJumpRequest &&
-    diffJumpRequest.paneId === pane.id &&
-    diffJumpRequest.tabId === activeTab.id
-      ? diffJumpRequest
-      : null
-  const activeSnapshotJumpRequest =
-    activeTab?.kind === 'snapshot' &&
-    snapshotJumpRequest &&
-    snapshotJumpRequest.paneId === pane.id &&
-    snapshotJumpRequest.tabId === activeTab.id
-      ? snapshotJumpRequest
+  const activeJumpTarget =
+    activeTab && jumpTarget && jumpTarget.paneId === pane.id && jumpTarget.tabId === activeTab.id
+      ? jumpTarget
       : null
   const canMoveToSplit = !(splitMode === 'single' && pane.tabs.length <= 1)
   const paneStyle: CSSProperties | undefined =
@@ -216,12 +175,10 @@ export function PaneView({
           isShortcutDisabled={isShortcutDisabled}
           findControl={findControl}
           onChangeViewMode={handleChangeDiffViewMode}
-          onOpenFile={actions.onOpenDiffTargetFile}
-          onSymbolNavigate={onSymbolNavigate ? handleDiffSymbolNavigate : undefined}
-          onSymbolContextMenu={onSymbolContextMenu ? handleDiffSymbolContextMenu : undefined}
-          onFindReferences={onFindReferences ? handleDiffFindReferences : undefined}
+          onOpenFile={virtualTabs.openDiffTargetFile}
+          {...symbolHandlers}
           navigation={diffNavigation}
-          jumpRequest={activeDiffJumpRequest}
+          jumpRequest={activeJumpTarget?.kind === 'diff' ? activeJumpTarget.request : null}
         />
       ) : activeTab?.kind === 'snapshot' && activeSnapshotState ? (
         <SnapshotViewer
@@ -229,17 +186,15 @@ export function PaneView({
           request={activeTab.snapshot.request}
           state={activeSnapshotState}
           scrollTop={activeTab.snapshot.scrollTop}
-          jumpRequest={activeSnapshotJumpRequest}
+          jumpRequest={activeJumpTarget?.kind === 'snapshot' ? activeJumpTarget.request : null}
           isActive={isActivePane}
           isShortcutDisabled={isShortcutDisabled}
           findControl={findControl}
           onScrollTopChange={(nextScrollTop) =>
             actions.onUpdateSnapshotScrollTop?.(pane.id, activeTab.id, nextScrollTop)
           }
-          onOpenLocalFile={actions.onOpenSnapshotTargetFile}
-          onSymbolNavigate={(req) => actions.onSymbolNavigate?.(pane.id, activeTab.id, req)}
-          onSymbolContextMenu={(req) => actions.onSymbolContextMenu?.(pane.id, activeTab.id, req)}
-          onFindReferences={(req) => actions.onFindReferences?.(pane.id, activeTab.id, req)}
+          onOpenLocalFile={virtualTabs.openSnapshotTargetFile}
+          {...symbolHandlers}
         />
       ) : activeTab?.kind === 'document' && activeBuffer ? (
         <DocumentEditor
@@ -248,8 +203,10 @@ export function PaneView({
           tab={activeTab}
           theme={theme}
           autoSave={autoSave}
-          scrollRequest={activeScrollRequest}
-          searchJumpRequest={activeSearchJumpRequest}
+          scrollRequest={activeJumpTarget?.kind === 'outline' ? activeJumpTarget.request : null}
+          searchJumpRequest={
+            activeJumpTarget?.kind === 'document-search' ? activeJumpTarget.request : null
+          }
           isActive={isActivePane}
           isShortcutDisabled={isShortcutDisabled}
           workspaceMarkdownFiles={workspaceMarkdownFiles}
@@ -264,21 +221,7 @@ export function PaneView({
           }
           onUpdateViewState={(patch) => actions.onUpdateTabViewState(pane.id, activeTab.id, patch)}
           onNavigateLink={(href) => actions.onNavigateLink?.(pane.id, activeTab.id, href)}
-          onSymbolNavigate={
-            actions.onSymbolNavigate
-              ? (req) => actions.onSymbolNavigate!(pane.id, activeTab.id, req)
-              : undefined
-          }
-          onSymbolContextMenu={
-            actions.onSymbolContextMenu
-              ? (req) => actions.onSymbolContextMenu!(pane.id, activeTab.id, req)
-              : undefined
-          }
-          onFindReferences={
-            actions.onFindReferences
-              ? (req) => actions.onFindReferences!(pane.id, activeTab.id, req)
-              : undefined
-          }
+          {...symbolHandlers}
           onActiveHeadingChange={
             onActiveHeadingChange
               ? (update) =>

@@ -1,6 +1,7 @@
-import { CLIPBOARD_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type { LogService } from '../logging/LogService'
-import { type IpcHandlerTuple, type IpcMainLike, registerIpcHandlers } from './ipcHelpers'
+import { registerContractIpc } from './ipcDispatcher'
+import type { IpcMainLike } from './ipcHelpers'
 
 export interface RegisterClipboardIpcOptions {
   ipcMain: IpcMainLike
@@ -16,17 +17,17 @@ export function registerClipboardIpc({
   writeClipboardText,
   logService
 }: RegisterClipboardIpcOptions): () => void {
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      CLIPBOARD_IPC_CHANNELS.writeText,
-      (_event, text) => {
+  return registerContractIpc(
+    ipcMain,
+    WIKI_IPC_CONTRACT.clipboard,
+    {
+      writeText: (_sender, text) => {
         if (typeof text !== 'string') {
           throw new Error('클립보드에 복사할 텍스트가 올바르지 않습니다.')
         }
         writeClipboardText(text)
       }
-    ]
-  ]
-
-  return registerIpcHandlers(ipcMain, handlers, { logService })
+    },
+    { logService }
+  )
 }

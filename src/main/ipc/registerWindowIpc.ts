@@ -1,4 +1,5 @@
 import { WINDOW_IPC_CHANNELS } from '@shared/ipc'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import type {
   AcceptTabDragDropInput,
   AcceptTabDragDropResult,
@@ -12,14 +13,8 @@ import type {
   WindowInitContext
 } from '@shared/window'
 import type { LogService } from '../logging/LogService'
-import {
-  broadcastIpcEvent,
-  type IpcHandlerTuple,
-  type IpcMainLike,
-  registerIpcHandlers,
-  resolveSenderWebContents,
-  type WebContentsLike
-} from './ipcHelpers'
+import { registerContractIpc } from './ipcDispatcher'
+import { broadcastIpcEvent, type IpcMainLike, type WebContentsLike } from './ipcHelpers'
 
 export interface WindowIpcCoordinator {
   onTabDragStateChanged(
@@ -63,67 +58,31 @@ export function registerWindowIpc({
     )
   })
 
-  const handlers: readonly IpcHandlerTuple[] = [
-    [
-      WINDOW_IPC_CHANNELS.getInitContext,
-      (event) => windowManager.getWindowInitContext(resolveSenderWebContents(event))
-    ],
-    [
-      WINDOW_IPC_CHANNELS.detachTabToNewWindow,
-      (event, payload) =>
-        windowManager.detachTabToNewWindow(
-          resolveSenderWebContents(event),
-          payload as TabTransferPayload
-        )
-    ],
-    [
-      WINDOW_IPC_CHANNELS.startTabDrag,
-      (event, input) =>
-        windowManager.startTabDrag(resolveSenderWebContents(event), input as TabDragStartInput)
-    ],
-    [
-      WINDOW_IPC_CHANNELS.updateTabDragOutcome,
-      (event, dragSessionId, outcome) =>
-        windowManager.updateTabDragOutcome(
-          resolveSenderWebContents(event),
-          dragSessionId as string,
-          outcome as TabDragResolution
-        )
-    ],
-    [
-      WINDOW_IPC_CHANNELS.acceptTabDragDrop,
-      (event, input) =>
-        windowManager.acceptTabDragDrop(
-          resolveSenderWebContents(event),
-          input as AcceptTabDragDropInput | undefined
-        )
-    ],
-    [
-      WINDOW_IPC_CHANNELS.endTabDrag,
-      (event, input) =>
-        windowManager.endTabDrag(resolveSenderWebContents(event), input as TabDragEndInput)
-    ],
-    [
-      WINDOW_IPC_CHANNELS.closeCurrent,
-      (event) => {
-        windowManager.closeCurrentWindow(resolveSenderWebContents(event))
+  const disposeHandlers = registerContractIpc(
+    ipcMain,
+    WIKI_IPC_CONTRACT.window,
+    {
+      getInitContext: (sender) => windowManager.getWindowInitContext(sender),
+      detachTabToNewWindow: (sender, payload) =>
+        windowManager.detachTabToNewWindow(sender, payload),
+      startTabDrag: (sender, input) => windowManager.startTabDrag(sender, input),
+      updateTabDragOutcome: (sender, dragSessionId, outcome) =>
+        windowManager.updateTabDragOutcome(sender, dragSessionId, outcome),
+      acceptTabDragDrop: (sender, input) => windowManager.acceptTabDragDrop(sender, input),
+      endTabDrag: (sender, input) => windowManager.endTabDrag(sender, input),
+      closeCurrent: (sender) => {
+        windowManager.closeCurrentWindow(sender)
+      },
+      resolveCloseRequest: (sender, approved) => {
+        windowManager.resolveCloseRequest(sender, Boolean(approved))
+      },
+      setCloseFlushEnabled: (sender, enabled) => {
+        windowManager.setCloseFlushEnabled(sender, Boolean(enabled))
       }
-    ],
-    [
-      WINDOW_IPC_CHANNELS.resolveCloseRequest,
-      (event, approved) => {
-        windowManager.resolveCloseRequest(resolveSenderWebContents(event), Boolean(approved))
-      }
-    ],
-    [
-      WINDOW_IPC_CHANNELS.setCloseFlushEnabled,
-      (event, enabled) => {
-        windowManager.setCloseFlushEnabled(resolveSenderWebContents(event), Boolean(enabled))
-      }
-    ]
-  ]
+    },
+    { logService }
+  )
 
-  const disposeHandlers = registerIpcHandlers(ipcMain, handlers, { logService })
   return () => {
     unsubscribeDragState()
     disposeHandlers()

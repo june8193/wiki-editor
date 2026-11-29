@@ -1,9 +1,18 @@
 import { lstat, realpath } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import {
+  WORKSPACE_OUTSIDE_ERROR_MESSAGE,
+  WORKSPACE_SYMLINK_ERROR_MESSAGE,
+  hasBlockedPathSegment,
+  isPathInsideRoot
+} from '@shared/pathSecurity'
 
-export const WORKSPACE_OUTSIDE_ERROR_MESSAGE = '워크스페이스 루트 밖의 경로에는 접근할 수 없습니다.'
-export const WORKSPACE_SYMLINK_ERROR_MESSAGE =
-  '유효하지 않거나 워크스페이스 루트 밖을 가리키는 심볼릭 링크에는 접근할 수 없습니다.'
+export {
+  WORKSPACE_OUTSIDE_ERROR_MESSAGE,
+  WORKSPACE_SYMLINK_ERROR_MESSAGE,
+  hasBlockedPathSegment,
+  isPathInsideRoot
+}
 
 export interface ResolveRealPathOptions {
   outsideMessage?: string
@@ -23,34 +32,6 @@ export function isErrnoCode(error: unknown, code: string): boolean {
  */
 export function isMissingPathError(error: unknown): boolean {
   return isErrnoCode(error, 'ENOENT') || isErrnoCode(error, 'ENOTDIR')
-}
-
-/**
- * Returns true if targetPath is equal to or nested inside rootPath lexically.
- */
-export function isPathInsideRoot(rootPath: string, targetPath: string): boolean {
-  const rel = relative(rootPath, targetPath)
-  return (
-    rel === '' ||
-    (rel !== '..' &&
-      !rel.startsWith(`..${sep}`) &&
-      !rel.startsWith('../') &&
-      !isAbsolute(rel))
-  )
-}
-
-/**
- * Returns true if any segment of relativePath matches an entry in blockedNames.
- */
-export function hasBlockedPathSegment(
-  relativePath: string,
-  blockedNames: ReadonlySet<string>
-): boolean {
-  if (!relativePath) return false
-  return relativePath
-    .split(/[\\/]/)
-    .filter(Boolean)
-    .some((segment) => blockedNames.has(segment))
 }
 
 /**

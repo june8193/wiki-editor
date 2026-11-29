@@ -1,7 +1,5 @@
 import { memo, useMemo } from 'react'
 import type { SymbolCandidateMatch } from '@shared/symbol'
-import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
-import type { SidebarDocumentContext } from '../editor/editorModes'
 import { SidebarAccordionSection } from './SidebarAccordionSection'
 
 export interface ReferencesSearchState {
@@ -38,13 +36,6 @@ interface ReferenceFileGroup {
  * Returns true when the active right-sidebar document context represents a symbol-supported
  * code file, code Diff tab, or code Snapshot tab (switching the bottom accordion to References).
  */
-export function isCodeReferencesDocument(document: SidebarDocumentContext): boolean {
-  const targetFile = document.diffContext
-    ? (document.diffContext.filePath ?? document.documentName)
-    : document.documentName
-  return Boolean(targetFile) && !document.isMarkdownDocument && isSymbolSupportedFile(targetFile)
-}
-
 export function formatReferenceMatchKey(match: SymbolCandidateMatch): string {
   return `${match.path}:${match.lineNumber}:${match.columnStart}`
 }

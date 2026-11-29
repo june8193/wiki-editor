@@ -17,7 +17,6 @@ import {
 } from '@shared/git'
 import type { WikiGitApi } from '@shared/ipc'
 import { resolveRepoFileInWorkspace } from '@shared/workspace'
-import type { GitDiffContentState } from '../components/GitDiffViewer'
 import type { DiffTabOpenOptions } from './PaneTabStore'
 import {
   promptUnsavedWorkspaceChanges,
@@ -34,15 +33,8 @@ import {
   buildDiscardAllConfirmMessage,
   buildStashClearConfirmMessage,
   buildStashDropConfirmMessage,
-  formatGitDiffTabKey,
-  getGitFileBaseName,
-  toGitDiffRequest
+  getGitFileBaseName
 } from '../utils/gitFilePresentation'
-import {
-  ImmutableDiffLruCache,
-  isImmutableDiffKind,
-  reconcileDiffMapWithCache
-} from '../utils/immutableDiffCache'
 import { getGitPrimaryActionState, type GitCommitActionMode } from '../utils/gitPrimaryAction'
 
 export type GitDetailState<TDetail> =
@@ -182,7 +174,6 @@ function createDefaultGitPanelState(workspaceRootPath: string | null = null): Gi
 
 export interface GitSessionSnapshot {
   panelState: GitPanelState
-  diffsByKey: Readonly<Record<string, GitDiffContentState>>
   isMutating: boolean
 }
 
@@ -196,14 +187,14 @@ export interface GitBufferCollaborator {
 }
 
 export interface GitDiffTabsCollaborator {
-  listOpenRequests(): readonly GitDiffRequest[]
-  subscribe(listener: () => void): () => void
   openDiffTab(request: GitDiffRequest, options?: DiffTabOpenOptions): void
   closeAllUnstagedDiffTabs(): void
   closeUnstagedDiffTabsForPaths(repoRelativePaths: readonly string[]): void
   closeUnstagedDiffTabsExcept(activeRepoRelativePaths: ReadonlySet<string>): void
   closeStagedDiffTabsExcept(activeRepoRelativePaths: ReadonlySet<string>): void
   reconcileStashDiffTabs(activeStashes: readonly GitStashEntry[]): void
+  onWorkingTreeInvalidated?: (status: GitStatus | null, targetDiffRequest?: GitDiffRequest) => void
+  onStashesPruned?: (activeStashHashes: ReadonlySet<string>) => void
 }
 
 export interface GitConfirmCollaborator {
@@ -398,52 +389,6 @@ export class DetailSelectionChannel<TTarget, TDetail> {
   }
 }
 
-function collectOpenDiffRequests(requests: readonly GitDiffRequest[]): Map<string, GitDiffRequest> {
-  const map = new Map<string, GitDiffRequest>()
-  for (const request of requests) {
-    map.set(formatGitDiffTabKey(request), request)
-  }
-  return map
-}
-
-function resolveEffectiveDiffRequest(
-  request: GitDiffRequest,
-  status: GitStatus | null
-): GitDiffRequest {
-  if (
-    request.kind === 'commit' ||
-    request.kind === 'stash' ||
-    request.kind === 'branch-compare' ||
-    !status ||
-    !status.isRepo
-  ) {
-    return request
-  }
-
-  if (request.kind === 'staged') {
-    const match = status.staged.find(
-      (item) => item.path === request.path && item.origPath === request.origPath
-    )
-    return match ? toGitDiffRequest('staged', match) : request
-  }
-
-  const untrackedMatch = status.untracked.find((item) => item.path === request.path)
-  if (untrackedMatch) {
-    return { kind: 'unstaged', path: untrackedMatch.path, status: '?' }
-  }
-
-  const unstagedMatch = status.unstaged.find((item) => item.path === request.path)
-  if (unstagedMatch) {
-    return toGitDiffRequest('unstaged', unstagedMatch)
-  }
-
-  // Query tracked diff when a previously untracked file was staged or reverted so git returns an empty patch cleanly.
-  if (request.status === '?') {
-    return { kind: 'unstaged', path: request.path, status: 'M' }
-  }
-  return request
-}
-
 function appendUniqueCommits(
   existing: readonly GitGraphCommit[],
   incoming: readonly GitGraphCommit[]
@@ -479,11 +424,6 @@ export class GitSession {
   private mutationToken: number | null = null
   private mutationCounter = 0
 
-  private readonly inFlightDiffSeq = new Map<string, number>()
-  private readonly pendingDiffKeys = new Set<string>()
-  private readonly immutableDiffCache = new ImmutableDiffLruCache()
-  private openDiffKeys = new Set<string>()
-  private unsubscribeDiffTabs: (() => void) | null = null
   private isStatusRefreshInFlight = false
 
   private readonly commitDetailChannel: DetailSelectionChannel<string, GitCommitDetail>
@@ -501,7 +441,6 @@ export class GitSession {
     const initialRoot = options.workspaceRootPath ?? null
     this.snapshot = {
       panelState: createDefaultGitPanelState(initialRoot),
-      diffsByKey: {},
       isMutating: false
     }
 
@@ -597,8 +536,6 @@ export class GitSession {
       toggleChangesTreeDirCollapsed: this.toggleChangesTreeDirCollapsed
     }
 
-    this.ensureDiffTabsSubscription()
-    this.syncOpenDiffTabs()
     if (initialRoot) {
       void this.refreshStatus()
     }
@@ -615,8 +552,6 @@ export class GitSession {
 
   start = (): (() => void) => {
     this.active = true
-    this.ensureDiffTabsSubscription()
-    this.syncOpenDiffTabs()
     if (
       this.snapshot.panelState.workspaceRootPath &&
       !this.snapshot.panelState.status &&
@@ -633,49 +568,29 @@ export class GitSession {
     this.logRequestSeq += 1
     this.mutationToken = null
     this.isStatusRefreshInFlight = false
-    this.inFlightDiffSeq.clear()
-    this.pendingDiffKeys.clear()
-    this.openDiffKeys.clear()
     this.commitDetailChannel.invalidate()
     this.stashDetailChannel.invalidate()
   }
 
   dispose = (): void => {
     this.active = false
-    this.unsubscribeDiffTabs?.()
-    this.unsubscribeDiffTabs = null
     this.resetTransientTracking()
-    this.immutableDiffCache.clear()
 
-    const prevDiffs = this.snapshot.diffsByKey
-    const hasLoadingDiff = Object.values(prevDiffs).some((entry) => entry.status === 'loading')
     const prevPanel = this.snapshot.panelState
     const prevGraph = prevPanel.graphState
     const hasLoadingGraph = prevGraph.isLoading || prevGraph.isLoadingMore
     const hasLoadingCommitDetail = prevGraph.commitDetail.status === 'loading'
     const hasLoadingStashDetail = prevPanel.stashDetail.status === 'loading'
     if (
-      hasLoadingDiff ||
       hasLoadingGraph ||
       hasLoadingCommitDetail ||
       hasLoadingStashDetail ||
       this.snapshot.isMutating ||
       prevPanel.pendingAction !== null
     ) {
-      let nextDiffs: Readonly<Record<string, GitDiffContentState>> = prevDiffs
-      if (hasLoadingDiff) {
-        const filteredDiffs: Record<string, GitDiffContentState> = {}
-        for (const [key, entry] of Object.entries(prevDiffs)) {
-          if (entry.status !== 'loading') {
-            filteredDiffs[key] = entry
-          }
-        }
-        nextDiffs = filteredDiffs
-      }
       this.commitSnapshot({
         ...this.snapshot,
         isMutating: false,
-        diffsByKey: nextDiffs,
         panelState: {
           ...prevPanel,
           pendingAction: null,
@@ -696,21 +611,11 @@ export class GitSession {
     }
   }
 
-  private ensureDiffTabsSubscription(): void {
-    if (this.unsubscribeDiffTabs) {
-      return
-    }
-    this.unsubscribeDiffTabs = this.diffTabs.subscribe(() => {
-      this.syncOpenDiffTabs()
-    })
-  }
-
   setWorkspaceRootPath = (nextRootPath: string | null): void => {
     if (this.snapshot.panelState.workspaceRootPath === nextRootPath) {
       return
     }
     this.resetTransientTracking()
-    this.immutableDiffCache.clear()
 
     const prevSplit = this.snapshot.panelState.splitState
     const nextSplit: GitPanelSplitState = prevSplit.isStashesCollapsed
@@ -731,7 +636,6 @@ export class GitSession {
         },
         changesViewState: nextView
       },
-      diffsByKey: {},
       isMutating: false
     })
 
@@ -787,138 +691,16 @@ export class GitSession {
   private syncStashesState(nextStashes: GitStashEntry[]): void {
     const activeStashHashes = new Set(nextStashes.map((entry) => entry.hash))
     this.stashDetailChannel.prune(activeStashHashes)
-    this.immutableDiffCache.pruneStashes(activeStashHashes)
+    this.diffTabs.onStashesPruned?.(activeStashHashes)
     this.updatePanelState({ stashes: nextStashes })
     this.diffTabs.reconcileStashDiffTabs(nextStashes)
-    this.syncOpenDiffTabs()
-  }
-
-  private setDiffCacheEntry(tabKey: string, nextState: GitDiffContentState): void {
-    this.commitSnapshot({
-      ...this.snapshot,
-      diffsByKey: {
-        ...this.snapshot.diffsByKey,
-        [tabKey]: nextState
-      }
-    })
-  }
-
-  private fetchDiffForKey(
-    tabKey: string,
-    request: GitDiffRequest,
-    ctx: GitRequestContext,
-    showLoadingWhenAbsent: boolean
-  ): void {
-    const nextSeq = (this.inFlightDiffSeq.get(tabKey) ?? 0) + 1
-    this.inFlightDiffSeq.set(tabKey, nextSeq)
-    this.pendingDiffKeys.add(tabKey)
-
-    if (showLoadingWhenAbsent && !this.snapshot.diffsByKey[tabKey]) {
-      this.setDiffCacheEntry(tabKey, { status: 'loading' })
-    }
-
-    const isCurrentOpenRequest = (): boolean =>
-      this.active &&
-      this.workspaceEpoch === ctx.epoch &&
-      this.openDiffKeys.has(tabKey) &&
-      this.inFlightDiffSeq.get(tabKey) === nextSeq
-
-    const effectiveRequest = resolveEffectiveDiffRequest(request, this.snapshot.panelState.status)
-    void this.gitApi
-      .diff(ctx.rootPath, effectiveRequest)
-      .then((diff) => {
-        if (!isCurrentOpenRequest()) return
-        this.immutableDiffCache.storeIfImmutable(tabKey, request, diff, this.openDiffKeys)
-        this.setDiffCacheEntry(tabKey, { status: 'loaded', diff })
-      })
-      .catch((error: unknown) => {
-        if (!isCurrentOpenRequest()) return
-        this.setDiffCacheEntry(tabKey, {
-          status: 'error',
-          errorMessage: toErrorMessage(error, 'Diff를 불러오지 못했습니다.')
-        })
-      })
-      .finally(() => {
-        if (this.inFlightDiffSeq.get(tabKey) === nextSeq) {
-          this.pendingDiffKeys.delete(tabKey)
-        }
-      })
-  }
-
-  private syncOpenDiffTabs = (): void => {
-    const openMap = collectOpenDiffRequests(this.diffTabs.listOpenRequests())
-    const openKeys = new Set(openMap.keys())
-    this.openDiffKeys = openKeys
-    for (const key of this.pendingDiffKeys) {
-      if (!openMap.has(key)) {
-        this.pendingDiffKeys.delete(key)
-      }
-    }
-
-    const ctx = this.currentRequestContext()
-    const entries = Array.from(openMap.entries(), ([tabKey, request]) => ({ tabKey, request }))
-    const { nextDiffs, changed, toFetch } = reconcileDiffMapWithCache({
-      prevDiffs: this.snapshot.diffsByKey,
-      entries,
-      openKeys,
-      cache: this.immutableDiffCache,
-      canStartFetch: (entry) => Boolean(ctx) && !this.pendingDiffKeys.has(entry.tabKey)
-    })
-
-    if (changed) {
-      this.commitSnapshot({
-        ...this.snapshot,
-        diffsByKey: nextDiffs
-      })
-    }
-
-    if (!ctx) return
-    for (const { tabKey, request } of toFetch) {
-      this.fetchDiffForKey(tabKey, request, ctx, false)
-    }
-  }
-
-  private refreshOpenWorkingTreeDiffs(ctx: GitRequestContext, nextStatus: GitStatus): void {
-    if (!nextStatus.isRepo || !this.isCurrentRequest(ctx)) {
-      return
-    }
-    const openMap = collectOpenDiffRequests(this.diffTabs.listOpenRequests())
-    for (const [tabKey, request] of openMap.entries()) {
-      if (request.kind === 'staged' || request.kind === 'unstaged') {
-        this.fetchDiffForKey(tabKey, request, ctx, false)
-      }
-    }
   }
 
   private openFileDiff = (request: GitDiffRequest, options?: DiffTabOpenOptions): void => {
-    const tabKey = formatGitDiffTabKey(request)
-    const seqBefore = this.inFlightDiffSeq.get(tabKey) ?? 0
     this.diffTabs.openDiffTab(request, options)
-    if ((this.inFlightDiffSeq.get(tabKey) ?? 0) !== seqBefore) {
-      return
+    if (request.kind === 'staged' || request.kind === 'unstaged') {
+      this.diffTabs.onWorkingTreeInvalidated?.(this.snapshot.panelState.status, request)
     }
-
-    const currentEntry = this.snapshot.diffsByKey[tabKey]
-    if (isImmutableDiffKind(request.kind)) {
-      if (currentEntry?.status === 'loaded') {
-        this.immutableDiffCache.touch(tabKey)
-        return
-      }
-      if (currentEntry?.status === 'loading' || this.pendingDiffKeys.has(tabKey)) {
-        return
-      }
-      const cachedDiff = this.immutableDiffCache.get(tabKey)
-      if (cachedDiff) {
-        this.openDiffKeys.add(tabKey)
-        this.setDiffCacheEntry(tabKey, { status: 'loaded', diff: cachedDiff })
-        return
-      }
-    }
-
-    const ctx = this.currentRequestContext()
-    if (!ctx) return
-    this.openDiffKeys.add(tabKey)
-    this.fetchDiffForKey(tabKey, request, ctx, true)
   }
 
   private isCurrentLogRequest(
@@ -1032,7 +814,7 @@ export class GitSession {
       return
     }
     if (!skipWorkingTreeDiffRefresh) {
-      this.refreshOpenWorkingTreeDiffs(ctx, nextStatus)
+      this.diffTabs.onWorkingTreeInvalidated?.(nextStatus)
     }
     if (!fetchRepoMetadata && !refreshStashes) return
 
@@ -1236,14 +1018,10 @@ export class GitSession {
 
   private syncAndRefreshOpenDiffs(
     ctx: GitRequestContext,
-    latestStatus: GitStatus | null,
-    syncOpenTabs: boolean
+    latestStatus: GitStatus | null
   ): void {
-    if (syncOpenTabs) {
-      this.syncOpenDiffTabs()
-    }
-    if (latestStatus && this.isCurrentRequest(ctx)) {
-      this.refreshOpenWorkingTreeDiffs(ctx, latestStatus)
+    if (latestStatus?.isRepo && this.isCurrentRequest(ctx)) {
+      this.diffTabs.onWorkingTreeInvalidated?.(latestStatus)
     }
   }
 
@@ -1271,11 +1049,11 @@ export class GitSession {
 
     if (options.bufferMutationTarget) {
       if (!succeeded) {
-        this.syncAndRefreshOpenDiffs(ctx, latestStatus, false)
+        this.syncAndRefreshOpenDiffs(ctx, latestStatus)
         return
       }
       this.closeDiffTabsForMutationTarget(options.bufferMutationTarget, latestStatus)
-      this.syncAndRefreshOpenDiffs(ctx, latestStatus, true)
+      this.syncAndRefreshOpenDiffs(ctx, latestStatus)
       await this.refreshTree()
       return
     }
@@ -1283,7 +1061,7 @@ export class GitSession {
     if (latestStatus) {
       this.diffTabs.closeUnstagedDiffTabsExcept(new Set(collectGitUnstagedPaths(latestStatus, true)))
     }
-    this.syncAndRefreshOpenDiffs(ctx, latestStatus, Boolean(latestStatus))
+    this.syncAndRefreshOpenDiffs(ctx, latestStatus)
     await this.refreshTree()
     const warnings = await this.buffers.reconcileWithDisk()
     if (succeeded && warnings.length > 0 && this.isCurrentRequest(ctx)) {

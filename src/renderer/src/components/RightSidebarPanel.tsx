@@ -1,15 +1,19 @@
 import { memo, useRef } from 'react'
 import type { SidebarDocumentContext } from '../editor/editorModes'
-import { computeTwoSectionLayout, type TwoSectionSplitState } from '../utils/accordionSplit'
+import { resolveSidebarContextModes } from '../stores/tabDescriptor'
+import {
+  ACCORDION_SPLIT_BOUNDS,
+  computeTwoSectionLayout,
+  type TwoSectionSplitState
+} from '../utils/accordionSplit'
 import { DocumentOutlinePanel, type DocumentOutlinePanelProps } from './DocumentOutlinePanel'
 import {
   DocumentPropertiesSection,
   type DocumentPropertiesSectionProps
 } from './DocumentPropertiesSection'
-import { HorizontalSectionResizer } from './HorizontalSectionResizer'
+import { ResizableSeparator } from './ResizableSeparator'
 import {
   IDLE_REFERENCES_STATE,
-  isCodeReferencesDocument,
   ReferencesSection,
   type ReferencesSectionProps
 } from './ReferencesSection'
@@ -52,7 +56,7 @@ export const RightSidebarPanel = memo(function RightSidebarPanel({
 }: RightSidebarPanelProps) {
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const layout = computeTwoSectionLayout(splitState, RIGHT_SIDEBAR_DEFAULT_OUTLINE_RATIO)
-  const showReferences = isCodeReferencesDocument(document)
+  const showReferences = resolveSidebarContextModes(document).bottomSectionMode === 'references'
 
   return (
     <div ref={splitContainerRef} className="right-sidebar-split-container">
@@ -65,13 +69,17 @@ export const RightSidebarPanel = memo(function RightSidebarPanel({
       />
 
       {layout.showResizer && (
-        <HorizontalSectionResizer
-          ratio={splitState.topHeightRatio}
-          fallbackRatio={RIGHT_SIDEBAR_DEFAULT_OUTLINE_RATIO}
+        <ResizableSeparator
+          orientation="horizontal"
+          mode="ratio"
+          value={splitState.topHeightRatio}
+          bounds={ACCORDION_SPLIT_BOUNDS}
+          precision={3}
           containerRef={splitContainerRef}
           ariaLabel="우측 사이드바 섹션 높이 조절"
           bodyClassName="is-resizing-right-sections"
-          onResizeRatio={onResizeOutlineRatio}
+          className="section-resizer"
+          onChange={onResizeOutlineRatio}
         />
       )}
 

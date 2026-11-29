@@ -1,6 +1,5 @@
 import {
   memo,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -10,30 +9,36 @@ import {
 } from 'react'
 import type { GitDiffRequest, GitFileDiff } from '@shared/git'
 import type { CompiledSearchMatcher } from '@shared/search'
-import { DEFAULT_SPLIT_RATIO, roundSplitRatio } from '@shared/window'
+import {
+  DEFAULT_SPLIT_RATIO,
+  MAX_SPLIT_RATIO,
+  MIN_SPLIT_RATIO,
+  roundSplitRatio
+} from '@shared/window'
 import type { CodeBlockHighlightSpan, CodeParser } from '../editor/codeBlockHighlight'
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
+  type DocumentFindCriteria,
+  inspectDomSingleLineSelection
+} from '../editor/documentFind'
+import {
+  compileViewerFindMatches,
+  groupFindHighlightsByKey,
+  scrollActiveViewerMatchIntoView
+} from '../editor/paneFindSession'
+import {
   type FindHighlightSpan,
   type HoveredSymbolRange,
-  renderSyntaxLineWithHover,
+  renderCodeViewerLine,
+  type RenderCodeViewerLineOptions,
   type SymbolNavigateRequest
 } from '../editor/symbolHoverDom'
 import { isSymbolModifierPressed } from '../editor/symbolNavigation'
-import type { DocumentEditorFindControl } from '../hooks/useDocumentEditorFind'
-import { groupFindHighlightsByKey, useViewerDocumentFind } from '../hooks/useViewerDocumentFind'
+import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSession'
+import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import type { GitDiffViewMode } from '../stores/PaneTabStore'
-import {
-  clampDiffSplitRatio,
-  getDiffSplitColumnWidths,
-  getDiffSplitRatioBounds
-} from '../utils/diffSplitRatio'
-import { SPLITTER_KEYBOARD_STEP } from './SplitSplitter'
-import {
-  getDiffLineSyntaxSpans,
-  loadDiffLanguageParser,
-  resolveDiffLanguageParserSync
-} from '../utils/diffSyntaxHighlight'
+import { ResizableSeparator } from './ResizableSeparator'
+import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
 import {
   formatGitDiffTabKey,
   formatGitFileLabel,
@@ -41,7 +46,11 @@ import {
   getGitFileBadgeModifier
 } from '../utils/gitFilePresentation'
 import { useDiffVirtualScroll } from '../hooks/useDiffVirtualScroll'
-import { useLineSymbolHover } from '../hooks/useSymbolHoverCleanup'
+import {
+  type GetLineInteractionProps,
+  type LineInteractionProps,
+  useLineSymbolHover
+} from '../hooks/useSymbolHoverCleanup'
 import {
   buildInlineDiffRows,
   buildSideBySideDiffRows,
@@ -78,7 +87,7 @@ interface GitDiffViewerProps {
   onChangeSplitRatio?: (nextRatio: number) => void
   isActive?: boolean
   isShortcutDisabled?: boolean
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onChangeViewMode: (nextMode: GitDiffViewMode) => void
   onOpenFile?: (repoRelativePath: string) => void
   onSymbolNavigate?: (request: SymbolNavigateRequest) => void
@@ -104,46 +113,20 @@ const DIFF_ROW_TYPE_CLASS: Record<UnifiedDiffSideCell['type'], string> = {
 
 function DiffCodeContent({
   marker,
-  content,
-  wordHighlights,
-  findHighlights,
-  syntaxSpans,
-  hoverRange,
-  onMouseMove,
-  onMouseLeave,
-  onClick,
-  onContextMenu
+  line,
+  interactionProps
 }: {
   marker: string
-  content: string
-  wordHighlights?: DiffTextRange[]
-  findHighlights?: readonly FindHighlightSpan[]
-  syntaxSpans?: CodeBlockHighlightSpan[]
-  hoverRange?: { columnStart: number; columnEnd: number } | null
-  onMouseMove?: (event: React.MouseEvent<HTMLSpanElement>) => void
-  onMouseLeave?: () => void
-  onClick?: (event: React.MouseEvent<HTMLSpanElement>) => void
-  onContextMenu?: (event: React.MouseEvent<HTMLSpanElement>) => void
+  line: RenderCodeViewerLineOptions
+  interactionProps?: LineInteractionProps
 }) {
   return (
     <>
       <span className="git-diff-marker" aria-hidden="true">
         {marker}
       </span>
-      <span
-        className="git-diff-line-text"
-        onMouseMove={onMouseMove}
-        onMouseLeave={onMouseLeave}
-        onClick={onClick}
-        onContextMenu={onContextMenu}
-      >
-        {renderSyntaxLineWithHover(
-          content,
-          syntaxSpans,
-          hoverRange ?? null,
-          wordHighlights,
-          findHighlights
-        )}
+      <span className="git-diff-line-text" {...interactionProps}>
+        {renderCodeViewerLine(line)}
       </span>
     </>
   )
@@ -156,10 +139,7 @@ function SideCell({
   syntaxParser,
   hoveredSymbol,
   findHighlights,
-  onLineMouseMove,
-  onLineMouseLeave,
-  onLineClick,
-  onLineContextMenu
+  getLineInteractionProps
 }: {
   cell: UnifiedDiffSideCell | null
   side: 'old' | 'new'
@@ -167,25 +147,7 @@ function SideCell({
   syntaxParser: CodeParser | null
   hoveredSymbol: HoveredSymbolRange | null
   findHighlights?: readonly FindHighlightSpan[]
-  onLineMouseMove?: (
-    lineText: string,
-    lineNumber: number,
-    side: 'old' | 'new',
-    event: React.MouseEvent<HTMLSpanElement>
-  ) => void
-  onLineMouseLeave?: (lineNumber: number, side: 'old' | 'new') => void
-  onLineClick?: (
-    lineText: string,
-    lineNumber: number,
-    side: 'old' | 'new',
-    event: React.MouseEvent<HTMLSpanElement>
-  ) => void
-  onLineContextMenu?: (
-    lineText: string,
-    lineNumber: number,
-    side: 'old' | 'new',
-    event: React.MouseEvent<HTMLSpanElement>
-  ) => void
+  getLineInteractionProps: GetLineInteractionProps
 }) {
   if (!cell) {
     return (
@@ -197,16 +159,7 @@ function SideCell({
   }
 
   const lineClass = DIFF_ROW_TYPE_CLASS[cell.type]
-  const syntaxSpans =
-    cell.type === 'note' ? undefined : getDiffLineSyntaxSpans(cell.content, filePath, syntaxParser)
   const lineNumber = cell.lineNumber
-  const hoverRange =
-    lineNumber !== null &&
-    hoveredSymbol &&
-    hoveredSymbol.lineNumber === lineNumber &&
-    hoveredSymbol.side === side
-      ? { columnStart: hoveredSymbol.columnStart, columnEnd: hoveredSymbol.columnEnd }
-      : null
 
   return (
     <>
@@ -216,31 +169,23 @@ function SideCell({
       <td className={`git-diff-code${lineClass} is-${side}`}>
         <DiffCodeContent
           marker={cell.marker}
-          content={cell.content}
-          wordHighlights={cell.wordHighlights}
-          findHighlights={findHighlights}
-          syntaxSpans={syntaxSpans}
-          hoverRange={hoverRange}
-          onMouseMove={
-            lineNumber !== null && cell.type !== 'note' && onLineMouseMove
-              ? (event) => onLineMouseMove(cell.content, lineNumber, side, event)
-              : undefined
-          }
-          onMouseLeave={
-            lineNumber !== null && onLineMouseLeave
-              ? () => onLineMouseLeave(lineNumber, side)
-              : undefined
-          }
-          onClick={
-            lineNumber !== null && cell.type !== 'note' && onLineClick
-              ? (event) => onLineClick(cell.content, lineNumber, side, event)
-              : undefined
-          }
-          onContextMenu={
-            lineNumber !== null && cell.type !== 'note' && onLineContextMenu
-              ? (event) => onLineContextMenu(cell.content, lineNumber, side, event)
-              : undefined
-          }
+          line={{
+            lineText: cell.content,
+            filePath,
+            syntaxParser,
+            lineNumber,
+            side,
+            hoveredSymbol,
+            wordHighlights: cell.wordHighlights,
+            findHighlights,
+            enableSyntaxHighlight: cell.type !== 'note'
+          }}
+          interactionProps={getLineInteractionProps(
+            cell.content,
+            lineNumber,
+            side,
+            cell.type === 'note'
+          )}
         />
       </td>
     </>
@@ -358,6 +303,40 @@ function findDiffJumpRowIndex<TRow>(
   })
 }
 
+const DIFF_GUTTER_WIDTH_PX = 48
+const DIFF_MIN_CODE_WIDTH_PX = 60
+const DIFF_MIN_SIDE_WIDTH_PX = DIFF_GUTTER_WIDTH_PX + DIFF_MIN_CODE_WIDTH_PX
+
+function getDiffSplitRatioBounds(tableWidth?: number): RangeBounds {
+  if (typeof tableWidth !== 'number' || !Number.isFinite(tableWidth) || tableWidth <= 0) {
+    return { min: MIN_SPLIT_RATIO, max: MAX_SPLIT_RATIO, defaultValue: DEFAULT_SPLIT_RATIO }
+  }
+  if (tableWidth <= DIFF_MIN_SIDE_WIDTH_PX * 2) {
+    return { min: DEFAULT_SPLIT_RATIO, max: DEFAULT_SPLIT_RATIO, defaultValue: DEFAULT_SPLIT_RATIO }
+  }
+  const minSideRatio = DIFF_MIN_SIDE_WIDTH_PX / tableWidth
+  return {
+    min: Math.max(MIN_SPLIT_RATIO, minSideRatio),
+    max: Math.min(MAX_SPLIT_RATIO, 1 - minSideRatio),
+    defaultValue: DEFAULT_SPLIT_RATIO
+  }
+}
+
+function getDiffSplitColumnWidths(
+  ratio: number,
+  tableWidth?: number
+): { effectiveRatio: number; leftCodeWidth: string; rightCodeWidth: string } {
+  const bounds = getDiffSplitRatioBounds(tableWidth)
+  const effectiveRatio = clampToBounds(ratio, bounds, 4)
+  const leftPct = roundSplitRatio(effectiveRatio * 100)
+  const rightPct = roundSplitRatio((1 - effectiveRatio) * 100)
+  return {
+    effectiveRatio,
+    leftCodeWidth: `calc(${leftPct}% - ${DIFF_GUTTER_WIDTH_PX}px)`,
+    rightCodeWidth: `calc(${rightPct}% - ${DIFF_GUTTER_WIDTH_PX}px)`
+  }
+}
+
 function GitDiffViewerInner({
   request,
   viewMode,
@@ -378,7 +357,6 @@ function GitDiffViewerInner({
   const [uncontrolledSplitRatio, setUncontrolledSplitRatio] = useState(DEFAULT_SPLIT_RATIO)
   const [observedScrollElement, setObservedScrollElement] = useState<HTMLDivElement | null>(null)
   const [tableWidth, setTableWidth] = useState(0)
-  const [isResizing, setIsResizing] = useState(false)
   const scrollElementRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
 
@@ -392,8 +370,6 @@ function GitDiffViewerInner({
     },
     [splitRatio, onChangeSplitRatio]
   )
-  const handleChangeSplitRatioRef = useRef(handleChangeSplitRatio)
-  handleChangeSplitRatioRef.current = handleChangeSplitRatio
 
   const { effectiveRatio, leftCodeWidth, rightCodeWidth } = useMemo(
     () => getDiffSplitColumnWidths(activeSplitRatio, tableWidth),
@@ -406,35 +382,7 @@ function GitDiffViewerInner({
   const contextLabel = getGitDiffContextLabel(request)
   const canOpenFile = loadedDiff?.existsInWorkspace === true && displayFile.status !== 'D'
 
-  const syncParserResolution = useMemo(
-    () => resolveDiffLanguageParserSync(displayFile.path),
-    [displayFile.path]
-  )
-
-  const [loadedParserState, setLoadedParserState] = useState<{
-    path: string
-    parser: CodeParser | null
-  }>({ path: '', parser: null })
-
-  useEffect(() => {
-    if (!syncParserResolution.needsAsyncLoad) {
-      return
-    }
-    let cancelled = false
-    const targetPath = displayFile.path
-    void loadDiffLanguageParser(targetPath).then((parser) => {
-      if (!cancelled) {
-        setLoadedParserState({ path: targetPath, parser })
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [displayFile.path, syncParserResolution.needsAsyncLoad])
-
-  const activeSyntaxParser =
-    syncParserResolution.parser ??
-    (loadedParserState.path === displayFile.path ? loadedParserState.parser : null)
+  const activeSyntaxParser = useCodeLanguageParser(displayFile.path)
 
   const parsed = useMemo(
     () => (loadedDiff && !loadedDiff.isBinary ? parseUnifiedDiff(loadedDiff.rawPatch) : null),
@@ -471,10 +419,7 @@ function GitDiffViewerInner({
   const {
     hoveredSymbol,
     clearHover,
-    handleLineMouseMove,
-    handleLineMouseLeave,
-    handleLineClick,
-    handleLineContextMenu,
+    getLineInteractionProps,
     handleViewerKeyDown
   } = useLineSymbolHover({
     isSymbolNavEnabled,
@@ -558,53 +503,6 @@ function GitDiffViewerInner({
     }
   }, [observedScrollElement, viewMode])
 
-  useEffect(() => {
-    if (!isResizing) {
-      return
-    }
-
-    const handleMouseMove = (event: MouseEvent): void => {
-      const scrollEl = scrollElementRef.current
-      const tableEl = tableRef.current ?? scrollEl
-      if (!scrollEl || !tableEl) {
-        return
-      }
-      const rect = tableEl.getBoundingClientRect()
-      const width = scrollEl.clientWidth > 0 ? scrollEl.clientWidth : rect.width
-      if (width <= 0) {
-        return
-      }
-      const rawRatio = (event.clientX - rect.left) / width
-      handleChangeSplitRatioRef.current(clampDiffSplitRatio(rawRatio, width))
-    }
-
-    const handleDragEnd = (): void => {
-      setIsResizing(false)
-    }
-
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleDragEnd)
-    window.addEventListener('blur', handleDragEnd)
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleDragEnd)
-      window.removeEventListener('blur', handleDragEnd)
-    }
-  }, [isResizing])
-
-  const handleResizerKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      const delta = event.key === 'ArrowLeft' ? -SPLITTER_KEYBOARD_STEP : SPLITTER_KEYBOARD_STEP
-      handleChangeSplitRatio(clampDiffSplitRatio(effectiveRatio + delta, tableWidth))
-    },
-    [effectiveRatio, handleChangeSplitRatio, tableWidth]
-  )
-
   const computeDiffMatches = useCallback(
     (matcher: CompiledSearchMatcher): DiffFindMatch[] => {
       const results: DiffFindMatch[] = []
@@ -638,26 +536,42 @@ function GitDiffViewerInner({
     [viewMode, sideBySideRows, inlineRows]
   )
 
+  const readDiffSelection = useCallback(
+    () =>
+      inspectDomSingleLineSelection(
+        scrollElementRef.current,
+        '.git-diff-gutter, .git-diff-marker, .git-diff-hunk-row, .document-find-bar'
+      ).value,
+    []
+  )
+
+  const resolveDiffMatches = useCallback(
+    (criteria: DocumentFindCriteria, isFindActive: boolean) =>
+      compileViewerFindMatches(isFindActive, criteria, computeDiffMatches),
+    [computeDiffMatches]
+  )
+
   const handleScrollToDiffMatch = useCallback(
-    (activeMatch: DiffFindMatch) => {
+    (activeIdx: number, result: { matches: DiffFindMatch[] }) => {
+      const activeMatch = result.matches[activeIdx]
+      if (!activeMatch) return
       scrollToRowIndex(activeMatch.rowIndex)
-      return null
+      scrollActiveViewerMatchIntoView(scrollElementRef.current)
     },
     [scrollToRowIndex]
   )
 
   const {
-    matches: findMatches,
+    matchResult: { matches: findMatches },
     activeMatchIndex,
     findBarProps
-  } = useViewerDocumentFind({
+  } = usePaneFindSession({
     findControl,
     isActive,
     isShortcutDisabled,
-    selectionContainerRef: scrollElementRef,
-    excludedSelectionSelector:
-      '.git-diff-gutter, .git-diff-marker, .git-diff-hunk-row, .document-find-bar',
-    computeMatches: computeDiffMatches,
+    enableWindowShortcut: true,
+    readSelection: readDiffSelection,
+    resolveMatches: resolveDiffMatches,
     onScrollToMatch: handleScrollToDiffMatch
   })
 
@@ -809,10 +723,7 @@ function GitDiffViewerInner({
                             syntaxParser={activeSyntaxParser}
                             hoveredSymbol={hoveredSymbol}
                             findHighlights={findHighlightsByCell.get(`${idx}:old`)}
-                            onLineMouseMove={handleLineMouseMove}
-                            onLineMouseLeave={handleLineMouseLeave}
-                            onLineClick={handleLineClick}
-                            onLineContextMenu={handleLineContextMenu}
+                            getLineInteractionProps={getLineInteractionProps}
                           />
                           <SideCell
                             cell={row.newCell}
@@ -821,10 +732,7 @@ function GitDiffViewerInner({
                             syntaxParser={activeSyntaxParser}
                             hoveredSymbol={hoveredSymbol}
                             findHighlights={findHighlightsByCell.get(`${idx}:new`)}
-                            onLineMouseMove={handleLineMouseMove}
-                            onLineMouseLeave={handleLineMouseLeave}
-                            onLineClick={handleLineClick}
-                            onLineContextMenu={handleLineContextMenu}
+                            getLineInteractionProps={getLineInteractionProps}
                           />
                         </tr>
                       )
@@ -862,16 +770,6 @@ function GitDiffViewerInner({
                       const inlineSide: 'old' | 'new' = row.lineType === 'delete' ? 'old' : 'new'
                       const inlineLineNumber =
                         inlineSide === 'old' ? row.oldLineNumber : row.newLineNumber
-                      const inlineHoverRange =
-                        inlineLineNumber !== null &&
-                        hoveredSymbol &&
-                        hoveredSymbol.lineNumber === inlineLineNumber &&
-                        hoveredSymbol.side === inlineSide
-                          ? {
-                              columnStart: hoveredSymbol.columnStart,
-                              columnEnd: hoveredSymbol.columnEnd
-                            }
-                          : null
                       return (
                         <tr
                           key={`row-${idx}`}
@@ -883,57 +781,23 @@ function GitDiffViewerInner({
                           <td className="git-diff-code">
                             <DiffCodeContent
                               marker={row.marker}
-                              content={row.content}
-                              wordHighlights={row.wordHighlights}
-                              findHighlights={findHighlightsByCell.get(`${idx}:${inlineSide}`)}
-                              syntaxSpans={
+                              line={{
+                                lineText: row.content,
+                                filePath: displayFile.path,
+                                syntaxParser: activeSyntaxParser,
+                                lineNumber: inlineLineNumber,
+                                side: inlineSide,
+                                hoveredSymbol,
+                                wordHighlights: row.wordHighlights,
+                                findHighlights: findHighlightsByCell.get(`${idx}:${inlineSide}`),
+                                enableSyntaxHighlight: row.lineType !== 'note'
+                              }}
+                              interactionProps={getLineInteractionProps(
+                                row.content,
+                                inlineLineNumber,
+                                inlineSide,
                                 row.lineType === 'note'
-                                  ? undefined
-                                  : getDiffLineSyntaxSpans(
-                                      row.content,
-                                      displayFile.path,
-                                      activeSyntaxParser
-                                    )
-                              }
-                              hoverRange={inlineHoverRange}
-                              onMouseMove={
-                                inlineLineNumber !== null && row.lineType !== 'note'
-                                  ? (event) =>
-                                      handleLineMouseMove(
-                                        row.content,
-                                        inlineLineNumber,
-                                        inlineSide,
-                                        event
-                                      )
-                                  : undefined
-                              }
-                              onMouseLeave={
-                                inlineLineNumber !== null
-                                  ? () => handleLineMouseLeave(inlineLineNumber, inlineSide)
-                                  : undefined
-                              }
-                              onClick={
-                                inlineLineNumber !== null && row.lineType !== 'note'
-                                  ? (event) =>
-                                      handleLineClick(
-                                        row.content,
-                                        inlineLineNumber,
-                                        inlineSide,
-                                        event
-                                      )
-                                  : undefined
-                              }
-                              onContextMenu={
-                                inlineLineNumber !== null && row.lineType !== 'note'
-                                  ? (event) =>
-                                      handleLineContextMenu(
-                                        row.content,
-                                        inlineLineNumber,
-                                        inlineSide,
-                                        event
-                                      )
-                                  : undefined
-                              }
+                              )}
                             />
                           </td>
                         </tr>
@@ -944,27 +808,23 @@ function GitDiffViewerInner({
               )}
             </div>
             {viewMode === 'side-by-side' && (
-              <div
-                role="separator"
-                tabIndex={0}
-                aria-label="Diff 좌우 비교 비율 조절"
-                aria-orientation="vertical"
-                aria-valuemin={Math.round(splitBounds.min * 100)}
-                aria-valuemax={Math.round(splitBounds.max * 100)}
-                aria-valuenow={Math.round(effectiveRatio * 100)}
-                className={`git-diff-split-resizer${isResizing ? ' is-dragging' : ''}`}
+              <ResizableSeparator
+                orientation="vertical"
+                mode="ratio"
+                value={effectiveRatio}
+                bounds={splitBounds}
+                precision={4}
+                containerRef={tableRef}
+                ariaLabel="Diff 좌우 비교 비율 조절"
+                bodyClassName="is-resizing-diff-split"
+                className="git-diff-split-resizer"
                 style={{
                   left:
                     tableWidth > 0
                       ? `${effectiveRatio * tableWidth}px`
                       : `${roundSplitRatio(effectiveRatio * 100)}%`
                 }}
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  setIsResizing(true)
-                }}
-                onDoubleClick={() => handleChangeSplitRatio(DEFAULT_SPLIT_RATIO)}
-                onKeyDown={handleResizerKeyDown}
+                onChange={handleChangeSplitRatio}
               />
             )}
           </div>

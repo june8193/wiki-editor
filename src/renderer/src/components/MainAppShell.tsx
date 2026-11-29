@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { AppMenuCommand, MainMenuAction, WikiApi } from '@shared/ipc'
 import { getGitChangedCount, type GitDiffRequest } from '@shared/git'
-import type { WorkspaceSearchFileResult } from '@shared/search'
+import type { WorkspaceSearchFileResult, WorkspaceSearchLineMatch } from '@shared/search'
 import {
   filterTopLevelWorkspaceEntries,
   formatAbsoluteEntryPath,
@@ -11,31 +11,21 @@ import {
 } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
 import { useCompareSession } from '../hooks/useCompareSession'
-import { useSnapshotTabState } from '../hooks/useSnapshotTabState'
-import { useConfirmDialog } from '../hooks/useConfirmDialog'
+import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useWorkspaceImageTransfer } from '../hooks/useEditorImageTransfer'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
-import { useErrorBanner } from '../hooks/useErrorBanner'
-import { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValues'
-import { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
-import { type GitSessionRuntimeCollaborators, useGitSession } from '../hooks/useGitSession'
-import {
-  type MainWorkspaceLifecycleCollaborators,
-  useMainWorkspaceLifecycle
-} from '../hooks/useMainWorkspaceLifecycle'
+import { MainWindowSession } from '../stores/MainWindowSession'
 import { useWikiApi } from '../hooks/useWikiApi'
-import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
-import { useWindowHeight } from '../hooks/useWindowHeight'
 import { useWindowTitle } from '../hooks/useWindowTitle'
-import { useWindowWidth } from '../hooks/useWindowWidth'
+import {
+  clampToBounds,
+  computeDynamicBounds,
+  useViewportSize,
+  type DynamicBoundsSpec
+} from '../hooks/useViewportBounds'
 import { useTerminalSession } from '../hooks/useTerminalSession'
 import { useWorkspaceSearch } from '../hooks/useWorkspaceSearch'
 import { useWorkspaceTree } from '../hooks/useWorkspaceTree'
-import {
-  clampSidebarWidth,
-  getLeftSidebarWidthBounds,
-  LEFT_SIDEBAR_DEFAULT_WIDTH
-} from '../utils/sidebarWidth'
 import {
   isNewTerminalShortcut,
   isTerminalToggleShortcut
@@ -48,7 +38,12 @@ import {
 } from '../utils/workspaceSearch'
 import { ActivityBar, type LeftSidebarView } from './ActivityBar'
 import { getOrderedVisibleCompareFiles } from '../stores/CompareSession'
-import { buildPaneWorkspaceProps, EditorWindowFrame } from './EditorWindowFrame'
+import {
+  EditorWindowFrame,
+  useWindowFrame,
+  type WindowFrameFrontmatterContext,
+  WindowFrameProvider
+} from './EditorWindowFrame'
 import { CompareSidebarPanel } from './CompareSidebarPanel'
 import { formatGitRepoCopyPath, type GitCopyPathMode } from '../utils/gitFilePresentation'
 import type { GitDiffNavigationProps } from './GitDiffViewer'
@@ -60,11 +55,19 @@ import manualMarkdown from '../../../../docs/manual.md?raw'
 import type { PaneInteractionActions } from './PaneTabBar'
 import { SearchSidebarPanel } from './SearchSidebarPanel'
 import { SettingsPanel } from './SettingsPanel'
-import { SidebarResizer } from './SidebarResizer'
+import { ResizableSeparator } from './ResizableSeparator'
 import { TerminalPanel } from './TerminalPanel'
 import { TitleBar, type TitleBarMenuGroup } from './TitleBar'
 import { WorkspaceView } from './WorkspaceView'
 import { toErrorMessage } from '@shared/errors'
+
+const LEFT_SIDEBAR_DEFAULT_WIDTH = 260
+const LEFT_SIDEBAR_BOUNDS_SPEC: DynamicBoundsSpec = {
+  min: 180,
+  maxCap: 600,
+  viewportRatio: 0.5,
+  defaultValue: LEFT_SIDEBAR_DEFAULT_WIDTH
+}
 
 interface LeftSidebarState {
   activeView: LeftSidebarView
@@ -105,43 +108,30 @@ async function writeTextToClipboard(wikiApi: WikiApi, text: string): Promise<voi
  * Git panel integration, application menu bar commands, and settings panel alongside the pane workspace.
  */
 export function MainAppShell() {
+  return (
+    <WindowFrameProvider>
+      <MainAppShellContent />
+    </WindowFrameProvider>
+  )
+}
+
+function MainAppShellContent() {
   const wikiApi = useWikiApi()
-  const { errorMessage, reportErrorBanner } = useErrorBanner()
+  const frame = useWindowFrame()
   const {
-    pendingDialog,
+    shellRef,
+    reportErrorBanner,
     setPendingDialog,
-    dismissDialog,
     isDialogOpenRef,
     confirmCloseDirtyTab,
-    confirmUnsavedChanges,
     requestUnsavedChanges,
-    requestConfirm
-  } = useConfirmDialog()
+    requestConfirm,
+    isDialogOpen,
+    closeSchemaModal,
+    isFrameModalOpen
+  } = frame
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false)
-  const [isSchemaModalOpen, setIsSchemaModalOpen] = useState<boolean>(false)
   const [isManualOpen, setIsManualOpen] = useState<boolean>(false)
-  const [isSymbolPaletteOpen, setIsSymbolPaletteOpen] = useState<boolean>(false)
-  const gitCollaboratorsRef = useRef<GitSessionRuntimeCollaborators | null>(null)
-  const gitConfirm = useMemo(
-    () => ({
-      confirmAction: requestConfirm,
-      confirmUnsavedChanges: requestUnsavedChanges,
-      isDialogOpen: () => isDialogOpenRef.current
-    }),
-    [isDialogOpenRef, requestConfirm, requestUnsavedChanges]
-  )
-  const git = useGitSession({
-    confirm: gitConfirm,
-    collaboratorsRef: gitCollaboratorsRef
-  })
-  const { setWorkspaceRootPath: setGitWorkspaceRootPath, isStashDialogOpen } = git
-  const closeStashDialog = git.actions.closeStashDialog
-  const hasActiveModalDialog =
-    pendingDialog !== null || git.panelState.stashDialogScope !== null
-  const isAnyDialogOpen = useCallback(
-    (): boolean => isDialogOpenRef.current || isStashDialogOpen(),
-    [isDialogOpenRef, isStashDialogOpen]
-  )
   const [leftSidebar, setLeftSidebar] = useState<LeftSidebarState>({
     activeView: 'workspace',
     isCollapsed: false,
@@ -149,15 +139,61 @@ export function MainAppShell() {
   })
   const [searchFocusRequest, setSearchFocusRequest] = useState<SearchFocusRequest | null>(null)
 
-  const shellRef = useRef<HTMLDivElement | null>(null)
   const searchFocusNonceRef = useRef<number>(0)
   const leftSidebarRef = useRef<LeftSidebarState>(leftSidebar)
   leftSidebarRef.current = leftSidebar
-  const refreshConfigDocRef = useRef<() => Promise<void>>(async () => undefined)
-  const workspaceCollaboratorsRef = useRef<MainWorkspaceLifecycleCollaborators | null>(null)
-  const workspaceLifecycle = useMainWorkspaceLifecycle({
-    collaboratorsRef: workspaceCollaboratorsRef
-  })
+
+  const sessionRef = useRef<MainWindowSession | null>(null)
+  if (!sessionRef.current) {
+    sessionRef.current = new MainWindowSession({
+      wikiApi,
+      confirm: {
+        confirmAction: requestConfirm,
+        confirmUnsavedChanges: requestUnsavedChanges,
+        confirmCloseDirtyTab,
+        isDialogOpen: () => isDialogOpenRef.current
+      },
+      ui: {
+        reportError: reportErrorBanner,
+        onEnterExplorerView: (reason) => {
+          setLeftSidebar((prev) =>
+            reason === 'startup'
+              ? { ...prev, activeView: 'explorer', isCollapsed: false }
+              : transitionWorkspaceSidebarToExplorer(prev)
+          )
+        }
+      }
+    })
+  }
+  const session = sessionRef.current
+  const { workspaceLifecycle } = session
+
+  const sessionSnapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot
+  )
+  const gitSnapshot = useSyncExternalStore(
+    session.git.subscribe,
+    session.git.getSnapshot,
+    session.git.getSnapshot
+  )
+  const virtualTabsSnapshot = useSyncExternalStore(
+    session.virtualTabs.subscribe,
+    session.virtualTabs.getSnapshot,
+    session.virtualTabs.getSnapshot
+  )
+  const git = useMemo(
+    () => ({
+      panelState: gitSnapshot.panelState,
+      isMutating: gitSnapshot.isMutating,
+      actions: session.git.actions
+    }),
+    [gitSnapshot.isMutating, gitSnapshot.panelState, session.git.actions]
+  )
+  const closeStashDialog = session.git.actions.closeStashDialog
+  const hasActiveModalDialog = isDialogOpen || git.panelState.stashDialogScope !== null
+  const isAnyDialogOpen = session.isAnyDialogOpen
 
   const {
     config,
@@ -171,34 +207,41 @@ export function MainAppShell() {
     removeRecentWorkspace
   } = useConfigController({
     onError: reportErrorBanner,
-    onExternalConfigCommitted: () => void refreshConfigDocRef.current(),
-    onInitialConfigLoaded: workspaceLifecycle.handleInitialConfigLoaded
+    onExternalConfigCommitted: session.refreshCleanConfig,
+    onInitialConfigLoaded: session.handleInitialConfigLoaded
   })
 
-  const isEditorShortcutDisabled =
-    hasActiveModalDialog ||
-    isSettingsOpen ||
-    isSchemaModalOpen ||
-    isManualOpen ||
-    isSymbolPaletteOpen
+  useEffect(() => {
+    session.setRemoveRecentWorkspace(removeRecentWorkspace)
+  }, [removeRecentWorkspace, session])
+
+  useEffect(() => {
+    session.setFrameDialogOpen(isDialogOpen)
+  }, [isDialogOpen, session])
+
+  useEffect(() => session.start(), [session])
+
+  const hasExternalModalOpen =
+    git.panelState.stashDialogScope !== null || isSettingsOpen || isManualOpen
+  const isEditorShortcutDisabled = isFrameModalOpen || hasExternalModalOpen
   const isEditorShortcutDisabledRef = useRef<boolean>(isEditorShortcutDisabled)
   isEditorShortcutDisabledRef.current = isEditorShortcutDisabled
   const editor = useEditorWorkspace({
-    isAutoSavePaused: hasActiveModalDialog || git.isMutating,
+    existingStores: session.editorStores,
+    isAutoSavePaused: sessionSnapshot.isAutoSavePaused,
     isShortcutDisabled: isEditorShortcutDisabled,
-    loadInitContext: workspaceLifecycle.loadInitContext,
-    onWorkspaceSaved: () => void git.actions.refreshStatus(),
+    loadInitContext: session.loadInitContext,
     onError: reportErrorBanner,
     onConfirmCloseDirtyTab: confirmCloseDirtyTab,
     onConfirmAction: requestConfirm
   })
 
-  refreshConfigDocRef.current = editor.refreshCleanConfig
-
-  const windowWidth = useWindowWidth()
-  const windowHeight = useWindowHeight()
-  const leftSidebarBounds = getLeftSidebarWidthBounds(windowWidth)
-  const leftSidebarWidth = clampSidebarWidth(leftSidebar.width, leftSidebarBounds)
+  const { width: windowWidth, height: windowHeight } = useViewportSize()
+  const leftSidebarBounds = useMemo(
+    () => computeDynamicBounds(windowWidth, LEFT_SIDEBAR_BOUNDS_SPEC),
+    [windowWidth]
+  )
+  const leftSidebarWidth = clampToBounds(leftSidebar.width, leftSidebarBounds)
 
   useEffect(() => {
     setLeftSidebar((prev) =>
@@ -294,8 +337,6 @@ export function MainAppShell() {
     workspace,
     treeState,
     markdownFiles,
-    getExpandedDirs,
-    applyOpenedWorkspace,
     setSelectedTreePath,
     toggleSelectTreePath,
     selectTreePathRange,
@@ -307,20 +348,7 @@ export function MainAppShell() {
     renameEntry,
     moveEntries,
     deleteEntries
-  } = useWorkspaceTree({
-    onError: reportErrorBanner,
-    onWorkspaceChanged: (event) => {
-      void editor.reconcileWorkspaceBuffersWithDisk(event).then((warnings) => {
-        if (warnings.length > 0) {
-          reportErrorBanner(warnings.join(' '))
-        }
-      })
-      void git.actions.refreshStatus()
-    },
-    onFileCreated: editor.openCreatedFile,
-    onEntryRenamed: editor.syncRenamedPath,
-    onEntryDeleted: editor.syncDeletedPath
-  })
+  } = useWorkspaceTree(session.tree)
 
   const activeWorkspaceRoot = workspace?.rootPath ?? null
   const windowTitle = useWindowTitle(
@@ -336,24 +364,6 @@ export function MainAppShell() {
   })
   const terminalActionsRef = useRef(terminal.actions)
   terminalActionsRef.current = terminal.actions
-  useEffect(() => {
-    setIsSchemaModalOpen(false)
-  }, [activeWorkspaceRoot])
-
-  const frontmatterSchema = useFrontmatterSchema({
-    workspaceRootPath: activeWorkspaceRoot,
-    onError: reportErrorBanner
-  })
-  const frontmatterFieldValues = useFrontmatterFieldValues({
-    workspaceRootPath: activeWorkspaceRoot,
-    schema: frontmatterSchema.schemaResult?.schema ?? null,
-    activeDocumentKey: editor.activeBuffer?.key ?? null
-  })
-
-  const workspaceSearch = useWorkspaceSearch({
-    workspaceRootPath: activeWorkspaceRoot,
-    schema: frontmatterSchema.schemaResult?.schema ?? null
-  })
 
   const activeGitIsRepo =
     git.panelState.workspaceRootPath === activeWorkspaceRoot
@@ -369,69 +379,19 @@ export function MainAppShell() {
     }
   })
 
-  workspaceCollaboratorsRef.current = {
-    tree: {
-      getExpandedDirs,
-      applyOpenedWorkspace
-    },
-    editor: {
-      getDirtyWorkspaceSummary: editor.getDirtyWorkspaceSummary,
-      ensureAllWorkspaceBuffersSaved: editor.ensureAllWorkspaceBuffersSaved,
-      clearWorkspaceBuffers: editor.clearWorkspaceBuffers,
-      restoreWorkspaceLayout: editor.restoreWorkspaceLayout,
-      getLatestLayoutSnapshot: editor.getLayoutSnapshot
-    },
-    confirm: {
-      confirmUnsavedChanges: requestUnsavedChanges,
-      isDialogOpen: isAnyDialogOpen
-    },
-    ui: {
-      reportError: reportErrorBanner,
-      removeRecentWorkspace,
-      onEnterExplorerView: (reason) => {
-        setLeftSidebar((prev) =>
-          reason === 'startup'
-            ? { ...prev, activeView: 'explorer', isCollapsed: false }
-            : transitionWorkspaceSidebarToExplorer(prev)
-        )
-      }
-    }
-  }
-
-  useEffect(() => {
-    workspaceLifecycle.syncPersistenceState()
-  }, [activeWorkspaceRoot, editor.layoutSnapshot, treeState.expandedDirs, workspaceLifecycle])
-
-  useEffect(() => {
-    return () => {
-      dismissDialog()
-    }
-  }, [dismissDialog])
-
-  useWindowCloseGuard({
-    wikiApi,
-    getDirtySummary: editor.getDirtyCloseSummary,
-    saveDirtyBuffers: editor.ensureCloseBuffersSaved,
-    confirmUnsavedChanges,
-    onBeforeShowDialog: () => {
-      closeStashDialog()
-      dismissDialog()
-    },
-    onBeforeApproveClose: workspaceLifecycle.flushWorkspaceState
-  })
+  const closeGuard = session.closeGuard
 
   const { openWorkspaceFile, openConfigDocument } = editor
-  const { resetForWorkspaceSwitch } = editor.navigation
 
-  gitCollaboratorsRef.current = {
-    editor,
-    refreshTree
-  }
-
-  useEffect(() => {
-    setGitWorkspaceRootPath(activeWorkspaceRoot)
-    resetForWorkspaceSwitch()
-  }, [activeWorkspaceRoot, resetForWorkspaceSwitch, setGitWorkspaceRootPath])
+  const virtualTabs = useMemo(
+    () => ({
+      diffsByKey: virtualTabsSnapshot.diffsByKey,
+      snapshotsByKey: virtualTabsSnapshot.snapshotsByKey,
+      openDiffTargetFile: session.virtualTabs.openDiffTargetFile,
+      openSnapshotTargetFile: session.virtualTabs.openSnapshotTargetFile
+    }),
+    [session.virtualTabs, virtualTabsSnapshot.diffsByKey, virtualTabsSnapshot.snapshotsByKey]
+  )
 
   const handleOpenFile = useCallback(
     (entry: WorkspaceEntry): void => {
@@ -455,13 +415,13 @@ export function MainAppShell() {
     'open-folder': workspaceLifecycle.selectFolder,
     'toggle-theme': toggleTheme,
     'toggle-settings': () => {
-      setIsSchemaModalOpen(false)
+      closeSchemaModal()
       setIsManualOpen(false)
       setIsSettingsOpen((open) => !open)
     },
     'open-manual': () => {
       setIsSettingsOpen(false)
-      setIsSchemaModalOpen(false)
+      closeSchemaModal()
       setIsManualOpen(true)
     },
     'toggle-terminal': terminal.actions.toggleTerminal,
@@ -551,23 +511,6 @@ export function MainAppShell() {
     imageTransferContextValue
   } = useWorkspaceImageTransfer(handleReportImageError)
 
-  const { snapshotsByKey, openSnapshotTargetFile } = useSnapshotTabState({
-    layout: editor.layout,
-    workspaceRootPath: activeWorkspaceRoot,
-    repoRoot: git.panelState.status?.repoRoot ?? null,
-    gitApi: wikiApi.git,
-    openWorkspaceFile: editor.openWorkspaceFile
-  })
-
-  const paneActions = useMemo<PaneInteractionActions>(
-    () => ({
-      ...editor.paneActions,
-      onOpenDiffTargetFile: git.actions.openWorkspaceFile,
-      onOpenSnapshotTargetFile: openSnapshotTargetFile
-    }),
-    [editor.paneActions, git.actions.openWorkspaceFile, openSnapshotTargetFile]
-  )
-
   const orderedCompareFiles = useMemo(
     () =>
       compare.state.summary
@@ -637,40 +580,29 @@ export function MainAppShell() {
     workspace !== null && isFavoriteWorkspacePath(config.favoriteWorkspaces, workspace.rootPath)
   const gitChangedCount = workspace?.rootPath ? getGitChangedCount(git.panelState.status) : 0
 
-  const leftSidebarSlot = (
-    <>
-      <ActivityBar
-        activeView={leftSidebar.activeView}
-        isCollapsed={leftSidebar.isCollapsed}
-        gitChangedCount={gitChangedCount}
-        onSelectView={handleSelectLeftSidebarView}
-      />
-
-      {!leftSidebar.isCollapsed && (
-        <>
-          <aside
-            className="left-sidebar"
-            aria-label="왼쪽 사이드바"
-            style={{ width: `${leftSidebarWidth}px` }}
-          >
-            {leftSidebar.activeView === 'workspace' && (
-              <WorkspaceView
-                workspace={workspace}
-                isFavorite={isCurrentWorkspaceFavorite}
-                favoriteWorkspaces={config.favoriteWorkspaces}
-                recentWorkspaces={config.recentWorkspaces}
-                onOpenFolder={workspaceLifecycle.selectFolder}
-                onSwitchWorkspace={workspaceLifecycle.switchWorkspace}
-                onOpenInNewWindow={workspaceLifecycle.openInNewWindow}
-                onToggleFavorite={() => {
-                  if (workspace) {
-                    toggleFavoriteWorkspace(workspace.rootPath, workspace.name)
-                  }
-                }}
-                onRemoveFavorite={removeFavoriteWorkspace}
-              />
-            )}
-            {leftSidebar.activeView === 'explorer' && (
+  const nonSearchViewSlot =
+    leftSidebar.isCollapsed || leftSidebar.activeView === 'search'
+      ? null
+      : leftSidebar.activeView === 'workspace'
+        ? (
+            <WorkspaceView
+              workspace={workspace}
+              isFavorite={isCurrentWorkspaceFavorite}
+              favoriteWorkspaces={config.favoriteWorkspaces}
+              recentWorkspaces={config.recentWorkspaces}
+              onOpenFolder={workspaceLifecycle.selectFolder}
+              onSwitchWorkspace={workspaceLifecycle.switchWorkspace}
+              onOpenInNewWindow={workspaceLifecycle.openInNewWindow}
+              onToggleFavorite={() => {
+                if (workspace) {
+                  toggleFavoriteWorkspace(workspace.rootPath, workspace.name)
+                }
+              }}
+              onRemoveFavorite={removeFavoriteWorkspace}
+            />
+          )
+        : leftSidebar.activeView === 'explorer'
+          ? (
               <FolderTreeSidebar
                 workspace={workspace}
                 tree={treeState}
@@ -691,87 +623,45 @@ export function MainAppShell() {
                 onDragStartWorkspaceImages={setDraggingWorkspaceImagePaths}
                 onDragEndWorkspaceImage={clearDraggingWorkspaceImage}
               />
-            )}
+            )
+          : leftSidebar.activeView === 'git'
+            ? (
+                <GitSidebarPanel
+                  state={git.panelState}
+                  actions={git.actions}
+                  onCopyPath={handleCopyGitRepoPath}
+                />
+              )
+            : (
+                <CompareSidebarPanel
+                  state={compare.state}
+                  isRepo={activeGitIsRepo}
+                  actions={compare.actions}
+                  repoRoot={git.panelState.status?.repoRoot ?? null}
+                  onCopyPath={handleCopyGitRepoPath}
+                />
+              )
 
-            {leftSidebar.activeView === 'search' && (
-              <SearchSidebarPanel
-                workspaceRootPath={workspace?.rootPath ?? null}
-                query={workspaceSearch.query}
-                options={workspaceSearch.options}
-                hasFilterConditions={workspaceSearch.conditions.length > 0}
-                schema={frontmatterSchema.schemaResult?.schema ?? null}
-                filterBarSlot={
-                  <FrontmatterFilterBar
-                    workspaceRootPath={workspace?.rootPath ?? null}
-                    schemaResult={frontmatterSchema.schemaResult}
-                    fieldValuesByKey={frontmatterFieldValues.valuesByField}
-                    conditions={workspaceSearch.conditions}
-                    sort={workspaceSearch.sort}
-                    onCreateDefaultSchema={frontmatterSchema.createDefaultSchema}
-                    onOpenSchemaModal={() => {
-                      setIsSettingsOpen(false)
-                      setIsSchemaModalOpen(true)
-                    }}
-                    onRequestFieldValues={frontmatterFieldValues.refreshFieldValues}
-                    onAddCondition={workspaceSearch.onAddCondition}
-                    onUpdateCondition={workspaceSearch.onUpdateCondition}
-                    onRemoveCondition={workspaceSearch.onRemoveCondition}
-                    onClearConditions={workspaceSearch.onClearConditions}
-                    onChangeSort={workspaceSearch.onChangeSort}
-                  />
-                }
-                response={workspaceSearch.response}
-                errorMessage={workspaceSearch.errorMessage}
-                isSearching={workspaceSearch.isSearching}
-                collapsedFileKeys={workspaceSearch.collapsedFileKeys}
-                focusRequest={searchFocusRequest}
-                onQueryChange={workspaceSearch.onQueryChange}
-                onCompositionStart={workspaceSearch.onCompositionStart}
-                onCompositionEnd={workspaceSearch.onCompositionEnd}
-                onSubmitSearch={workspaceSearch.onSubmitSearch}
-                onToggleOption={workspaceSearch.onToggleOption}
-                onToggleFileCollapsed={workspaceSearch.onToggleFileCollapsed}
-                onOpenFile={handleOpenSearchResultFile}
-                onOpenLineMatch={(file, line) =>
-                  void editor.navigation.openSearchLineMatch(
-                    file,
-                    line,
-                    workspaceSearch.response?.query ?? workspaceSearch.query,
-                    workspaceSearch.resultOptions
-                  )
-                }
-                onClickSummaryBadge={workspaceSearch.onUpsertBadgeCondition}
-              />
-            )}
-
-            {leftSidebar.activeView === 'git' && (
-              <GitSidebarPanel
-                state={git.panelState}
-                actions={git.actions}
-                onCopyPath={handleCopyGitRepoPath}
-              />
-            )}
-
-            {leftSidebar.activeView === 'compare' && (
-              <CompareSidebarPanel
-                state={compare.state}
-                isRepo={activeGitIsRepo}
-                actions={compare.actions}
-                repoRoot={git.panelState.status?.repoRoot ?? null}
-                onCopyPath={handleCopyGitRepoPath}
-              />
-            )}
-          </aside>
-          <SidebarResizer
-            edge="right"
-            width={leftSidebarWidth}
-            bounds={leftSidebarBounds}
-            ariaLabel="왼쪽 사이드바 너비 조절"
-            onResize={handleResizeLeftSidebar}
-          />
-        </>
-      )}
-    </>
+  const renderLeftSidebarSlot = (frontmatter: WindowFrameFrontmatterContext) => (
+    <MainLeftSidebar
+      workspaceRootPath={workspace?.rootPath ?? null}
+      sidebar={{
+        activeView: leftSidebar.activeView,
+        isCollapsed: leftSidebar.isCollapsed,
+        width: leftSidebarWidth,
+        bounds: leftSidebarBounds
+      }}
+      gitChangedCount={gitChangedCount}
+      frontmatter={frontmatter}
+      searchFocusRequest={searchFocusRequest}
+      onSelectView={handleSelectLeftSidebarView}
+      onResizeLeftSidebar={handleResizeLeftSidebar}
+      onOpenSearchResultFile={handleOpenSearchResultFile}
+      onOpenSearchLineMatch={(file, line, query, resultOptions) =>
+        void editor.navigation.openSearchLineMatch(file, line, query, resultOptions)
+      }
+      nonSearchViewSlot={nonSearchViewSlot}
+    />
   )
 
   const settingsPanelSlot = isSettingsOpen ? (
@@ -937,80 +827,200 @@ export function MainAppShell() {
     />
   )
 
+  const handleBeforeOpenSchemaModal = useCallback((): void => {
+    setIsSettingsOpen(false)
+    setIsManualOpen(false)
+  }, [])
+
   return (
-    <EditorWindowFrame
-      shellRef={shellRef}
-      titleBarSlot={
-        <TitleBar
-          title={windowTitle}
-          menus={titleBarMenus}
-          isMenuDisabled={isEditorShortcutDisabled}
-        />
-      }
-      errorMessage={errorMessage}
-      pendingDialog={pendingDialog}
-      onDismissDialog={dismissDialog}
-      showHeadingNumbers={config.showHeadingNumbers}
-      onToggleHeadingNumbers={toggleShowHeadingNumbers}
-      workspaceRootPath={workspace?.rootPath ?? null}
-      onSymbolPaletteOpenChange={setIsSymbolPaletteOpen}
-      getActiveDiffChangedFiles={(request) => {
-        if (request.kind === 'branch-compare' && compare.state.summary) {
-          return new Set(compare.state.summary.files.map((f) => f.path))
+    <VirtualTabRuntimeProvider value={virtualTabs}>
+      <EditorWindowFrame
+        titleBarSlot={
+          <TitleBar
+            title={windowTitle}
+            menus={titleBarMenus}
+            isMenuDisabled={isEditorShortcutDisabled}
+          />
         }
-        const commitDetail = git.panelState.graphState.commitDetail
-        if (
-          request.kind === 'commit' &&
-          commitDetail.status === 'loaded' &&
-          commitDetail.detail.hash === request.commitHash
-        ) {
-          return new Set(commitDetail.detail.files.map((f) => f.path))
-        }
-        const stashDetail = git.panelState.stashDetail
-        if (
-          request.kind === 'stash' &&
-          stashDetail.status === 'loaded' &&
-          stashDetail.detail.hash === request.stashHash
-        ) {
-          return new Set(stashDetail.detail.files.map((f) => f.path))
-        }
-        if (request.kind === 'unstaged' && git.panelState.status) {
-          return new Set(git.panelState.status.unstaged.map((f) => f.path))
-        }
-        if (request.kind === 'staged' && git.panelState.status) {
-          return new Set(git.panelState.status.staged.map((f) => f.path))
-        }
-        return undefined
-      }}
-      frontmatterSchema={frontmatterSchema}
-      frontmatterFieldValues={frontmatterFieldValues}
-      openWorkspaceFile={openWorkspaceFile}
-      reportErrorBanner={reportErrorBanner}
-      imageTransferContextValue={imageTransferContextValue}
-      paneWorkspaceProps={buildPaneWorkspaceProps(
-        config,
-        { ...editor, paneActions },
-        isEditorShortcutDisabled,
-        {
-          diffsByKey: git.diffsByKey,
-          snapshotsByKey,
+        closeGuard={closeGuard}
+        showHeadingNumbers={config.showHeadingNumbers}
+        onToggleHeadingNumbers={toggleShowHeadingNumbers}
+        workspaceRootPath={workspace?.rootPath ?? null}
+        activeDocumentKey={editor.activeBuffer?.key ?? null}
+        getActiveDiffChangedFiles={(request) => {
+          if (request.kind === 'branch-compare' && compare.state.summary) {
+            return new Set(compare.state.summary.files.map((f) => f.path))
+          }
+          const commitDetail = git.panelState.graphState.commitDetail
+          if (
+            request.kind === 'commit' &&
+            commitDetail.status === 'loaded' &&
+            commitDetail.detail.hash === request.commitHash
+          ) {
+            return new Set(commitDetail.detail.files.map((f) => f.path))
+          }
+          const stashDetail = git.panelState.stashDetail
+          if (
+            request.kind === 'stash' &&
+            stashDetail.status === 'loaded' &&
+            stashDetail.detail.hash === request.stashHash
+          ) {
+            return new Set(stashDetail.detail.files.map((f) => f.path))
+          }
+          if (request.kind === 'unstaged' && git.panelState.status) {
+            return new Set(git.panelState.status.unstaged.map((f) => f.path))
+          }
+          if (request.kind === 'staged' && git.panelState.status) {
+            return new Set(git.panelState.status.staged.map((f) => f.path))
+          }
+          return undefined
+        }}
+        openWorkspaceFile={openWorkspaceFile}
+        imageTransferContextValue={imageTransferContextValue}
+        paneWorkspaceProps={{
+          layout: editor.layout,
+          buffers: editor.buffers,
           getDiffNavigation,
-          workspaceMarkdownFiles: markdownFiles
-        }
+          theme: config.theme,
+          autoSave: config.autoSave,
+          workspaceMarkdownFiles: markdownFiles,
+          dragState: editor.dragState,
+          onSetSplitRatio: editor.setSplitRatio,
+          onSplitWithTab: editor.splitWithTab,
+          actions: editor.paneActions
+        }}
+        leftSidebarSlot={renderLeftSidebarSlot}
+        terminalPanelSlot={terminalPanelSlot}
+        settingsPanelSlot={settingsPanelSlot}
+        manualModalSlot={manualModalSlot}
+        isExternalModalOpen={hasExternalModalOpen}
+        isSchemaModalDismissDisabled={git.panelState.stashDialogScope !== null}
+        onBeforeOpenSchemaModal={handleBeforeOpenSchemaModal}
+        navigation={editor.navigation}
+      />
+    </VirtualTabRuntimeProvider>
+  )
+}
+
+interface MainLeftSidebarProps {
+  workspaceRootPath: string | null
+  sidebar: {
+    activeView: LeftSidebarView
+    isCollapsed: boolean
+    width: number
+    bounds: ReturnType<typeof computeDynamicBounds>
+  }
+  gitChangedCount: number
+  frontmatter: WindowFrameFrontmatterContext
+  searchFocusRequest: SearchFocusRequest | null
+  onSelectView: (view: LeftSidebarView) => void
+  onResizeLeftSidebar: (nextWidth: number) => void
+  onOpenSearchResultFile: (file: WorkspaceSearchFileResult) => void
+  onOpenSearchLineMatch: (
+    file: WorkspaceSearchFileResult,
+    line: WorkspaceSearchLineMatch,
+    query: string,
+    resultOptions: ReturnType<typeof useWorkspaceSearch>['resultOptions']
+  ) => void
+  nonSearchViewSlot: React.ReactNode
+}
+
+function MainLeftSidebar({
+  workspaceRootPath,
+  sidebar,
+  gitChangedCount,
+  frontmatter,
+  searchFocusRequest,
+  onSelectView,
+  onResizeLeftSidebar,
+  onOpenSearchResultFile,
+  onOpenSearchLineMatch,
+  nonSearchViewSlot
+}: MainLeftSidebarProps) {
+  const workspaceSearch = useWorkspaceSearch({
+    workspaceRootPath,
+    schema: frontmatter.schemaResult?.schema ?? null
+  })
+
+  return (
+    <>
+      <ActivityBar
+        activeView={sidebar.activeView}
+        isCollapsed={sidebar.isCollapsed}
+        gitChangedCount={gitChangedCount}
+        onSelectView={onSelectView}
+      />
+
+      {!sidebar.isCollapsed && (
+        <>
+          <aside
+            className="left-sidebar"
+            aria-label="왼쪽 사이드바"
+            style={{ width: `${sidebar.width}px` }}
+          >
+            {sidebar.activeView === 'search' ? (
+              <SearchSidebarPanel
+                workspaceRootPath={workspaceRootPath}
+                query={workspaceSearch.query}
+                options={workspaceSearch.options}
+                hasFilterConditions={workspaceSearch.conditions.length > 0}
+                schema={frontmatter.schemaResult?.schema ?? null}
+                filterBarSlot={
+                  <FrontmatterFilterBar
+                    workspaceRootPath={workspaceRootPath}
+                    schemaResult={frontmatter.schemaResult}
+                    fieldValuesByKey={frontmatter.valuesByField}
+                    conditions={workspaceSearch.conditions}
+                    sort={workspaceSearch.sort}
+                    onCreateDefaultSchema={frontmatter.createDefaultSchema}
+                    onOpenSchemaModal={frontmatter.openSchemaModal}
+                    onRequestFieldValues={frontmatter.refreshFieldValues}
+                    onAddCondition={workspaceSearch.onAddCondition}
+                    onUpdateCondition={workspaceSearch.onUpdateCondition}
+                    onRemoveCondition={workspaceSearch.onRemoveCondition}
+                    onClearConditions={workspaceSearch.onClearConditions}
+                    onChangeSort={workspaceSearch.onChangeSort}
+                  />
+                }
+                response={workspaceSearch.response}
+                errorMessage={workspaceSearch.errorMessage}
+                isSearching={workspaceSearch.isSearching}
+                collapsedFileKeys={workspaceSearch.collapsedFileKeys}
+                focusRequest={searchFocusRequest}
+                onQueryChange={workspaceSearch.onQueryChange}
+                onCompositionStart={workspaceSearch.onCompositionStart}
+                onCompositionEnd={workspaceSearch.onCompositionEnd}
+                onSubmitSearch={workspaceSearch.onSubmitSearch}
+                onToggleOption={workspaceSearch.onToggleOption}
+                onToggleFileCollapsed={workspaceSearch.onToggleFileCollapsed}
+                onOpenFile={onOpenSearchResultFile}
+                onOpenLineMatch={(file, line) =>
+                  onOpenSearchLineMatch(
+                    file,
+                    line,
+                    workspaceSearch.response?.query ?? workspaceSearch.query,
+                    workspaceSearch.resultOptions
+                  )
+                }
+                onClickSummaryBadge={workspaceSearch.onUpsertBadgeCondition}
+              />
+            ) : (
+              nonSearchViewSlot
+            )}
+          </aside>
+          <ResizableSeparator
+            orientation="vertical"
+            mode="pixel"
+            direction={1}
+            value={sidebar.width}
+            bounds={sidebar.bounds}
+            ariaLabel="왼쪽 사이드바 너비 조절"
+            bodyClassName="is-resizing-sidebar"
+            className="sidebar-resizer is-right"
+            onChange={onResizeLeftSidebar}
+          />
+        </>
       )}
-      leftSidebarSlot={leftSidebarSlot}
-      terminalPanelSlot={terminalPanelSlot}
-      settingsPanelSlot={settingsPanelSlot}
-      manualModalSlot={manualModalSlot}
-      isSchemaModalDismissDisabled={git.panelState.stashDialogScope !== null}
-      isSchemaModalOpen={isSchemaModalOpen}
-      onOpenSchemaModal={() => {
-        setIsSettingsOpen(false)
-        setIsManualOpen(false)
-        setIsSchemaModalOpen(true)
-      }}
-      onCloseSchemaModal={() => setIsSchemaModalOpen(false)}
-      navigation={editor.navigation}
-    />
+    </>
   )
 }

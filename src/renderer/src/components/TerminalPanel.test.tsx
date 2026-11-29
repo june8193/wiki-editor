@@ -95,7 +95,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -147,7 +147,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="light"
         tabs={SAMPLE_TABS}
         activeTabId="term-1"
@@ -194,7 +194,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="light"
         tabs={SAMPLE_TABS}
         activeTabId="term-1"
@@ -244,7 +244,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="light"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -267,7 +267,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -306,7 +306,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -329,7 +329,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen={false}
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -353,7 +353,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -383,7 +383,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"
@@ -443,7 +443,7 @@ describe('TerminalPanel', () => {
       <TerminalPanel
         isOpen
         height={240}
-        heightBounds={{ min: 120, max: 500, defaultHeight: 240 }}
+        heightBounds={{ min: 120, max: 500, defaultValue: 240 }}
         theme="dark"
         tabs={[SAMPLE_TABS[0]]}
         activeTabId="term-1"

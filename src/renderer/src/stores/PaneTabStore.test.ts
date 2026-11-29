@@ -903,8 +903,8 @@ describe('PaneTabStore', () => {
     expect(previewD.diff.isPreview).toBe(true)
     expect(store.getSnapshot().panes.primary.tabs).toHaveLength(3)
 
-    // 7. pinDiffTab promotes previewD to pinned
-    store.pinDiffTab('primary', previewD.id)
+    // 7. pinTab promotes previewD to pinned
+    store.pinTab('primary', previewD.id)
     const afterPin = store
       .getSnapshot()
       .panes.primary.tabs.find((tab) => tab.id === previewD.id)
@@ -1028,8 +1028,8 @@ describe('PaneTabStore', () => {
     expect(snapPinnedC.id).not.toBe(snapB.id)
     expect(snapPinnedC.snapshot.isPreview).toBe(false)
 
-    // 4. pinSnapshotTab promotes preview tab
-    store.pinSnapshotTab('primary', snapB.id)
+    // 4. pinTab promotes preview tab
+    store.pinTab('primary', snapB.id)
     const promotedB = store
       .getSnapshot()
       .panes.primary.tabs.find((t) => t.id === snapB.id)

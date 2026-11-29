@@ -1,120 +1,32 @@
-import iconv from 'iconv-lite'
+import { type TextEncoding, UnencodableCharactersError } from '@shared/encoding'
 import {
-  type ReadFileWithEncodingResult,
-  type TextEncoding,
-  type UnencodableCharsInfo,
+  decodeTextAuto,
+  decodeTextWithEncoding,
+  encodeTextWithEncoding as encodeTextBytesWithEncoding,
+  findUnencodableCharacters,
+  isStrictUtf8
+} from '@shared/textEncodingCodec'
+
+export {
+  decodeTextAuto,
+  decodeTextWithEncoding,
+  findUnencodableCharacters,
   UnencodableCharactersError
-} from '@shared/encoding'
-
-export { UnencodableCharactersError }
-
-const STRICT_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
-const LOSSY_UTF8_DECODER = new TextDecoder('utf-8', { fatal: false })
-
-function toBuffer(bytes: Uint8Array | Buffer): Buffer {
-  return Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 }
 
 /**
- * Decodes raw bytes by trying strict UTF-8 validation first and falling back to CP949 (`euc-kr`).
- */
-export function decodeTextAuto(bytes: Uint8Array | Buffer): ReadFileWithEncodingResult {
-  if (bytes.byteLength === 0) {
-    return { content: '', encoding: 'utf-8' }
-  }
-  try {
-    return {
-      content: STRICT_UTF8_DECODER.decode(bytes),
-      encoding: 'utf-8'
-    }
-  } catch {
-    return {
-      content: iconv.decode(toBuffer(bytes), 'cp949'),
-      encoding: 'euc-kr'
-    }
-  }
-}
-
-/**
- * Decodes raw bytes using an explicitly requested text encoding.
- */
-export function decodeTextWithEncoding(bytes: Uint8Array | Buffer, encoding: TextEncoding): string {
-  if (encoding === 'euc-kr') {
-    return iconv.decode(toBuffer(bytes), 'cp949')
-  }
-  return LOSSY_UTF8_DECODER.decode(bytes)
-}
-
-const DEFAULT_UNENCODABLE_SAMPLE_LIMIT = 5
-
-/**
- * Inspects `text` for characters that cannot be represented in `encoding` (CP949 for `euc-kr`),
- * distinguishing literal `?` from replacement characters.
- */
-export function findUnencodableCharacters(
-  text: string,
-  encoding: TextEncoding,
-  maxSamples = DEFAULT_UNENCODABLE_SAMPLE_LIMIT
-): UnencodableCharsInfo {
-  if (encoding === 'utf-8' || text.length === 0) {
-    return { count: 0, samples: [] }
-  }
-
-  const encoded = iconv.encode(text, 'cp949')
-  if (iconv.decode(encoded, 'cp949') === text) {
-    return { count: 0, samples: [] }
-  }
-
-  let count = 0
-  const samples: string[] = []
-  const seenSamples = new Set<string>()
-  const encodableCache = new Map<string, boolean>()
-
-  for (const ch of text) {
-    let encodable = encodableCache.get(ch)
-    if (encodable === undefined) {
-      if (ch === '?') {
-        encodable = true
-      } else {
-        const roundTripped = iconv.decode(iconv.encode(ch, 'cp949'), 'cp949')
-        encodable = roundTripped === ch
-      }
-      encodableCache.set(ch, encodable)
-    }
-
-    if (!encodable) {
-      count += 1
-      if (samples.length < maxSamples && !seenSamples.has(ch)) {
-        seenSamples.add(ch)
-        samples.push(ch)
-      }
-    }
-  }
-
-  return { count, samples }
-}
-
-/**
- * Encodes `text` into `encoding`, throwing `UnencodableCharactersError` when characters cannot be
- * represented unless `allowLossy` is explicitly `true`.
+ * Encodes `text` into `encoding` as a Node `Buffer`, throwing `UnencodableCharactersError` when
+ * characters cannot be represented unless `allowLossy` is explicitly `true`.
  */
 export function encodeTextWithEncoding(
   text: string,
   encoding: TextEncoding,
   options: { allowLossy?: boolean } = {}
 ): Buffer {
-  if (encoding === 'utf-8') {
-    return Buffer.from(text, 'utf8')
-  }
-
-  const unencodable = findUnencodableCharacters(text, 'euc-kr')
-  if (unencodable.count > 0 && !options.allowLossy) {
-    throw new UnencodableCharactersError('euc-kr', unencodable)
-  }
-
-  return iconv.encode(text, 'cp949')
+  const bytes = encodeTextBytesWithEncoding(text, encoding, options)
+  return Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 }
 
 function getUtf8SequenceLength(leadByte: number): number {
@@ -150,15 +62,6 @@ function findCp949BoundaryEnd(buffer: Buffer, maxBytes: number): number {
   }
 
   return maxBytes
-}
-
-function isStrictUtf8(bytes: Uint8Array | Buffer): boolean {
-  try {
-    STRICT_UTF8_DECODER.decode(bytes)
-    return true
-  } catch {
-    return false
-  }
 }
 
 /**

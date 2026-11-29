@@ -1,19 +1,18 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { PanelRightClose } from 'lucide-react'
 import type { DocumentSymbolItem, SymbolKind } from '@shared/symbol'
-import type { CodeParser } from '../editor/codeBlockHighlight'
 import {
   extractDiffSymbols,
-  extractDocumentSymbols,
-  isSymbolSupportedFile
+  extractDocumentSymbols
 } from '../editor/codeSymbolExtractor'
+import { resolveSidebarContextModes } from '../stores/tabDescriptor'
 import {
   formatOutlineHeadingTitle,
   type MarkdownHeading,
   parseMarkdownHeadings
 } from '../editor/MarkdownTocEngine'
 import type { SidebarDocumentContext } from '../editor/editorModes'
-import { loadDiffLanguageParser, resolveDiffLanguageParserSync } from '../utils/diffSyntaxHighlight'
+import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
 import {
   type AccordionSectionClassNames,
   SidebarAccordionSection
@@ -82,44 +81,10 @@ export const DocumentOutlinePanel = memo(function DocumentOutlinePanel({
   const prevScrollTargetRef = useRef<ActiveOutlineScrollTarget | null>(null)
   const [symbolFilter, setSymbolFilter] = useState('')
 
-  const symbolTargetFile = diffContext ? (diffContext.filePath ?? documentName) : documentName
-  const isCodeOutline =
-    Boolean(symbolTargetFile) && !isMarkdownDocument && isSymbolSupportedFile(symbolTargetFile)
+  const { symbolTargetFile, outlineMode } = resolveSidebarContextModes(document)
+  const isCodeOutline = outlineMode === 'symbols'
 
-  const syncParserResolution = useMemo(
-    () =>
-      isCodeOutline && symbolTargetFile
-        ? resolveDiffLanguageParserSync(symbolTargetFile)
-        : { parser: null, needsAsyncLoad: false },
-    [isCodeOutline, symbolTargetFile]
-  )
-
-  const [loadedParserState, setLoadedParserState] = useState<{
-    path: string
-    parser: CodeParser | null
-  }>({ path: '', parser: null })
-
-  useEffect(() => {
-    if (!isCodeOutline || !symbolTargetFile || !syncParserResolution.needsAsyncLoad) {
-      return
-    }
-    let cancelled = false
-    const targetPath = symbolTargetFile
-    void loadDiffLanguageParser(targetPath).then((parser) => {
-      if (!cancelled) {
-        setLoadedParserState({ path: targetPath, parser })
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [isCodeOutline, symbolTargetFile, syncParserResolution.needsAsyncLoad])
-
-  const activeCodeParser =
-    syncParserResolution.parser ??
-    (symbolTargetFile && loadedParserState.path === symbolTargetFile
-      ? loadedParserState.parser
-      : null)
+  const activeCodeParser = useCodeLanguageParser(symbolTargetFile, isCodeOutline)
 
   const headings = useMemo(() => {
     if (!documentName || !isMarkdownDocument) return []

@@ -20,10 +20,8 @@ import type {
   HeadingScrollSpySample,
   OutlineScrollRequest
 } from '../editor/outlineScrollSpy'
-import {
-  type DocumentEditorFindControl,
-  useDocumentEditorFind
-} from '../hooks/useDocumentEditorFind'
+import { useDocumentEditorFind } from '../hooks/useDocumentEditorFind'
+import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
 import { useDismissable } from '../hooks/useDismissable'
 import { resolveDocumentJumpHighlights } from '../stores/PaneNavigationCoordinator'
@@ -34,16 +32,15 @@ import {
   EditorMode,
   normalizeSplitRatio,
   roundSplitRatio,
+  SPLIT_RATIO_BOUNDS,
   TabViewPatch
 } from '../stores/PaneTabStore'
 import { DocumentFindBar } from './DocumentFindBar'
 import { ImagePreview } from './ImagePreview'
 import { MarkdownPreview } from './MarkdownPreview'
 import { RawMarkdownEditor } from './RawMarkdownEditor'
-import { SplitSplitter } from './SplitSplitter'
+import { ResizableSeparator } from './ResizableSeparator'
 import { WysiwygMarkdownEditor } from './WysiwygMarkdownEditor'
-
-export type { DocumentEditorFindControl }
 
 interface DocumentEditorProps {
   document: DocumentBuffer
@@ -56,7 +53,7 @@ interface DocumentEditorProps {
   isActive?: boolean
   isShortcutDisabled?: boolean
   workspaceMarkdownFiles?: readonly WorkspaceEntry[]
-  findControl?: DocumentEditorFindControl
+  findControl?: PaneFindControl
   onChangeContent: (nextContent: string) => void
   onSave: () => void
   onChangeEncoding?: (nextEncoding: TextEncoding) => void
@@ -504,13 +501,18 @@ export function DocumentEditor({
                 <div className="editor-split-region is-raw" style={{ flex: `${rawRatio} 1 0%` }}>
                   {rawEditorElement}
                 </div>
-                <SplitSplitter
+                <ResizableSeparator
+                  orientation="vertical"
+                  mode="ratio"
+                  value={rawRatio}
+                  bounds={SPLIT_RATIO_BOUNDS}
+                  precision={4}
                   containerRef={splitContainerRef}
-                  direction="horizontal"
-                  ratio={rawRatio}
                   ariaLabel="에디터 분할 크기 조절"
-                  onChangeRatio={handleSplitRatioChange}
+                  bodyClassName="is-resizing-split"
+                  className="split-divider is-horizontal"
                   allowReset
+                  onChange={handleSplitRatioChange}
                 />
                 <div className="editor-split-region is-preview" style={{ flex: `${previewRatio} 1 0%` }}>
                   <MarkdownPreview

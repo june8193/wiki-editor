@@ -3,7 +3,7 @@ import { Search, X } from 'lucide-react'
 import { toErrorMessage } from '@shared/errors'
 import type { SymbolCandidateMatch, SymbolQueryRequest } from '@shared/symbol'
 import { normalizeRepoPath, rankDeclarationCandidates } from '../editor/symbolNavigation'
-import type { SymbolPaletteScopeInfo } from '../hooks/useSymbolNavigationController'
+import type { SymbolPaletteScopeInfo } from '../stores/PaneNavigationCoordinator'
 import { isKeyboardEventComposing } from '../utils/workspaceSearch'
 
 export interface SymbolSearchPaletteProps {

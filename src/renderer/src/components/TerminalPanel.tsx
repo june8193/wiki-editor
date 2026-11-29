@@ -9,8 +9,8 @@ import {
   type XtermInstance,
   type XtermInstanceFactory
 } from '../terminal/xtermAdapter'
-import type { TerminalHeightBounds } from '../utils/terminalHeight'
-import { TerminalResizer } from './TerminalResizer'
+import type { RangeBounds } from '../hooks/useViewportBounds'
+import { ResizableSeparator } from './ResizableSeparator'
 
 export interface TerminalTabState {
   id: string
@@ -23,7 +23,7 @@ export interface TerminalTabState {
 export interface TerminalPanelProps {
   isOpen: boolean
   height: number
-  heightBounds: TerminalHeightBounds
+  heightBounds: RangeBounds
   theme: ThemeMode
   tabs: readonly TerminalTabState[]
   activeTabId: string | null
@@ -336,7 +336,18 @@ export function TerminalPanel({
       aria-hidden={!isOpen || undefined}
       style={isOpen ? { height: `${height}px` } : undefined}
     >
-      <TerminalResizer height={height} bounds={heightBounds} onResize={onResizeHeight} />
+      <ResizableSeparator
+        orientation="horizontal"
+        mode="pixel"
+        direction={-1}
+        value={height}
+        bounds={heightBounds}
+        precision={0}
+        ariaLabel="터미널 패널 높이 조절"
+        bodyClassName="is-resizing-terminal"
+        className="terminal-resizer"
+        onChange={onResizeHeight}
+      />
 
       <div className="terminal-panel-header">
         <div className="terminal-panel-title">
