@@ -176,6 +176,7 @@ function createPendingWikiGitApi(): WikiGitApi {
     pull: () => never(),
     push: () => never(),
     fetch: () => never(),
+    autoFetch: () => never(),
     sync: () => never()
   }
 }

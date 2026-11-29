@@ -143,7 +143,7 @@ export function useConfigController({
   }, [runConfigMutation, wikiApi])
 
   const toggleBooleanConfig = useCallback(
-    (key: 'autoSave' | 'showHeadingNumbers', errorMessage: string): void => {
+    (key: 'autoSave' | 'showHeadingNumbers' | 'gitAutoFetch', errorMessage: string): void => {
       const nextValue = !latestConfigRef.current[key]
       void runConfigMutation(
         (prev) => ({ ...prev, [key]: nextValue }),
@@ -161,6 +161,21 @@ export function useConfigController({
   const toggleShowHeadingNumbers = useCallback((): void => {
     toggleBooleanConfig('showHeadingNumbers', '목차 번호 표시 설정 변경에 실패했습니다.')
   }, [toggleBooleanConfig])
+
+  const toggleGitAutoFetch = useCallback((): void => {
+    toggleBooleanConfig('gitAutoFetch', '주기적 Git Fetch 설정 변경에 실패했습니다.')
+  }, [toggleBooleanConfig])
+
+  const setGitAutoFetchIntervalMs = useCallback(
+    (intervalMs: number): void => {
+      void runConfigMutation(
+        (prev) => ({ ...prev, gitAutoFetchIntervalMs: intervalMs }),
+        () => wikiApi.config.update({ gitAutoFetchIntervalMs: intervalMs }),
+        '자동 Fetch 주기 설정 저장에 실패했습니다.'
+      )
+    },
+    [runConfigMutation, wikiApi]
+  )
 
   const setDefaultTerminalProfile = useCallback(
     (profileId: string | null): void => {
@@ -217,6 +232,8 @@ export function useConfigController({
     toggleTheme,
     toggleAutoSave,
     toggleShowHeadingNumbers,
+    toggleGitAutoFetch,
+    setGitAutoFetchIntervalMs,
     setDefaultTerminalProfile,
     toggleFavoriteWorkspace,
     removeFavoriteWorkspace,

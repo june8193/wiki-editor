@@ -20,6 +20,7 @@ import type {
   WorkspaceFrontmatterSchema
 } from './frontmatter'
 import type {
+  GitAutoFetchResult,
   GitBranchList,
   GitCommitDetail,
   GitCompareRefList,
@@ -263,6 +264,7 @@ export const WIKI_IPC_CONTRACT = {
     pull: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.pull),
     push: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.push),
     fetch: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.fetch),
+    autoFetch: invoke<[workspacePath: string], GitAutoFetchResult>()(GIT_IPC_CHANNELS.autoFetch),
     sync: invoke<[workspacePath: string], GitSyncResult>()(GIT_IPC_CHANNELS.sync),
     log: invoke<[workspacePath: string, options?: GitLogOptions], GitLogResult>()(
       GIT_IPC_CHANNELS.log

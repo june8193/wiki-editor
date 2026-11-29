@@ -14,6 +14,8 @@ describe('shared config validation and normalization', () => {
       autoSaveDelayMs: 2500,
       showHeadingNumbers: false,
       defaultTerminalProfile: 'pwsh',
+      gitAutoFetch: false,
+      gitAutoFetchIntervalMs: 30_000,
       favoriteWorkspaces: [
         { path: 'C:\\wiki', name: 'Wiki', pinnedAt: '2026-11-14T00:00:00.000Z' }
       ],
@@ -22,6 +24,8 @@ describe('shared config validation and normalization', () => {
 
     expect(patch.theme).toBe('dark')
     expect(patch.defaultTerminalProfile).toBe('pwsh')
+    expect(patch.gitAutoFetch).toBe(false)
+    expect(patch.gitAutoFetchIntervalMs).toBe(30_000)
     expect(patch.favoriteWorkspaces).toHaveLength(1)
     expect(validateConfigPatch({ defaultTerminalProfile: null })).toEqual({
       defaultTerminalProfile: null
@@ -41,6 +45,16 @@ describe('shared config validation and normalization', () => {
     expect(() => validateConfigPatch({ defaultTerminalProfile: '   ' })).toThrow(
       /defaultTerminalProfile/i
     )
+    expect(() => validateConfigPatch({ gitAutoFetch: 'true' })).toThrow(/gitAutoFetch/i)
+    expect(() => validateConfigPatch({ gitAutoFetchIntervalMs: 29_999 })).toThrow(
+      /gitAutoFetchIntervalMs/i
+    )
+    expect(() => validateConfigPatch({ gitAutoFetchIntervalMs: 60_000.5 })).toThrow(
+      /gitAutoFetchIntervalMs/i
+    )
+    expect(() => validateConfigPatch({ gitAutoFetchIntervalMs: Number.POSITIVE_INFINITY })).toThrow(
+      /gitAutoFetchIntervalMs/i
+    )
     expect(() => validateConfigPatch({ favoriteWorkspaces: [{ path: 123 }] })).toThrow(
       /favoriteWorkspaces/i
     )
@@ -50,9 +64,13 @@ describe('shared config validation and normalization', () => {
 
   it('normalizes persisted config while keeping valid favoriteWorkspaces and ignoring legacy customCommands', () => {
     expect('customCommands' in DEFAULT_APP_CONFIG).toBe(false)
+    expect(DEFAULT_APP_CONFIG.gitAutoFetch).toBe(true)
+    expect(DEFAULT_APP_CONFIG.gitAutoFetchIntervalMs).toBe(180_000)
 
     const normalized = normalizeAppConfig({
       theme: 'dark',
+      gitAutoFetch: 'invalid',
+      gitAutoFetchIntervalMs: 10_000,
       favoriteWorkspaces: [
         { path: 'C:\\ok', name: 'OK', pinnedAt: '2026-11-14T00:00:00.000Z' },
         { path: 123 }
@@ -62,6 +80,8 @@ describe('shared config validation and normalization', () => {
 
     expect(normalized.version).toBe(DEFAULT_APP_CONFIG.version)
     expect(normalized.theme).toBe('dark')
+    expect(normalized.gitAutoFetch).toBe(true)
+    expect(normalized.gitAutoFetchIntervalMs).toBe(180_000)
     expect('customCommands' in normalized).toBe(false)
     expect(normalized.favoriteWorkspaces).toEqual([
       { path: 'C:\\ok', name: 'OK', pinnedAt: '2026-11-14T00:00:00.000Z' }
@@ -69,10 +89,14 @@ describe('shared config validation and normalization', () => {
     expect(normalized.defaultTerminalProfile).toBeNull()
     expect(
       normalizeAppConfig(
-        { defaultTerminalProfile: null },
+        { defaultTerminalProfile: null, gitAutoFetch: false, gitAutoFetchIntervalMs: 300_000 },
         { ...DEFAULT_APP_CONFIG, defaultTerminalProfile: 'cmd' }
-      ).defaultTerminalProfile
-    ).toBeNull()
+      )
+    ).toMatchObject({
+      defaultTerminalProfile: null,
+      gitAutoFetch: false,
+      gitAutoFetchIntervalMs: 300_000
+    })
   })
 
   it('validates raw config.json text strictly and rejects malformed JSON, unknown keys including customCommands, and invalid field types', () => {
@@ -81,14 +105,18 @@ describe('shared config validation and normalization', () => {
         version: 1,
         theme: 'dark',
         autoSave: true,
-        autoSaveDelayMs: 1500
+        autoSaveDelayMs: 1500,
+        gitAutoFetch: false,
+        gitAutoFetchIntervalMs: 60_000
       })
     )
     expect(parsed).toEqual({
       ...DEFAULT_APP_CONFIG,
       theme: 'dark',
       autoSave: true,
-      autoSaveDelayMs: 1500
+      autoSaveDelayMs: 1500,
+      gitAutoFetch: false,
+      gitAutoFetchIntervalMs: 60_000
     })
 
     expect(() => validateConfigRaw('{ broken')).toThrow(/JSON/i)
@@ -99,5 +127,8 @@ describe('shared config validation and normalization', () => {
     ).toThrow(/Unknown config key: "customCommands"/)
     expect(() => validateConfigRaw('{"theme": "blue"}')).toThrow(/theme/i)
     expect(() => validateConfigRaw('{"autoSave": "yes"}')).toThrow(/autoSave/i)
+    expect(() => validateConfigRaw('{"gitAutoFetchIntervalMs": 5000}')).toThrow(
+      /gitAutoFetchIntervalMs/i
+    )
   })
 })

@@ -129,6 +129,7 @@ describe('registerGitIpc', () => {
       | 'pull'
       | 'push'
       | 'fetch'
+      | 'autoFetch'
       | 'sync'
       | 'log'
       | 'commitDetail'
@@ -162,6 +163,7 @@ describe('registerGitIpc', () => {
       pull: vi.fn(async () => sampleStatus),
       push: vi.fn(async () => sampleStatus),
       fetch: vi.fn(async () => sampleStatus),
+      autoFetch: vi.fn(async () => ({ status: sampleStatus })),
       sync: vi.fn(async () => ({ status: sampleStatus, pulled: true, pushed: true, summary: 'done' })),
       log: vi.fn(async () => sampleLog),
       commitDetail: vi.fn(async () => sampleCommitDetail),
@@ -329,6 +331,9 @@ describe('registerGitIpc', () => {
     expect(fakeGitService.push).toHaveBeenCalledWith(opened.rootPath)
 
     expect(await ipcMain.invoke(GIT_IPC_CHANNELS.fetch, workspaceDir)).toEqual(sampleStatus)
+    expect(await ipcMain.invoke(GIT_IPC_CHANNELS.autoFetch, workspaceDir)).toEqual({
+      status: sampleStatus
+    })
     expect(fakeGitService.fetch).toHaveBeenCalledWith(opened.rootPath)
 
     await ipcMain.invoke(GIT_IPC_CHANNELS.sync, workspaceDir)
@@ -427,6 +432,7 @@ describe('registerGitIpc', () => {
       | 'pull'
       | 'push'
       | 'fetch'
+      | 'autoFetch'
       | 'sync'
       | 'log'
       | 'commitDetail'
@@ -456,6 +462,7 @@ describe('registerGitIpc', () => {
       pull: vi.fn(async () => sampleStatus),
       push: vi.fn(async () => sampleStatus),
       fetch: vi.fn(async () => sampleStatus),
+      autoFetch: vi.fn(async () => ({ status: sampleStatus })),
       sync: vi.fn(async () => ({ status: sampleStatus, pulled: true, pushed: true, summary: 'done' })),
       log: vi.fn(async () => ({ commits: [], hasMore: false })),
       commitDetail: vi.fn(async () => ({

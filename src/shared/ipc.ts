@@ -20,6 +20,7 @@ import type {
   WorkspaceFrontmatterSchema
 } from './frontmatter'
 import type {
+  GitAutoFetchResult,
   GitBranchList,
   GitCommitDetail,
   GitCompareRefList,
@@ -138,6 +139,7 @@ export const GIT_IPC_CHANNELS = {
   pull: 'git:pull',
   push: 'git:push',
   fetch: 'git:fetch',
+  autoFetch: 'git:auto-fetch',
   sync: 'git:sync',
   log: 'git:log',
   commitDetail: 'git:commit-detail',
@@ -296,6 +298,7 @@ export interface WikiGitApi {
   pull(workspacePath: string): Promise<GitStatus>
   push(workspacePath: string): Promise<GitStatus>
   fetch(workspacePath: string): Promise<GitStatus>
+  autoFetch(workspacePath: string): Promise<GitAutoFetchResult>
   sync(workspacePath: string): Promise<GitSyncResult>
   log(workspacePath: string, options?: GitLogOptions): Promise<GitLogResult>
   commitDetail(workspacePath: string, commitHash: string): Promise<GitCommitDetail>

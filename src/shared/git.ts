@@ -43,6 +43,11 @@ export interface GitSyncResult {
   summary: string
 }
 
+export interface GitAutoFetchResult {
+  status: GitStatus
+  skipped?: 'no-remote'
+}
+
 export const DEFAULT_GIT_LOG_LIMIT = 100
 
 export type GitLogScope = 'all' | 'current'

@@ -32,6 +32,8 @@ describe('ConfigService', () => {
       autoSaveDelayMs: 1000,
       showHeadingNumbers: true,
       defaultTerminalProfile: null,
+      gitAutoFetch: true,
+      gitAutoFetchIntervalMs: 180_000,
       favoriteWorkspaces: [],
       recentWorkspaces: []
     })
@@ -64,6 +66,8 @@ describe('ConfigService', () => {
       autoSaveDelayMs: 1000,
       showHeadingNumbers: true,
       defaultTerminalProfile: null,
+      gitAutoFetch: true,
+      gitAutoFetchIntervalMs: 180_000,
       favoriteWorkspaces: [],
       recentWorkspaces: ['C:\\docs']
     })

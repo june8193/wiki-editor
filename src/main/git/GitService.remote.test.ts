@@ -163,4 +163,60 @@ describe('GitService integration (remote push, pull, sync, fetch)', () => {
     const logResult = await service.log(cloneB, { scope: 'all' })
     expect(logResult.commits.some((commit) => commit.hash === remoteHeadHash)).toBe(true)
   }), 90_000)
+
+  it('prunes deleted remote-tracking branches on fetch and autoFetch, skips no-remote repos in autoFetch, and propagates unreachable remote errors', () =>
+    withGitTestSandbox(async (sandbox) => {
+      const { service, repoDir, nonGitDir, tempRoot, runGit } = sandbox
+
+      await expect(service.autoFetch(nonGitDir)).rejects.toThrow(/Git 저장소가 아닙니다/)
+
+      // Local-only repo (no remote): manual fetch throws, autoFetch skips silently
+      await service.init(repoDir)
+      await writeFile(join(repoDir, 'local.md'), '# Local\n', 'utf8')
+      await service.stageAll(repoDir)
+      await service.commit(repoDir, 'local only')
+      await expect(service.fetch(repoDir)).rejects.toThrow(/원격 저장소/)
+      const skippedResult = await service.autoFetch(repoDir)
+      expect(skippedResult.skipped).toBe('no-remote')
+      expect(skippedResult.status.isRepo).toBe(true)
+
+      // Unreachable remote still throws in autoFetch
+      await runGit(repoDir, ['remote', 'add', 'origin', join(tempRoot, 'missing-remote.git')])
+      await expect(service.autoFetch(repoDir)).rejects.toThrow(/원격|오류/)
+
+      // Bare remote setup for --prune verification
+      const { cloneA, cloneB } = await setupBareRemoteClones(sandbox, {
+        prefix: 'prune',
+        files: { 'shared.md': '# Shared\n' },
+        commitMessage: 'seed remote'
+      })
+
+      // Push a temporary branch from cloneA, fetch it in cloneB
+      await runGit(cloneA, ['checkout', '-b', 'feature/temp-branch'])
+      await writeFile(join(cloneA, 'branch.md'), '# Branch\n', 'utf8')
+      await service.stageAll(cloneA)
+      await service.commit(cloneA, 'branch commit')
+      await runGit(cloneA, ['push', '-u', 'origin', 'feature/temp-branch'])
+
+      await service.fetch(cloneB)
+      await expect(
+        runGit(cloneB, ['rev-parse', '--verify', 'refs/remotes/origin/feature/temp-branch'])
+      ).resolves.toBeTruthy()
+
+      // Delete the remote branch and push a new main commit from cloneA
+      await runGit(cloneA, ['checkout', 'main'])
+      await runGit(cloneA, ['push', 'origin', '--delete', 'feature/temp-branch'])
+      await writeFile(join(cloneA, 'shared.md'), '# Shared v2\n', 'utf8')
+      await service.stageAll(cloneA)
+      await service.commit(cloneA, 'main advance')
+      await service.push(cloneA)
+
+      // autoFetch runs git fetch --prune, pruning the deleted remote-tracking branch and updating behind
+      const autoResult = await service.autoFetch(cloneB)
+      expect(autoResult.skipped).toBeUndefined()
+      expect(autoResult.status.behind).toBe(1)
+      await expect(
+        runGit(cloneB, ['rev-parse', '--verify', 'refs/remotes/origin/feature/temp-branch'])
+      ).rejects.toThrow()
+    }), 90_000)
 })

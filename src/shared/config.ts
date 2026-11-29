@@ -6,6 +6,9 @@ export interface FavoriteWorkspace {
 
 export type ThemeMode = 'light' | 'dark'
 
+export const DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS = 180_000
+export const MIN_GIT_AUTO_FETCH_INTERVAL_MS = 30_000
+
 export interface AppConfig {
   version: 1
   theme: ThemeMode
@@ -13,6 +16,8 @@ export interface AppConfig {
   autoSaveDelayMs: number
   showHeadingNumbers: boolean
   defaultTerminalProfile: string | null
+  gitAutoFetch: boolean
+  gitAutoFetchIntervalMs: number
   favoriteWorkspaces: FavoriteWorkspace[]
   recentWorkspaces: string[]
 }
@@ -24,6 +29,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   autoSaveDelayMs: 1000,
   showHeadingNumbers: true,
   defaultTerminalProfile: null,
+  gitAutoFetch: true,
+  gitAutoFetchIntervalMs: DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS,
   favoriteWorkspaces: [],
   recentWorkspaces: []
 }
@@ -98,6 +105,19 @@ const CONFIG_FIELD_SPECS: { [K in keyof AppConfig]: FieldSpec<K> } = {
       return trimmed.length > 0 ? trimmed : PARSE_FAILED
     },
     errorMessage: 'Invalid defaultTerminalProfile: expected non-empty string or null'
+  },
+  gitAutoFetch: {
+    parse: (value) => (typeof value === 'boolean' ? value : PARSE_FAILED),
+    errorMessage: 'Invalid gitAutoFetch: expected boolean'
+  },
+  gitAutoFetchIntervalMs: {
+    parse: (value) => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+        return PARSE_FAILED
+      }
+      return value >= MIN_GIT_AUTO_FETCH_INTERVAL_MS ? value : PARSE_FAILED
+    },
+    errorMessage: `Invalid gitAutoFetchIntervalMs: expected finite integer >= ${MIN_GIT_AUTO_FETCH_INTERVAL_MS}`
   },
   favoriteWorkspaces: {
     parse: (value, strict) => parseTypedArray(value, isFavoriteWorkspace, shallowClone, strict),

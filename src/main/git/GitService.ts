@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import {
   createEmptyGitStatus,
   DEFAULT_GIT_LOG_LIMIT,
+  type GitAutoFetchResult,
   type GitBranchInfo,
   type GitBranchList,
   type GitCommitDetail,
@@ -447,16 +448,36 @@ export class GitService {
     return this.statusForRepo(repoRoot)
   }
 
-  /** Updates remote-tracking refs via `git fetch` without modifying the working tree or index. */
+  /** Updates remote-tracking refs via `git fetch --prune` without modifying the working tree or index. */
   async fetch(workspacePath: string): Promise<GitStatus> {
     const repoRoot = await this.requireRepoRoot(workspacePath)
     await this.requireRemotes(repoRoot)
-    try {
-      await this.execGit(repoRoot, ['fetch'], this.networkTimeoutMs)
-    } catch (error) {
-      throw await this.formatAndLogGitError('fetch', error)
-    }
+    await this.execFetchPrune(repoRoot, 'fetch')
     return this.statusForRepo(repoRoot)
+  }
+
+  /** Runs background `git fetch --prune`, returning a typed skip result when no remotes are configured. */
+  async autoFetch(workspacePath: string): Promise<GitAutoFetchResult> {
+    const repoRoot = await this.requireRepoRoot(workspacePath)
+    const remotes = await this.listRemotes(repoRoot)
+    if (remotes.length === 0) {
+      return {
+        status: await this.statusForRepo(repoRoot),
+        skipped: 'no-remote'
+      }
+    }
+    await this.execFetchPrune(repoRoot, 'autoFetch')
+    return {
+      status: await this.statusForRepo(repoRoot)
+    }
+  }
+
+  private async execFetchPrune(repoRoot: string, operation: string): Promise<void> {
+    try {
+      await this.execGit(repoRoot, ['fetch', '--prune'], this.networkTimeoutMs)
+    } catch (error) {
+      throw await this.formatAndLogGitError(operation, error)
+    }
   }
 
   async sync(workspacePath: string): Promise<GitSyncResult> {

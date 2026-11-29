@@ -159,6 +159,7 @@ describe('Declarative IPC contract, preload bridge & generic main dispatcher sea
       pull: ({ rootPath }) => fakeGitStatus(rootPath),
       push: ({ rootPath }) => fakeGitStatus(rootPath),
       fetch: ({ rootPath }) => fakeGitStatus(rootPath),
+      autoFetch: ({ rootPath }) => ({ status: fakeGitStatus(rootPath) }),
       sync: ({ rootPath }) => ({
         status: fakeGitStatus(rootPath),
         pulled: false,

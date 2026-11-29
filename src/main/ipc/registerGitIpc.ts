@@ -45,6 +45,7 @@ export function registerGitIpc({
     pull: ({ rootPath }) => gitService.pull(rootPath),
     push: ({ rootPath }) => gitService.push(rootPath),
     fetch: ({ rootPath }) => gitService.fetch(rootPath),
+    autoFetch: ({ rootPath }) => gitService.autoFetch(rootPath),
     sync: ({ rootPath }) => gitService.sync(rootPath),
     log: ({ rootPath }, _wp, options) => gitService.log(rootPath, options),
     commitDetail: ({ rootPath }, _wp, commitHash) => gitService.commitDetail(rootPath, commitHash),

@@ -1241,6 +1241,7 @@ export function createMultiWindowWikiHarness(
           pull: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
           push: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
           fetch: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+          autoFetch: async (workspacePath) => ({ status: createEmptyGitStatus(true, workspacePath) }),
           sync: async (workspacePath) => ({
             status: createEmptyGitStatus(true, workspacePath),
             pulled: true,

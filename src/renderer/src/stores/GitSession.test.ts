@@ -82,6 +82,7 @@ function createTestGitApi(overrides: Partial<WikiGitApi> = {}): WikiGitApi {
     pull: vi.fn(async (ws) => makeStatus('main', 0, ws)),
     push: vi.fn(async (ws) => makeStatus('main', 0, ws)),
     fetch: vi.fn(async (ws) => makeStatus('main', 0, ws)),
+    autoFetch: vi.fn(async (ws) => ({ status: makeStatus('main', 0, ws) })),
     sync: vi.fn(async (ws) => ({
       status: makeStatus('main', 0, ws),
       pulled: true,

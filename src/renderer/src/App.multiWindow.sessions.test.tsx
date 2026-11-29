@@ -926,6 +926,30 @@ describe('Multi-main-window workspace opening (<App />)', () => {
       expect(autoSaveCheck2).toBeChecked()
     })
 
+    // 2b. Periodic Git Fetch toggle & interval in Main 1 Settings Panel propagate to Main 2
+    const autoFetchCheck1 = within(settings1).getByRole('checkbox', { name: /주기적 Git Fetch/i })
+    const autoFetchCheck2 = within(settings2).getByRole('checkbox', { name: /주기적 Git Fetch/i })
+    const autoFetchInterval1 = within(settings1).getByLabelText(/자동 Fetch 주기/i)
+    const autoFetchInterval2 = within(settings2).getByLabelText(/자동 Fetch 주기/i)
+    expect(autoFetchCheck1).toBeChecked()
+    expect(autoFetchCheck2).toBeChecked()
+    expect(autoFetchInterval1).toHaveValue('180000')
+    expect(autoFetchInterval2).toHaveValue('180000')
+
+    await user.selectOptions(autoFetchInterval1, '300000')
+    await waitFor(async () => {
+      expect(autoFetchInterval2).toHaveValue('300000')
+      expect((await main1.api.config.get()).gitAutoFetchIntervalMs).toBe(300_000)
+    })
+
+    await user.click(autoFetchCheck1)
+    await waitFor(async () => {
+      expect(autoFetchCheck2).not.toBeChecked()
+      expect(autoFetchInterval1).toBeDisabled()
+      expect(autoFetchInterval2).toBeDisabled()
+      expect((await main1.api.config.get()).gitAutoFetch).toBe(false)
+    })
+
     setRawEditorText(auxEditor2, '# Beta 1 synced autoSave')
     await waitFor(
       () => {

@@ -201,6 +201,8 @@ function MainAppShellContent() {
     toggleTheme,
     toggleAutoSave,
     toggleShowHeadingNumbers,
+    toggleGitAutoFetch,
+    setGitAutoFetchIntervalMs,
     setDefaultTerminalProfile,
     toggleFavoriteWorkspace,
     removeFavoriteWorkspace,
@@ -668,12 +670,16 @@ function MainAppShellContent() {
     <SettingsPanel
       theme={config.theme}
       autoSave={config.autoSave}
+      gitAutoFetch={config.gitAutoFetch}
+      gitAutoFetchIntervalMs={config.gitAutoFetchIntervalMs}
       defaultTerminalProfile={config.defaultTerminalProfile}
       terminalProfiles={terminal.profiles}
       configPath={configPath}
       isDismissDisabled={hasActiveModalDialog}
       onToggleTheme={toggleTheme}
       onToggleAutoSave={toggleAutoSave}
+      onToggleGitAutoFetch={toggleGitAutoFetch}
+      onChangeGitAutoFetchIntervalMs={setGitAutoFetchIntervalMs}
       onChangeDefaultTerminalProfile={setDefaultTerminalProfile}
       onOpenConfigEditor={handleOpenConfigEditor}
       onClose={() => setIsSettingsOpen(false)}
