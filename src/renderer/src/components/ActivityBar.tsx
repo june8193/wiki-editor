@@ -28,6 +28,7 @@ interface ActivityBarProps {
   activeView: LeftSidebarView
   isCollapsed: boolean
   gitChangedCount: number
+  gitBehindCount?: number
   onSelectView: (view: LeftSidebarView) => void
 }
 
@@ -38,6 +39,7 @@ export function ActivityBar({
   activeView,
   isCollapsed,
   gitChangedCount,
+  gitBehindCount = 0,
   onSelectView
 }: ActivityBarProps) {
   return (
@@ -45,17 +47,29 @@ export function ActivityBar({
       {ACTIVITY_BAR_ITEMS.map(({ id, label, title, Icon }) => {
         const isActive = !isCollapsed && activeView === id
         const badgeText = id === 'git' ? formatBadgeText(gitChangedCount) : null
+        const hasRemoteIncoming = id === 'git' && gitBehindCount > 0
+        const remoteIncomingDescription = hasRemoteIncoming ? `원격 커밋 ↓${gitBehindCount}` : undefined
+        const resolvedTitle = hasRemoteIncoming
+          ? `${title ?? label} · ${remoteIncomingDescription}`
+          : (title ?? label)
+
         return (
           <button
             key={id}
             type="button"
             className={`activity-bar-btn${isActive ? ' is-active' : ''}`}
             aria-label={label}
-            title={title ?? label}
+            aria-description={remoteIncomingDescription}
+            title={resolvedTitle}
             aria-pressed={isActive}
             onClick={() => onSelectView(id)}
           >
             <Icon className="activity-bar-icon" size={20} strokeWidth={1.75} aria-hidden="true" />
+            {hasRemoteIncoming && (
+              <span className="activity-bar-remote-indicator" aria-hidden="true">
+                ↓
+              </span>
+            )}
             {badgeText !== null && <span className="activity-bar-badge">{badgeText}</span>}
           </button>
         )

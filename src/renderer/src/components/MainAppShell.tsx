@@ -604,6 +604,8 @@ function MainAppShellContent() {
   const isCurrentWorkspaceFavorite =
     workspace !== null && isFavoriteWorkspacePath(config.favoriteWorkspaces, workspace.rootPath)
   const gitChangedCount = workspace?.rootPath ? getGitChangedCount(git.panelState.status) : 0
+  const gitBehindCount =
+    workspace?.rootPath && git.panelState.status?.isRepo ? git.panelState.status.behind : 0
 
   const nonSearchViewSlot =
     leftSidebar.isCollapsed || leftSidebar.activeView === 'search'
@@ -677,6 +679,7 @@ function MainAppShellContent() {
         bounds: leftSidebarBounds
       }}
       gitChangedCount={gitChangedCount}
+      gitBehindCount={gitBehindCount}
       frontmatter={frontmatter}
       searchFocusRequest={searchFocusRequest}
       onSelectView={handleSelectLeftSidebarView}
@@ -940,6 +943,7 @@ interface MainLeftSidebarProps {
     bounds: ReturnType<typeof computeDynamicBounds>
   }
   gitChangedCount: number
+  gitBehindCount: number
   frontmatter: WindowFrameFrontmatterContext
   searchFocusRequest: SearchFocusRequest | null
   onSelectView: (view: LeftSidebarView) => void
@@ -958,6 +962,7 @@ function MainLeftSidebar({
   workspaceRootPath,
   sidebar,
   gitChangedCount,
+  gitBehindCount,
   frontmatter,
   searchFocusRequest,
   onSelectView,
@@ -977,6 +982,7 @@ function MainLeftSidebar({
         activeView={sidebar.activeView}
         isCollapsed={sidebar.isCollapsed}
         gitChangedCount={gitChangedCount}
+        gitBehindCount={gitBehindCount}
         onSelectView={onSelectView}
       />
 

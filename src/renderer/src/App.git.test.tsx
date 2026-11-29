@@ -410,31 +410,42 @@ describe('Workspace Git sidebar integration & safe buffer/tree refresh', () => {
     expect(await within(gitRegion).findByRole('button', { name: /Sync.*↓2 ↑0/ })).toBeInTheDocument()
     expect(await within(gitRegion).findByText('Fetched remote commit')).toBeInTheDocument()
 
+    // Activity Bar shows remote incoming indicator even when switched to Explorer view
+    await clickActivityBarButton(user, '탐색기')
+    const activityBar = screen.getByRole('navigation', { name: '액티비티 바' })
+    const gitActivityBtn = within(activityBar).getByRole('button', { name: 'Git' })
+    expect(gitActivityBtn).toHaveAttribute('title', 'Git · 원격 커밋 ↓2')
+    expect(gitActivityBtn.querySelector('.activity-bar-remote-indicator')).toHaveTextContent('↓')
+    await clickActivityBarButton(user, 'Git')
+    const gitRegionAfterReturn = screen.getByRole('region', { name: 'Git 소스 제어' })
+
     // 3. Clicking ↓2 ↑0 triggers Sync with dirty buffer ConfirmDialog
-    await user.click(within(gitRegion).getByRole('button', { name: /Sync.*↓2 ↑0/ }))
+    await user.click(within(gitRegionAfterReturn).getByRole('button', { name: /Sync.*↓2 ↑0/ }))
     const syncConfirm = await screen.findByRole('alertdialog')
     await user.click(within(syncConfirm).getByRole('button', { name: '저장 없이 진행' }))
     await waitFor(() => {
       expect(syncSpy).toHaveBeenCalledWith('C:/wiki/subrow-app')
     })
-    expect(await within(gitRegion).findByRole('button', { name: /Sync.*↓0 ↑0/ })).toBeInTheDocument()
+    expect(await within(gitRegionAfterReturn).findByRole('button', { name: /Sync.*↓0 ↑0/ })).toBeInTheDocument()
+    expect(gitActivityBtn).toHaveAttribute('title', 'Git')
+    expect(gitActivityBtn.querySelector('.activity-bar-remote-indicator')).toBeNull()
 
     // 4. Stage All Changes & Unstage All Changes via ... menu
-    await user.click(within(gitRegion).getByRole('button', { name: '더 보기' }))
-    await user.click(within(gitRegion).getByRole('menuitem', { name: 'Stage All Changes' }))
+    await user.click(within(gitRegionAfterReturn).getByRole('button', { name: '더 보기' }))
+    await user.click(within(gitRegionAfterReturn).getByRole('menuitem', { name: 'Stage All Changes' }))
     await waitFor(() => {
       expect(stageAllSpy).toHaveBeenCalledWith('C:/wiki/subrow-app')
     })
 
-    await user.click(within(gitRegion).getByRole('button', { name: '더 보기' }))
-    await user.click(within(gitRegion).getByRole('menuitem', { name: 'Unstage All Changes' }))
+    await user.click(within(gitRegionAfterReturn).getByRole('button', { name: '더 보기' }))
+    await user.click(within(gitRegionAfterReturn).getByRole('menuitem', { name: 'Unstage All Changes' }))
     await waitFor(() => {
       expect(unstageAllSpy).toHaveBeenCalledWith('C:/wiki/subrow-app')
     })
 
     // 5. Discard All Changes via ... menu opens danger ConfirmDialog distinguishing tracked & untracked counts
-    await user.click(within(gitRegion).getByRole('button', { name: '더 보기' }))
-    await user.click(within(gitRegion).getByRole('menuitem', { name: 'Discard All Changes' }))
+    await user.click(within(gitRegionAfterReturn).getByRole('button', { name: '더 보기' }))
+    await user.click(within(gitRegionAfterReturn).getByRole('menuitem', { name: 'Discard All Changes' }))
     const dangerDialog = await screen.findByRole('alertdialog')
     expect(dangerDialog).toHaveTextContent('2')
     expect(dangerDialog).toHaveTextContent(/복구/)

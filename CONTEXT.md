@@ -19,7 +19,7 @@ _Avoid_: 팝업 창, 서브 창, 자식 윈도우, 독립 창
 _Avoid_: 시스템 툴바, 파일 메뉴, 상단 네이티브 바
 
 **액티비티 바 (Activity Bar)**:
-앱 본문 좌측 끝에 항상 표시되는 세로 아이콘 열로, 탐색기 뷰·**검색 뷰**·Git 뷰·**Compare 뷰**·워크스페이스 뷰를 전환(`Ctrl+Shift+F`/`Cmd+Shift+F`로 **검색 뷰** 열기 포함)하고 활성 아이콘을 다시 눌러 왼쪽 사이드바를 접거나 펼치며 Git 변경 파일 수 배지를 표시합니다.
+앱 본문 좌측 끝에 항상 표시되는 세로 아이콘 열로, 탐색기 뷰·**검색 뷰**·Git 뷰·**Compare 뷰**·워크스페이스 뷰를 전환(`Ctrl+Shift+F`/`Cmd+Shift+F`로 **검색 뷰** 열기 포함)하고 활성 아이콘을 다시 눌러 왼쪽 사이드바를 접거나 펼치며 Git 아이콘 우하단에 로컬 변경 파일 수 배지, 현재 브랜치에 수신할 원격 커밋(`behind > 0`)이 있을 때 우상단에 원격 수신 인디케이터(`↓`)와 `원격 커밋 ↓N` 툴팁·접근성 설명을 표시합니다.
 _Avoid_: 아이콘 바, 사이드바 탭 바, 도구 막대
 
 **왼쪽 사이드바 (Left Sidebar)**:
@@ -89,7 +89,7 @@ _Avoid_: 워크스페이스 찾기 패널, 통합 검색 목록, 검색 사이�
 _Avoid_: 속성 검색창, JQL 바, 메타데이터 검색 바
 
 **Git 패널 (Git Panel)**:
-Git 뷰에 표시되며 UI 최상단 헤더 타이틀 `"Source Control"`(접근성 이름 `"Git 소스 제어"`)과 우측 아이콘(`새로고침`, `...` 더 보기 메뉴: `Pull`, `Push`, `Fetch`, `Sync`, `Stage All Changes`, `Unstage All Changes`, `Discard All Changes`, `Stash Changes...`, `Stash All Changes...`, `Clear All Stashes`(`danger`)), 저장소 상태의 26px 브랜치 서브행(좌측 클릭 즉시 전환 브랜치 피커 및 미저장 문서 버퍼 보호 확인, 우측 `↓N ↑M` Sync / `☁ 미게시` Publish 원격 상태 트리거), 로딩·오류 배너, 비저장소(`git init`)·워크스페이스 미열림 안내, 선택적 메시지·보관 범위·미추적 파일(`?`) 포함 여부를 지정하는 Stash 입력 다이얼로그, 그리고 **Changes 섹션** → **Stashes 섹션** → **Graph 섹션** 3단 아코디언(**Changes 섹션**과 **Graph 섹션** 사이 **섹션 리사이저** 포함)을 제공하는 패널입니다.
+Git 뷰에 표시되며 UI 최상단 헤더 타이틀 `"Source Control"`(접근성 이름 `"Git 소스 제어"`)과 우측 아이콘(백그라운드 자동 Fetch 실패 시 `새로고침` 왼쪽에 표시되는 `CloudOff` 경고 아이콘 및 호버/클릭 실패 시각·사유·`지금 재시도` 툴팁, `새로고침`, `...` 더 보기 메뉴: `Pull`, `Push`, `Fetch`, `Sync`, `Stage All Changes`, `Unstage All Changes`, `Discard All Changes`, `Stash Changes...`, `Stash All Changes...`, `Clear All Stashes`(`danger`)), 저장소 상태의 26px 브랜치 서브행(좌측 클릭 즉시 전환 브랜치 피커 및 미저장 문서 버퍼 보호 확인, 우측 `↓N ↑M` Sync / `☁ 미게시` Publish 원격 상태 트리거), 워크스페이스 열기·창 포커스 복귀 쿨다운·창 활성 주기마다 실행되는 비차단 백그라운드 `git fetch --prune`(원격 미설정 저장소 조용히 건너뜀), 로딩·오류 배너, 비저장소(`git init`)·워크스페이스 미열림 안내, 선택적 메시지·보관 범위·미추적 파일(`?`) 포함 여부를 지정하는 Stash 입력 다이얼로그, 그리고 **Changes 섹션** → **Stashes 섹션** → **Graph 섹션** 3단 아코디언(**Changes 섹션**과 **Graph 섹션** 사이 **섹션 리사이저** 포함)을 제공하는 패널입니다.
 _Avoid_: 소스 제어 패널, 버전 관리 뷰
 
 **Changes 섹션 (Changes Section)**:
@@ -133,7 +133,7 @@ _Avoid_: 메타데이터 템플릿, 속성 설정 파일
 _Avoid_: 스키마 설정 팝업, 필드 편집 창
 
 **전역 설정 패널 (Settings Panel)**:
-애플리케이션 메뉴 바의 `Settings > 설정 패널` 메뉴로 여닫는 가운데 모달로, 테마, 자동 저장, 기본 터미널 프로필(`defaultTerminalProfile`), `config.json` 편집 진입을 제공합니다.
+애플리케이션 메뉴 바의 `Settings > 설정 패널` 메뉴로 여닫는 가운데 모달로, 테마, 자동 저장, 주기적 Git 자동 Fetch 활성화(`gitAutoFetch`) 및 주기(`gitAutoFetchIntervalMs`: 1분/3분/5분/10분/30분), 기본 터미널 프로필(`defaultTerminalProfile`), `config.json` 편집 진입을 제공합니다.
 _Avoid_: 환경설정 모달, 옵션 창, 프리퍼런스
 
 ### 편집 공간, 분할 및 탭 (Pane Workspace, Split & Tabs)

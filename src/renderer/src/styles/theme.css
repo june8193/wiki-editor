@@ -573,6 +573,26 @@ body,
   pointer-events: none;
 }
 
+.activity-bar-remote-indicator {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 2px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--accent-color);
+  color: var(--accent-color);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
 .left-sidebar {
   width: 260px;
   flex-shrink: 0;
