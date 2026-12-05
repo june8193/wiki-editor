@@ -5,6 +5,17 @@
 
 ---
 
+## [1.15.0] - 2026-12-05
+
+### Added
+- Windows NSIS 설치 마법사 패키징, GitHub Actions 자동 배포 파이프라인 및 백그라운드 자동 업데이트 기능 추가: 사용자별 NSIS 인스톨러(`npm run build:win`, 설치 경로 선택·바탕화면/시작메뉴 바로가기·제어판 제거), `v*` 태그 푸시 시 검증·`CHANGELOG.md` 릴리즈 노트 추출·GitHub Releases 공개 업로드 워크플로우(`.github/workflows/release.yml`), `electron-updater` 기반 백그라운드 자동 업데이트 확인/다운로드 및 `autoCheckUpdates` 전역 설정 토글(다중 창 동기화), 메인 창 상단 슬림 업데이트 배너(`UpdateBanner`)·`Help > 업데이트 확인...` 수동 확인·재시작 설치 전 모든 창 미저장 문서 버퍼 보호 지원 ([상세 스펙](.backlog/done/installer-packaging-auto-update/spec.md), [티켓 01](.backlog/done/installer-packaging-auto-update/issues/01-nsis-installer-packaging-and-ci-release.md), [티켓 02](.backlog/done/installer-packaging-auto-update/issues/02-auto-update-service-ipc-and-config.md), [티켓 03](.backlog/done/installer-packaging-auto-update/issues/03-auto-update-banner-help-menu-and-docs.md))
+
+### Changed
+- `README.md`에 수동 Windows 인스톨러 빌드 명령(`npm run build:win`) 및 산출물 안내 추가
+
+### Fixed
+- 내장 터미널(`TerminalPanel`)에서 `Ctrl+V`로 붙여넣기 시 내용이 중복 입력되던 문제 수정
+
 ## [1.14.0] - 2026-11-29
 
 ### Added
