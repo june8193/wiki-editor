@@ -14,7 +14,13 @@ npm install
 npm run dev
 ```
 
-### 실행 파일(.exe) 빌드
+### Windows 인스톨러(.exe) 빌드
+```bash
+npm run build:win
+```
+빌드 완료 후 `dist/wiki-editor-Setup-<버전>.exe` NSIS 설치 파일이 생성됩니다. (`dist/latest.yml`, `dist/wiki-editor-Setup-<버전>.exe.blockmap`도 함께 생성됩니다.)
+
+### 비설치 실행 파일(.exe) 빌드
 ```bash
 npm run build:unpack
 ```
@@ -22,7 +28,7 @@ npm run build:unpack
 
 #### 사내망/프록시 환경에서 TLS 오류가 발생하는 경우
 
-사내 보안 프록시(자체 서명 인증서) 환경에서 `npm install`이나 `npm run build:unpack` 실행 시 TLS 인증서 검증 오류가 발생하면, 아래와 같이 `NODE_TLS_REJECT_UNAUTHORIZED=0`을 임시로 설정해 빌드할 수 있습니다.
+사내 보안 프록시(자체 서명 인증서) 환경에서 `npm install`, `npm run build:win`, `npm run build:unpack` 실행 시 TLS 인증서 검증 오류가 발생하면, 아래와 같이 `NODE_TLS_REJECT_UNAUTHORIZED=0`을 임시로 설정해 빌드할 수 있습니다.
 
 - **PowerShell**
   ```powershell
