@@ -53,6 +53,7 @@ import {
   type OpenWorkspaceInNewWindowResult,
   SHELL_IPC_CHANNELS,
   TERMINAL_IPC_CHANNELS,
+  UPDATE_IPC_CHANNELS,
   type WikiApi,
   WINDOW_IPC_CHANNELS,
   WORKSPACE_IPC_CHANNELS,
@@ -73,6 +74,7 @@ import type {
   TerminalSessionInfo,
   TerminalShellProfile
 } from './terminal'
+import type { AppUpdateStatus } from './update'
 import type {
   AcceptTabDragDropInput,
   AcceptTabDragDropResult,
@@ -409,6 +411,12 @@ export const WIKI_IPC_CONTRACT = {
     openExternalUrl: invoke<[url: string], boolean>()(TERMINAL_IPC_CHANNELS.openExternalUrl),
     onData: event<TerminalDataEvent>()(TERMINAL_IPC_CHANNELS.data),
     onExit: event<TerminalExitEvent>()(TERMINAL_IPC_CHANNELS.exit)
+  },
+  update: {
+    checkForUpdates: invoke<[], AppUpdateStatus>()(UPDATE_IPC_CHANNELS.checkForUpdates),
+    getStatus: invoke<[], AppUpdateStatus>()(UPDATE_IPC_CHANNELS.getStatus),
+    quitAndInstall: invoke<[], boolean>()(UPDATE_IPC_CHANNELS.quitAndInstall),
+    onStatusChanged: event<AppUpdateStatus>()(UPDATE_IPC_CHANNELS.statusChanged)
   }
 } as const
 

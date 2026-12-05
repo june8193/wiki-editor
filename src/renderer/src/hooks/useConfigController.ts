@@ -143,7 +143,10 @@ export function useConfigController({
   }, [runConfigMutation, wikiApi])
 
   const toggleBooleanConfig = useCallback(
-    (key: 'autoSave' | 'showHeadingNumbers' | 'gitAutoFetch', errorMessage: string): void => {
+    (
+      key: 'autoSave' | 'showHeadingNumbers' | 'gitAutoFetch' | 'autoCheckUpdates',
+      errorMessage: string
+    ): void => {
       const nextValue = !latestConfigRef.current[key]
       void runConfigMutation(
         (prev) => ({ ...prev, [key]: nextValue }),
@@ -164,6 +167,10 @@ export function useConfigController({
 
   const toggleGitAutoFetch = useCallback((): void => {
     toggleBooleanConfig('gitAutoFetch', '주기적 Git Fetch 설정 변경에 실패했습니다.')
+  }, [toggleBooleanConfig])
+
+  const toggleAutoCheckUpdates = useCallback((): void => {
+    toggleBooleanConfig('autoCheckUpdates', '자동 업데이트 확인 설정 변경에 실패했습니다.')
   }, [toggleBooleanConfig])
 
   const setGitAutoFetchIntervalMs = useCallback(
@@ -234,6 +241,7 @@ export function useConfigController({
     toggleShowHeadingNumbers,
     toggleGitAutoFetch,
     setGitAutoFetchIntervalMs,
+    toggleAutoCheckUpdates,
     setDefaultTerminalProfile,
     toggleFavoriteWorkspace,
     removeFavoriteWorkspace,

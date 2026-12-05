@@ -78,6 +78,7 @@ import type {
   TerminalSessionInfo,
   TerminalShellProfile
 } from './terminal'
+import type { AppUpdateStatus } from './update'
 
 export const CONFIG_IPC_CHANNELS = {
   get: 'config:get',
@@ -163,7 +164,12 @@ export type AppMenuCommand =
   | 'open-manual'
   | 'toggle-terminal'
   | 'new-terminal'
-export type MainMenuAction = 'quit' | 'copy-bug-report' | 'open-log-folder' | 'show-version'
+export type MainMenuAction =
+  | 'quit'
+  | 'copy-bug-report'
+  | 'open-log-folder'
+  | 'show-version'
+  | 'check-for-updates'
 
 export const MENU_IPC_CHANNELS = {
   command: 'menu:command',
@@ -244,6 +250,13 @@ export const TERMINAL_IPC_CHANNELS = {
   openExternalUrl: 'terminal:open-external-url',
   data: 'terminal:data',
   exit: 'terminal:exit'
+} as const
+
+export const UPDATE_IPC_CHANNELS = {
+  checkForUpdates: 'update:check-for-updates',
+  getStatus: 'update:get-status',
+  quitAndInstall: 'update:quit-and-install',
+  statusChanged: 'update:status-changed'
 } as const
 export interface WikiConfigApi {
   get(): Promise<AppConfig>
@@ -415,6 +428,13 @@ export interface WikiTerminalApi {
   onExit(listener: (event: TerminalExitEvent) => void): () => void
 }
 
+export interface WikiUpdateApi {
+  checkForUpdates(): Promise<AppUpdateStatus>
+  getStatus(): Promise<AppUpdateStatus>
+  quitAndInstall(): Promise<boolean>
+  onStatusChanged(listener: (status: AppUpdateStatus) => void): () => void
+}
+
 export interface WikiApi {
   config: WikiConfigApi
   workspace: WikiWorkspaceApi
@@ -429,4 +449,5 @@ export interface WikiApi {
   window?: WikiWindowApi
   diagram?: WikiDiagramApi
   terminal?: WikiTerminalApi
+  update?: WikiUpdateApi
 }

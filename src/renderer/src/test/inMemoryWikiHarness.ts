@@ -1446,6 +1446,20 @@ export function createMultiWindowWikiHarness(
               terminalExitListeners.delete(listener)
             }
           }
+        },
+        update: {
+          async checkForUpdates() {
+            return { state: 'idle' as const }
+          },
+          async getStatus() {
+            return { state: 'idle' as const }
+          },
+          async quitAndInstall() {
+            return false
+          },
+          onStatusChanged() {
+            return () => undefined
+          }
         }
       })
 

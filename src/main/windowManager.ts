@@ -632,6 +632,18 @@ export class WindowManager
     return this.mapWindowIdsToWebContents(this.coordinator.getLiveWindowIds())
   }
 
+  getMainWebContentsTargets(): BufferWebContentsLike[] {
+    return this.mapWindowIdsToWebContents(
+      this.coordinator
+        .getLiveWindowIds()
+        .filter((windowId) => this.coordinator.isMainWindow(windowId))
+    )
+  }
+
+  prepareAllWindowsForQuit(): Promise<boolean> {
+    return this.coordinator.requestAllWindowsCloseForQuit()
+  }
+
   dispose(): void {
     this.unsubscribeConfig()
     this.coordinator.dispose()

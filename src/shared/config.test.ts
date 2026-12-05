@@ -16,6 +16,7 @@ describe('shared config validation and normalization', () => {
       defaultTerminalProfile: 'pwsh',
       gitAutoFetch: false,
       gitAutoFetchIntervalMs: 30_000,
+      autoCheckUpdates: false,
       favoriteWorkspaces: [
         { path: 'C:\\wiki', name: 'Wiki', pinnedAt: '2026-11-14T00:00:00.000Z' }
       ],
@@ -26,6 +27,7 @@ describe('shared config validation and normalization', () => {
     expect(patch.defaultTerminalProfile).toBe('pwsh')
     expect(patch.gitAutoFetch).toBe(false)
     expect(patch.gitAutoFetchIntervalMs).toBe(30_000)
+    expect(patch.autoCheckUpdates).toBe(false)
     expect(patch.favoriteWorkspaces).toHaveLength(1)
     expect(validateConfigPatch({ defaultTerminalProfile: null })).toEqual({
       defaultTerminalProfile: null
@@ -46,6 +48,7 @@ describe('shared config validation and normalization', () => {
       /defaultTerminalProfile/i
     )
     expect(() => validateConfigPatch({ gitAutoFetch: 'true' })).toThrow(/gitAutoFetch/i)
+    expect(() => validateConfigPatch({ autoCheckUpdates: 'true' })).toThrow(/autoCheckUpdates/i)
     expect(() => validateConfigPatch({ gitAutoFetchIntervalMs: 29_999 })).toThrow(
       /gitAutoFetchIntervalMs/i
     )
@@ -66,11 +69,13 @@ describe('shared config validation and normalization', () => {
     expect('customCommands' in DEFAULT_APP_CONFIG).toBe(false)
     expect(DEFAULT_APP_CONFIG.gitAutoFetch).toBe(true)
     expect(DEFAULT_APP_CONFIG.gitAutoFetchIntervalMs).toBe(180_000)
+    expect(DEFAULT_APP_CONFIG.autoCheckUpdates).toBe(true)
 
     const normalized = normalizeAppConfig({
       theme: 'dark',
       gitAutoFetch: 'invalid',
       gitAutoFetchIntervalMs: 10_000,
+      autoCheckUpdates: 'invalid',
       favoriteWorkspaces: [
         { path: 'C:\\ok', name: 'OK', pinnedAt: '2026-11-14T00:00:00.000Z' },
         { path: 123 }
@@ -82,6 +87,7 @@ describe('shared config validation and normalization', () => {
     expect(normalized.theme).toBe('dark')
     expect(normalized.gitAutoFetch).toBe(true)
     expect(normalized.gitAutoFetchIntervalMs).toBe(180_000)
+    expect(normalized.autoCheckUpdates).toBe(true)
     expect('customCommands' in normalized).toBe(false)
     expect(normalized.favoriteWorkspaces).toEqual([
       { path: 'C:\\ok', name: 'OK', pinnedAt: '2026-11-14T00:00:00.000Z' }
@@ -127,6 +133,7 @@ describe('shared config validation and normalization', () => {
     ).toThrow(/Unknown config key: "customCommands"/)
     expect(() => validateConfigRaw('{"theme": "blue"}')).toThrow(/theme/i)
     expect(() => validateConfigRaw('{"autoSave": "yes"}')).toThrow(/autoSave/i)
+    expect(() => validateConfigRaw('{"autoCheckUpdates": "yes"}')).toThrow(/autoCheckUpdates/i)
     expect(() => validateConfigRaw('{"gitAutoFetchIntervalMs": 5000}')).toThrow(
       /gitAutoFetchIntervalMs/i
     )

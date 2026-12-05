@@ -10,13 +10,15 @@ describe('registerMenuIpc', () => {
     const onCopyBugReport = vi.fn()
     const onOpenLogFolder = vi.fn()
     const onShowVersion = vi.fn()
+    const onCheckForUpdates = vi.fn()
 
     const dispose = registerMenuIpc({
       ipcMain,
       onQuit,
       onCopyBugReport,
       onOpenLogFolder,
-      onShowVersion
+      onShowVersion,
+      onCheckForUpdates
     })
 
     expect(ipcMain.hasHandler(MENU_IPC_CHANNELS.runAction)).toBe(true)
@@ -25,11 +27,13 @@ describe('registerMenuIpc', () => {
     await ipcMain.invoke(MENU_IPC_CHANNELS.runAction, 'copy-bug-report')
     await ipcMain.invoke(MENU_IPC_CHANNELS.runAction, 'open-log-folder')
     await ipcMain.invoke(MENU_IPC_CHANNELS.runAction, 'show-version')
+    await ipcMain.invoke(MENU_IPC_CHANNELS.runAction, 'check-for-updates')
 
     expect(onQuit).toHaveBeenCalledTimes(1)
     expect(onCopyBugReport).toHaveBeenCalledTimes(1)
     expect(onOpenLogFolder).toHaveBeenCalledTimes(1)
     expect(onShowVersion).toHaveBeenCalledTimes(1)
+    expect(onCheckForUpdates).toHaveBeenCalledTimes(1)
 
     await expect(ipcMain.invoke(MENU_IPC_CHANNELS.runAction, 'unknown-action')).rejects.toThrow(
       '지원하지 않는 메뉴 작업입니다.'

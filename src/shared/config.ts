@@ -18,6 +18,7 @@ export interface AppConfig {
   defaultTerminalProfile: string | null
   gitAutoFetch: boolean
   gitAutoFetchIntervalMs: number
+  autoCheckUpdates: boolean
   favoriteWorkspaces: FavoriteWorkspace[]
   recentWorkspaces: string[]
 }
@@ -31,6 +32,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   defaultTerminalProfile: null,
   gitAutoFetch: true,
   gitAutoFetchIntervalMs: DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS,
+  autoCheckUpdates: true,
   favoriteWorkspaces: [],
   recentWorkspaces: []
 }
@@ -118,6 +120,10 @@ const CONFIG_FIELD_SPECS: { [K in keyof AppConfig]: FieldSpec<K> } = {
       return value >= MIN_GIT_AUTO_FETCH_INTERVAL_MS ? value : PARSE_FAILED
     },
     errorMessage: `Invalid gitAutoFetchIntervalMs: expected finite integer >= ${MIN_GIT_AUTO_FETCH_INTERVAL_MS}`
+  },
+  autoCheckUpdates: {
+    parse: (value) => (typeof value === 'boolean' ? value : PARSE_FAILED),
+    errorMessage: 'Invalid autoCheckUpdates: expected boolean'
   },
   favoriteWorkspaces: {
     parse: (value, strict) => parseTypedArray(value, isFavoriteWorkspace, shallowClone, strict),
