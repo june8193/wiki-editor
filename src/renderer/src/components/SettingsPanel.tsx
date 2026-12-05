@@ -16,6 +16,7 @@ interface SettingsPanelProps {
   autoSave: boolean
   gitAutoFetch: boolean
   gitAutoFetchIntervalMs: number
+  autoCheckUpdates: boolean
   defaultTerminalProfile: string | null
   terminalProfiles: readonly TerminalShellProfile[]
   configPath: string
@@ -24,6 +25,7 @@ interface SettingsPanelProps {
   onToggleAutoSave: () => void
   onToggleGitAutoFetch: () => void
   onChangeGitAutoFetchIntervalMs: (intervalMs: number) => void
+  onToggleAutoCheckUpdates: () => void
   onChangeDefaultTerminalProfile: (profileId: string | null) => void
   onOpenConfigEditor: () => void
   onClose: () => void
@@ -34,6 +36,7 @@ export function SettingsPanel({
   autoSave,
   gitAutoFetch,
   gitAutoFetchIntervalMs,
+  autoCheckUpdates,
   defaultTerminalProfile,
   terminalProfiles,
   configPath,
@@ -42,6 +45,7 @@ export function SettingsPanel({
   onToggleAutoSave,
   onToggleGitAutoFetch,
   onChangeGitAutoFetchIntervalMs,
+  onToggleAutoCheckUpdates,
   onChangeDefaultTerminalProfile,
   onOpenConfigEditor,
   onClose
@@ -121,6 +125,18 @@ export function SettingsPanel({
               </option>
             ))}
           </select>
+        </section>
+
+        <section className="settings-section">
+          <h3 className="settings-section-title">업데이트</h3>
+          <label className="settings-toggle-row">
+            <input
+              type="checkbox"
+              checked={autoCheckUpdates}
+              onChange={onToggleAutoCheckUpdates}
+            />
+            <span>앱 시작 시 자동 업데이트 확인</span>
+          </label>
         </section>
 
         <section className="settings-section">

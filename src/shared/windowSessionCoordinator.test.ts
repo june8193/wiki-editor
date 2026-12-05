@@ -844,4 +844,63 @@ describe('WindowSessionCoordinator', () => {
       coordinator.dispose()
     }
   })
+
+  it('aborts requestAllWindowsCloseForQuit when any window rejects close and completes when all approve', async () => {
+    const { host, createdWindows } = createInMemorySessionHost({
+      directories: ['C:/wiki/alpha', 'C:/wiki/beta'],
+      files: {
+        'C:/wiki/alpha/dirty-a.md': 'clean'
+      }
+    })
+    const coordinator = new WindowSessionCoordinator(host)
+
+    try {
+      coordinator.createMainWindow()
+      const mainA = createdWindows[0]
+      await coordinator.openWorkspaceInSession(mainA.windowId, 'C:/wiki/alpha')
+      const openB = await coordinator.openWorkspaceInNewWindow(mainA.windowId, 'C:/wiki/beta')
+      const mainB = createdWindows.find((w) => w.windowId === openB.windowId)!
+
+      const sessionA = coordinator.resolveSessionForWindow(mainA.windowId)!
+      const bufA = await sessionA.services.bufferHub.openWorkspaceFile('C:/wiki/alpha/dirty-a.md', 'dirty-a.md')
+      sessionA.services.bufferHub.updateContent(bufA.key, 'dirty')
+      coordinator.syncWindowTabs(mainA.windowId, [bufA.key])
+
+      // Detach a clean auxiliary window from mainA
+      const { windowId: auxId } = coordinator.detachTabToNewWindow(mainA.windowId, {
+        kind: 'diff',
+        diff: {
+          request: {
+            kind: 'unstaged',
+            path: 'dirty-a.md',
+            status: 'M'
+          },
+          viewMode: 'inline'
+        }
+      })
+      const auxWin = createdWindows.find((w) => w.windowId === auxId)!
+
+      // First attempt: user cancels close on mainA
+      const firstQuitPromise = coordinator.requestAllWindowsCloseForQuit()
+      await Promise.resolve()
+      expect(mainA.closeRequestCount).toBe(1)
+      coordinator.resolveCloseRequest(mainA.windowId, false)
+      expect(await firstQuitPromise).toBe(false)
+      expect(mainA.isDestroyed()).toBe(false)
+      expect(mainB.isDestroyed()).toBe(false)
+      expect(auxWin.isDestroyed()).toBe(false)
+
+      // Second attempt: user approves close on mainA; mainB is clean and auxWin cascades closed
+      const secondQuitPromise = coordinator.requestAllWindowsCloseForQuit()
+      await Promise.resolve()
+      expect(mainA.closeRequestCount).toBe(2)
+      coordinator.resolveCloseRequest(mainA.windowId, true)
+      expect(await secondQuitPromise).toBe(true)
+      expect(mainA.isDestroyed()).toBe(true)
+      expect(auxWin.isDestroyed()).toBe(true)
+      expect(mainB.isDestroyed()).toBe(true)
+    } finally {
+      coordinator.dispose()
+    }
+  })
 })

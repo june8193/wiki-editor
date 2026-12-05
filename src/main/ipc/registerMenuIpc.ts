@@ -10,6 +10,7 @@ export interface RegisterMenuIpcOptions {
   onCopyBugReport: () => void
   onOpenLogFolder: () => void
   onShowVersion: () => void
+  onCheckForUpdates?: () => void
   logService?: LogService
 }
 
@@ -18,7 +19,8 @@ function isMainMenuAction(value: unknown): value is MainMenuAction {
     value === 'quit' ||
     value === 'copy-bug-report' ||
     value === 'open-log-folder' ||
-    value === 'show-version'
+    value === 'show-version' ||
+    value === 'check-for-updates'
   )
 }
 
@@ -31,6 +33,7 @@ export function registerMenuIpc({
   onCopyBugReport,
   onOpenLogFolder,
   onShowVersion,
+  onCheckForUpdates,
   logService
 }: RegisterMenuIpcOptions): () => void {
   return registerContractIpc(
@@ -53,6 +56,9 @@ export function registerMenuIpc({
             break
           case 'show-version':
             onShowVersion()
+            break
+          case 'check-for-updates':
+            onCheckForUpdates?.()
             break
         }
       }

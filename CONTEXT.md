@@ -15,7 +15,7 @@ _Avoid_: 기본 창, 부모 창, 루트 윈도우
 _Avoid_: 팝업 창, 서브 창, 자식 윈도우, 독립 창
 
 **애플리케이션 메뉴 바 (Application Menu Bar)**:
-**메인 창** 최상단 32px 통합 타이틀 바(`titleBarStyle: 'hidden'` + `titleBarOverlay`) 좌측에 위치해 `File`, `Settings`, `Terminal`, `Help` 커스텀 드롭다운 메뉴를 제공하며, 중앙에 앱 이름·버전(워크스페이스 열림 시 `<워크스페이스명> - Wiki Editor v{version}`, 미열림 시 `Wiki Editor v{version}`), 우측에 테마와 동기화된 네이티브 창 제어 버튼을 배치해 `File > 폴더 열기...`, `Settings > 설정 패널`, `Settings > 테마 전환`, `Terminal > 터미널 토글`, `Terminal > 새 터미널`, `Help > Copy Bug Report` 등 전역 앱 명령을 제공합니다.
+**메인 창** 최상단 32px 통합 타이틀 바(`titleBarStyle: 'hidden'` + `titleBarOverlay`) 좌측에 위치해 `File`, `Settings`, `Terminal`, `Help` 커스텀 드롭다운 메뉴를 제공하며, 중앙에 앱 이름·버전(워크스페이스 열림 시 `<워크스페이스명> - Wiki Editor v{version}`, 미열림 시 `Wiki Editor v{version}`), 우측에 테마와 동기화된 네이티브 창 제어 버튼을 배치해 `File > 폴더 열기...`, `Settings > 설정 패널`, `Settings > 테마 전환`, `Terminal > 터미널 토글`, `Terminal > 새 터미널`, `Help > 업데이트 확인...`, `Help > Copy Bug Report` 등 전역 앱 명령을 제공합니다.
 _Avoid_: 시스템 툴바, 파일 메뉴, 상단 네이티브 바
 
 **액티비티 바 (Activity Bar)**:
@@ -49,6 +49,10 @@ _Avoid_: 터미널 스플리터, 하단 패널 구분선
 **오류 배너 (Error Banner)**:
 창 최상단(본문 위)에 표시되어 전역 오류 메시지를 알리는 띠입니다.
 _Avoid_: 토스트, 스낵바, 알림창
+
+**업데이트 배너 (Update Banner)**:
+**메인 창** **애플리케이션 메뉴 바** 바로 아래(**오류 배너**와 동일한 최상단 슬롯)에 표시되는 슬림 띠로, 백그라운드 자동 확인 시에는 설치 준비 완료(`downloaded`) 상태만 조용히 알리고 `Help > 업데이트 확인...` 수동 실행 시에는 확인 중·다운로드 진행률(%)·최신 버전·미패키징 환경·오류(`다시 시도`) 상태를 모두 표시하며, `[지금 재시작하여 설치]`(열린 모든 **메인 창**·**보조 창**의 미저장 **문서 버퍼** 보호 선행)와 `[나중에]`(다음 종료 시 자동 설치) 액션을 제공합니다.
+_Avoid_: 업데이트 팝업, 업데이트 모달, 토스트
 
 **확인 다이얼로그 (Confirm Dialog)**:
 미저장 탭 닫기, 파일·폴더 삭제, 전체 변경 사항 롤백(위험 강조 `danger` 확인 버튼 및 추적·미추적 파일 개수 구분 안내), Stash 개별 삭제(`Drop`) 및 전체 삭제(`Clear All`) 확인(위험 강조 `danger` 확인 버튼 및 대상·영구 삭제 안내), `Staged` 파일이 0건인 변경 상태에서 커밋(`Commit`, `Commit & Push`, `Commit & Sync`, `Ctrl+Enter`, Changes 헤더 `Commit`) 실행 시 전체 자동 Stage 후 커밋 여부 확인, 미저장 상태에서 현재 창의 워크스페이스 전환(다른 메인 창에 이미 열린 워크스페이스로 포커스 전환할 때는 미표시)·Git 작업(브랜치 전환·Pull/Sync/`Commit & Sync`·변경 사항 롤백·Stash 생성(`stashCreate`) 시 대상 한정 미저장 확인, Stash `Pop`·`Apply` 시 워크스페이스 전체 미저장 확인)·`인코딩으로 다시 열기` 실행 시 변경 사항 손실 확인, `EUC-KR` 수동 저장 시 표현 불가 문자 포함에 따른 `'?'` 대체 저장 여부 확인(위험 강조 `danger` 확인 버튼 및 손실 문자 수·예시 안내), 창 닫기 시 미저장 문서 확인(보조 창의 마지막 탭 참조 미저장 보호 및 메인 창의 해당 세션 소속 창 미저장 일괄 보호) 등 되돌리기 어렵거나 선택이 필요한 작업 전에 띄우는 모달 대화상자입니다.
@@ -133,7 +137,7 @@ _Avoid_: 메타데이터 템플릿, 속성 설정 파일
 _Avoid_: 스키마 설정 팝업, 필드 편집 창
 
 **전역 설정 패널 (Settings Panel)**:
-애플리케이션 메뉴 바의 `Settings > 설정 패널` 메뉴로 여닫는 가운데 모달로, 테마, 자동 저장, 주기적 Git 자동 Fetch 활성화(`gitAutoFetch`) 및 주기(`gitAutoFetchIntervalMs`: 1분/3분/5분/10분/30분), 기본 터미널 프로필(`defaultTerminalProfile`), `config.json` 편집 진입을 제공합니다.
+애플리케이션 메뉴 바의 `Settings > 설정 패널` 메뉴로 여닫는 가운데 모달로, 테마, 자동 저장, 주기적 Git 자동 Fetch 활성화(`gitAutoFetch`) 및 주기(`gitAutoFetchIntervalMs`: 1분/3분/5분/10분/30분), 앱 시작 시 자동 업데이트 확인(`autoCheckUpdates`), 기본 터미널 프로필(`defaultTerminalProfile`), `config.json` 편집 진입을 제공합니다.
 _Avoid_: 환경설정 모달, 옵션 창, 프리퍼런스
 
 ### 편집 공간, 분할 및 탭 (Pane Workspace, Split & Tabs)

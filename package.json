@@ -8,6 +8,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "build:unpack": "npm run build && electron-builder --dir",
+    "build:win": "npm run build && electron-builder --win",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
@@ -28,8 +29,23 @@
       "node_modules/node-pty/**/*"
     ],
     "win": {
-      "target": "dir",
+      "target": "nsis",
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Wiki Editor",
+      "artifactName": "wiki-editor-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "june8193",
+      "repo": "wiki-editor",
+      "releaseType": "release"
     }
   },
   "devDependencies": {
@@ -85,6 +101,7 @@
     "yaml": "^2.9.1"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0"
   }
 }

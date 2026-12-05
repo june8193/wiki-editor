@@ -1729,6 +1729,129 @@ body.is-resizing-sidebar .pane-workspace {
   font-size: 12px;
 }
 
+.update-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.update-banner.is-ready {
+  border-bottom-color: var(--accent-color);
+}
+
+.update-banner.is-error {
+  border-bottom-color: var(--danger-color);
+  color: var(--danger-color);
+}
+
+.update-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.update-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.update-banner-spin {
+  animation: update-banner-spin 1s linear infinite;
+}
+
+@keyframes update-banner-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.update-banner-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-banner-progress {
+  width: 96px;
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.update-banner-progress-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--accent-color);
+  transition: width 150ms ease;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.update-banner-primary-btn,
+.update-banner-secondary-btn,
+.update-banner-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.update-banner-primary-btn {
+  border: 1px solid var(--accent-color);
+  background-color: var(--accent-color);
+  color: #ffffff;
+}
+
+.update-banner-primary-btn:disabled,
+.update-banner-secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.update-banner-secondary-btn {
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-primary);
+}
+
+.update-banner-secondary-btn:hover:not(:disabled),
+.update-banner-close-btn:hover {
+  background-color: var(--bg-hover);
+}
+
+.update-banner-close-btn {
+  width: 22px;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

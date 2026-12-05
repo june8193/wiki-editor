@@ -97,6 +97,7 @@ export function createWikiApi(
     clipboard: buildIpcNamespace(ipcRenderer, WIKI_IPC_CONTRACT.clipboard),
     shell: buildIpcNamespace(ipcRenderer, WIKI_IPC_CONTRACT.shell),
     diagram: buildIpcNamespace(ipcRenderer, WIKI_IPC_CONTRACT.diagram),
-    terminal: buildIpcNamespace(ipcRenderer, WIKI_IPC_CONTRACT.terminal)
+    terminal: buildIpcNamespace(ipcRenderer, WIKI_IPC_CONTRACT.terminal),
+    update: buildIpcNamespace(ipcRenderer, WIKI_IPC_CONTRACT.update)
   }
 }

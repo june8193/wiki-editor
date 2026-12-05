@@ -34,6 +34,7 @@ describe('ConfigService', () => {
       defaultTerminalProfile: null,
       gitAutoFetch: true,
       gitAutoFetchIntervalMs: 180_000,
+      autoCheckUpdates: true,
       favoriteWorkspaces: [],
       recentWorkspaces: []
     })
@@ -68,6 +69,7 @@ describe('ConfigService', () => {
       defaultTerminalProfile: null,
       gitAutoFetch: true,
       gitAutoFetchIntervalMs: 180_000,
+      autoCheckUpdates: true,
       favoriteWorkspaces: [],
       recentWorkspaces: ['C:\\docs']
     })

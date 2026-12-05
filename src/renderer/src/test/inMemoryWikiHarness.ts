@@ -41,6 +41,7 @@ import type {
   TerminalSessionInfo,
   TerminalShellProfile
 } from '@shared/terminal'
+import type { AppUpdateStatus } from '@shared/update'
 import type {
   AppMenuCommand,
   WikiApi,
@@ -323,6 +324,7 @@ export interface MultiWindowWikiHarness {
   copiedTexts: string[]
   emitTerminalData: (sessionId: string, data: string) => void
   emitTerminalExit: (sessionId: string, exitCode: number | null, signal?: number) => void
+  emitUpdateStatus: (status: AppUpdateStatus) => void
   getTerminalSessions: () => TerminalSessionInfo[]
   getTerminalClosedIds: () => string[]
   getTerminalWrites: () => Array<{ sessionId: string; data: string }>
@@ -376,6 +378,8 @@ export function createMultiWindowWikiHarness(
   const terminalResizes: Array<{ sessionId: string; cols: number; rows: number }> = []
   const terminalDataListeners = new Set<(event: TerminalDataEvent) => void>()
   const terminalExitListeners = new Set<(event: TerminalExitEvent) => void>()
+  const updateListeners = new Set<(status: AppUpdateStatus) => void>()
+  let currentUpdateStatus: AppUpdateStatus = { state: 'idle' }
   let nextTerminalSessionSeq = 1
   const defaultProfiles: TerminalShellProfile[] = [
     { id: 'pwsh', label: 'PowerShell', executable: 'pwsh.exe', args: ['-NoLogo'], isDefault: true },
@@ -1446,6 +1450,23 @@ export function createMultiWindowWikiHarness(
               terminalExitListeners.delete(listener)
             }
           }
+        },
+        update: {
+          async checkForUpdates() {
+            return currentUpdateStatus
+          },
+          async getStatus() {
+            return currentUpdateStatus
+          },
+          async quitAndInstall() {
+            return false
+          },
+          onStatusChanged(listener) {
+            updateListeners.add(listener)
+            return () => {
+              updateListeners.delete(listener)
+            }
+          }
         }
       })
 
@@ -1621,6 +1642,12 @@ export function createMultiWindowWikiHarness(
         listener({ sessionId, exitCode, signal })
       }
     },
+    emitUpdateStatus(status) {
+      currentUpdateStatus = status
+      for (const listener of updateListeners) {
+        listener(status)
+      }
+    },
     getTerminalSessions: () => [...terminalSessions.values()],
     getTerminalClosedIds: () => [...terminalClosedIds],
     getTerminalWrites: () => [...terminalWrites],
@@ -1634,6 +1661,7 @@ export function createMultiWindowWikiHarness(
       handlesByWindowId.clear()
       allServicesById.clear()
       configListeners.clear()
+      updateListeners.clear()
     }
   }
 }
@@ -1654,6 +1682,7 @@ export function createInMemoryWikiApi(
   copiedTexts: string[]
   emitTerminalData: (sessionId: string, data: string) => void
   emitTerminalExit: (sessionId: string, exitCode: number | null, signal?: number) => void
+  emitUpdateStatus: (status: AppUpdateStatus) => void
   getTerminalSessions: () => TerminalSessionInfo[]
   getTerminalClosedIds: () => string[]
   getTerminalWrites: () => Array<{ sessionId: string; data: string }>
@@ -1676,6 +1705,7 @@ export function createInMemoryWikiApi(
     copiedTexts: harness.copiedTexts,
     emitTerminalData: harness.emitTerminalData,
     emitTerminalExit: harness.emitTerminalExit,
+    emitUpdateStatus: harness.emitUpdateStatus,
     getTerminalSessions: harness.getTerminalSessions,
     getTerminalClosedIds: harness.getTerminalClosedIds,
     getTerminalWrites: harness.getTerminalWrites,

@@ -14,6 +14,7 @@ import {
   MENU_IPC_CHANNELS,
   SHELL_IPC_CHANNELS,
   TERMINAL_IPC_CHANNELS,
+  UPDATE_IPC_CHANNELS,
   WINDOW_IPC_CHANNELS,
   WORKSPACE_IPC_CHANNELS,
   WORKSPACE_STATE_IPC_CHANNELS
@@ -91,7 +92,8 @@ describe('Declarative IPC contract & generic preload bridge', () => {
       ...Object.values(SHELL_IPC_CHANNELS),
       ...Object.values(DIAGRAM_IPC_CHANNELS),
       ...Object.values(WINDOW_IPC_CHANNELS),
-      ...Object.values(TERMINAL_IPC_CHANNELS)
+      ...Object.values(TERMINAL_IPC_CHANNELS),
+      ...Object.values(UPDATE_IPC_CHANNELS)
     ]
 
     const contractChannels: string[] = []
@@ -180,6 +182,7 @@ describe('Declarative IPC contract & generic preload bridge', () => {
     const closeSpy = vi.fn()
     const termDataSpy = vi.fn()
     const termExitSpy = vi.fn()
+    const updateSpy = vi.fn()
 
     const unsubs = [
       api.config.onChanged(configSpy),
@@ -190,7 +193,8 @@ describe('Declarative IPC contract & generic preload bridge', () => {
       api.window.onTabDragStateChanged(dragSpy),
       api.window.onCloseRequested(closeSpy),
       api.terminal.onData(termDataSpy),
-      api.terminal.onExit(termExitSpy)
+      api.terminal.onExit(termExitSpy),
+      api.update.onStatusChanged(updateSpy)
     ]
 
     const cfgPayload = { ...DEFAULT_APP_CONFIG, theme: 'dark' as const }
@@ -222,12 +226,14 @@ describe('Declarative IPC contract & generic preload bridge', () => {
     bus.emitToRenderer(WINDOW_IPC_CHANNELS.closeRequested, undefined)
     bus.emitToRenderer(TERMINAL_IPC_CHANNELS.data, termDataPayload)
     bus.emitToRenderer(TERMINAL_IPC_CHANNELS.exit, termExitPayload)
+    bus.emitToRenderer(UPDATE_IPC_CHANNELS.statusChanged, { state: 'idle' })
 
     expect(configSpy).toHaveBeenCalledWith(cfgPayload)
     expect(wsSpy).toHaveBeenCalledWith(wsPayload)
     expect(fmSpy).toHaveBeenCalledWith(fmPayload)
     expect(menuSpy).toHaveBeenCalledWith(menuPayload)
     expect(bufferSpy).toHaveBeenCalledWith(bufferPayload)
+    expect(updateSpy).toHaveBeenCalledWith({ state: 'idle' })
     expect(dragSpy).toHaveBeenCalledWith(null)
     expect(closeSpy).toHaveBeenCalledWith()
     expect(termDataSpy).toHaveBeenCalledWith(termDataPayload)

@@ -170,6 +170,9 @@ export class WindowSessionCoordinator<
   private dragSessionCounter = 0
   private lastActiveSessionId: number | null = null
   private disposed = false
+  private pendingQuitCloseWaiter: { windowId: number; resolve: (approved: boolean) => void } | null =
+    null
+  private quitClosePromise: Promise<boolean> | null = null
 
   constructor(host: WindowSessionHost<TSessionServices>) {
     this.host = host
@@ -341,6 +344,7 @@ export class WindowSessionCoordinator<
       this.closeSessionAuxiliaryWindows(session)
       this.disposeSession(session)
     }
+    this.resolvePendingQuitWaiter(record.windowId, true)
   }
 
   private disposeSession(session: ManagedSession<TSessionServices>): void {
@@ -1009,6 +1013,57 @@ export class WindowSessionCoordinator<
     }
   }
 
+  private resolvePendingQuitWaiter(windowId: number, approved: boolean): void {
+    if (this.pendingQuitCloseWaiter?.windowId === windowId) {
+      const waiter = this.pendingQuitCloseWaiter
+      this.pendingQuitCloseWaiter = null
+      waiter.resolve(approved)
+    }
+  }
+
+  /**
+   * Requests closing all open main and auxiliary windows sequentially, running each window's
+   * unsaved-buffer close protection. Returns `true` only if every window close is approved.
+   */
+  requestAllWindowsCloseForQuit(): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false)
+    if (this.quitClosePromise) return this.quitClosePromise
+
+    this.quitClosePromise = (async () => {
+      const mainWindows = [...this.windowsById.values()].filter((w) => w.role === 'main')
+      const auxWindows = [...this.windowsById.values()].filter((w) => w.role === 'auxiliary')
+      const candidates = [...mainWindows, ...auxWindows]
+
+      for (const record of candidates) {
+        if (
+          this.disposed ||
+          record.closing ||
+          record.hosted.isDestroyed() ||
+          !this.windowsById.has(record.windowId)
+        ) {
+          continue
+        }
+
+        const approved = await new Promise<boolean>((resolve) => {
+          this.pendingQuitCloseWaiter = { windowId: record.windowId, resolve }
+          if (!record.closePromptPending) {
+            record.hosted.close()
+          }
+        })
+
+        if (!approved || this.disposed) {
+          return false
+        }
+      }
+
+      return !this.disposed
+    })()
+
+    return this.quitClosePromise.finally(() => {
+      this.quitClosePromise = null
+    })
+  }
+
   private finalizeApprovedClose(
     session: ManagedSession<TSessionServices>,
     record: ManagedWindowRecord
@@ -1016,6 +1071,7 @@ export class WindowSessionCoordinator<
     record.closePromptPending = false
     this.cascadeAuxiliaryCloseIfLastMain(session, record)
     this.closeRecord(record)
+    this.resolvePendingQuitWaiter(record.windowId, true)
   }
 
   resolveCloseRequest(windowId: number | undefined, approved: boolean): void {
@@ -1025,6 +1081,7 @@ export class WindowSessionCoordinator<
     this.clearCleanCloseFlushTimer(record)
     if (!approved) {
       record.closePromptPending = false
+      this.resolvePendingQuitWaiter(record.windowId, false)
       return
     }
     this.finalizeApprovedClose(session, record)
@@ -1048,6 +1105,7 @@ export class WindowSessionCoordinator<
         record.closing = true
       }
       this.cascadeAuxiliaryCloseIfLastMain(session, record)
+      this.resolvePendingQuitWaiter(record.windowId, true)
       return true
     }
 
@@ -1247,6 +1305,11 @@ export class WindowSessionCoordinator<
 
   dispose(): void {
     this.disposed = true
+    if (this.pendingQuitCloseWaiter) {
+      const waiter = this.pendingQuitCloseWaiter
+      this.pendingQuitCloseWaiter = null
+      waiter.resolve(false)
+    }
     for (const record of this.windowsById.values()) {
       this.clearCleanCloseFlushTimer(record)
       record.hosted.dispose?.()

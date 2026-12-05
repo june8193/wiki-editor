@@ -20,6 +20,7 @@ import {
   screen,
   shell
 } from 'electron'
+import { autoUpdater } from 'electron-updater'
 import { ConfigService } from './config/ConfigService'
 import { GitService } from './git/GitService'
 import { registerBufferIpc } from './ipc/registerBufferIpc'
@@ -32,6 +33,7 @@ import { registerLogIpc } from './ipc/registerLogIpc'
 import { registerMenuIpc } from './ipc/registerMenuIpc'
 import { registerShellIpc } from './ipc/registerShellIpc'
 import { registerTerminalIpc } from './ipc/registerTerminalIpc'
+import { registerUpdateIpc } from './ipc/registerUpdateIpc'
 import { registerWindowIpc } from './ipc/registerWindowIpc'
 import { registerWorkspaceIpc } from './ipc/registerWorkspaceIpc'
 import { registerWorkspaceStateIpc } from './ipc/registerWorkspaceStateIpc'
@@ -40,6 +42,7 @@ import { createHelpMenuActions } from './logging/helpMenuActions'
 import { LogService } from './logging/LogService'
 import { registerProcessLifecycleLogging } from './logging/processLifecycleLogging'
 import { createVersionMessageBoxOptions } from './menu'
+import { AutoUpdateService } from './update/AutoUpdateService'
 import { WindowManager } from './windowManager'
 import { WorkspaceStateService } from './workspace/WorkspaceStateService'
 import { registerWindowNavigationGuard } from './window'
@@ -74,7 +77,10 @@ let disposeLogIpc: (() => void) | undefined
 let disposeClipboardIpc: (() => void) | undefined
 let disposeShellIpc: (() => void) | undefined
 let disposeMenuIpc: (() => void) | undefined
+let disposeUpdateIpc: (() => void) | undefined
 let disposeWikiAssetProtocol: (() => void) | undefined
+let autoUpdateService: AutoUpdateService | undefined
+let isInstallingUpdate = false
 let windowManager: WindowManager | undefined
 let workspaceStateService: WorkspaceStateService | undefined
 
@@ -87,6 +93,10 @@ function disposeMainResources(): Promise<void> | undefined {
   disposeWindowIpc = undefined
   disposeMenuIpc?.()
   disposeMenuIpc = undefined
+  disposeUpdateIpc?.()
+  disposeUpdateIpc = undefined
+  autoUpdateService?.dispose()
+  autoUpdateService = undefined
   disposeTerminalIpc?.()
   disposeTerminalIpc = undefined
   disposeClipboardIpc?.()
@@ -273,6 +283,35 @@ void app.whenReady().then(async () => {
     openPath: (targetPath) => shell.openPath(targetPath)
   })
 
+  const activeUpdateService = new AutoUpdateService({
+    updater: autoUpdater,
+    isPackaged: app.isPackaged,
+    currentVersion: app.getVersion(),
+    logService,
+    prepareQuitAndInstall: async () => {
+      if (!windowManager) return true
+      isInstallingUpdate = true
+      try {
+        const approved = await windowManager.prepareAllWindowsForQuit()
+        if (!approved) {
+          isInstallingUpdate = false
+        }
+        return approved
+      } catch (error) {
+        isInstallingUpdate = false
+        throw error
+      }
+    }
+  })
+  autoUpdateService = activeUpdateService
+
+  disposeUpdateIpc = registerUpdateIpc({
+    ipcMain,
+    updateService: activeUpdateService,
+    getTargets: () => windowManager?.getMainWebContentsTargets() ?? [],
+    logService
+  })
+
   disposeMenuIpc = registerMenuIpc({
     ipcMain,
     onQuit: () => {
@@ -288,13 +327,19 @@ void app.whenReady().then(async () => {
       const options = createVersionMessageBoxOptions(environment)
       void showMessageBox(options)
     },
+    onCheckForUpdates: () => {
+      void activeUpdateService.checkForUpdates('manual')
+    },
     logService
   })
   Menu.setApplicationMenu(null)
 
   windowManager.createMainWindow()
+  void activeUpdateService.startAutoCheck(initialConfig.autoCheckUpdates)
 })
 
 app.on('window-all-closed', () => {
-  app.quit()
+  if (!isInstallingUpdate) {
+    app.quit()
+  }
 })

@@ -66,8 +66,12 @@ npm run build
    git add package.json package-lock.json CHANGELOG.md
    git commit -m "release: vX.Y.Z"
    ```
-2. 원격 저장소에 푸시합니다:
+2. annotated tag `vX.Y.Z`를 생성합니다:
    ```powershell
-   git push origin master
+   git tag -a vX.Y.Z -m "release: vX.Y.Z"
    ```
-3. 배포 버전, 커밋 해시, 릴리즈 요약을 최종 안내합니다.
+3. `master` 브랜치와 릴리즈 태그를 원격 저장소에 함께 푸시합니다:
+   ```powershell
+   git push origin master vX.Y.Z
+   ```
+4. 배포 버전, 커밋 해시, 태그(`vX.Y.Z`), 릴리즈 요약을 안내하고, 태그 푸시로 트리거되는 GitHub Actions 릴리즈 워크플로우(`.github/workflows/release.yml`)의 빌드 및 GitHub Releases 공개 업로드 결과를 확인하도록 안내합니다.
