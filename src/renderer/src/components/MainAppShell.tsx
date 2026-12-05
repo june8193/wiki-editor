@@ -24,6 +24,7 @@ import {
   type DynamicBoundsSpec
 } from '../hooks/useViewportBounds'
 import { useTerminalSession } from '../hooks/useTerminalSession'
+import { useAppUpdate } from '../hooks/useAppUpdate'
 import { useWorkspaceSearch } from '../hooks/useWorkspaceSearch'
 import { useWorkspaceTree } from '../hooks/useWorkspaceTree'
 import {
@@ -58,6 +59,7 @@ import { SettingsPanel } from './SettingsPanel'
 import { ResizableSeparator } from './ResizableSeparator'
 import { TerminalPanel } from './TerminalPanel'
 import { TitleBar, type TitleBarMenuGroup } from './TitleBar'
+import { UpdateBanner } from './UpdateBanner'
 import { WorkspaceView } from './WorkspaceView'
 import { toErrorMessage } from '@shared/errors'
 
@@ -724,6 +726,11 @@ function MainAppShellContent() {
     />
   ) : undefined
 
+  const appUpdate = useAppUpdate({
+    wikiApi,
+    onError: reportErrorBanner
+  })
+
   const runMenuCommand = useCallback((command: AppMenuCommand): void => {
     if (!isEditorShortcutDisabledRef.current) {
       menuHandlersRef.current[command]()
@@ -812,6 +819,12 @@ function MainAppShellContent() {
           { kind: 'separator', id: 'help-sep' },
           {
             kind: 'item',
+            id: 'check-for-updates',
+            label: '업데이트 확인...',
+            onSelect: appUpdate.checkForUpdates
+          },
+          {
+            kind: 'item',
             id: 'copy-bug-report',
             label: 'Copy Bug Report',
             onSelect: () => runMenuAction('copy-bug-report')
@@ -831,7 +844,7 @@ function MainAppShellContent() {
         ]
       }
     ],
-    [runMenuAction, runMenuCommand]
+    [appUpdate.checkForUpdates, runMenuAction, runMenuCommand]
   )
 
   const terminalPanelSlot = (
@@ -875,6 +888,16 @@ function MainAppShellContent() {
             title={windowTitle}
             menus={titleBarMenus}
             isMenuDisabled={isEditorShortcutDisabled}
+          />
+        }
+        topBannerSlot={
+          <UpdateBanner
+            status={appUpdate.status}
+            isDismissed={appUpdate.isDismissed}
+            isInstalling={appUpdate.isInstalling}
+            onInstall={appUpdate.installUpdate}
+            onDismiss={appUpdate.dismissBanner}
+            onRetry={appUpdate.checkForUpdates}
           />
         }
         closeGuard={closeGuard}

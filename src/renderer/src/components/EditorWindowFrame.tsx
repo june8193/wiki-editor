@@ -225,6 +225,7 @@ export interface EditorWindowFrameProps {
   isSchemaModalDismissDisabled?: boolean
   onBeforeOpenSchemaModal?: () => void
   titleBarSlot?: ReactNode
+  topBannerSlot?: ReactNode
   leftSidebarSlot?: ReactNode | ((frontmatter: WindowFrameFrontmatterContext) => ReactNode)
   terminalPanelSlot?: ReactNode
   settingsPanelSlot?: ReactNode
@@ -252,6 +253,7 @@ export function EditorWindowFrame({
   isSchemaModalDismissDisabled = false,
   onBeforeOpenSchemaModal,
   titleBarSlot,
+  topBannerSlot,
   leftSidebarSlot,
   terminalPanelSlot,
   settingsPanelSlot,
@@ -542,6 +544,7 @@ export function EditorWindowFrame({
   return (
     <div ref={shellRef} className="app-shell" data-theme={paneWorkspaceProps.theme}>
       {titleBarSlot}
+      {topBannerSlot}
       {errorMessage && (
         <div className="error-banner" role="alert">
           {errorMessage}
