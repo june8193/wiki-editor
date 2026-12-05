@@ -116,7 +116,7 @@ export function TerminalPanel({
   const containersRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const pendingOutputRef = useRef<Map<string, string[]>>(new Map())
   const lastSizeRef = useRef<Map<string, { cols: number; rows: number }>>(new Map())
-  const handledKeyEventsRef = useRef<WeakSet<KeyboardEvent>>(new WeakSet())
+  const handledKeyEventsRef = useRef<WeakMap<KeyboardEvent, boolean>>(new WeakMap())
 
   const pasteClipboardToSession = useCallback((sessionId: string): void => {
     void callbacksRef.current
@@ -135,18 +135,26 @@ export function TerminalPanel({
 
   const handleTerminalKeyEvent = useCallback(
     (sessionId: string, event: KeyboardEvent): boolean => {
-      if (handledKeyEventsRef.current.has(event)) {
-        return true
+      const cached = handledKeyEventsRef.current.get(event)
+      if (cached !== undefined) {
+        return cached
       }
-      handledKeyEventsRef.current.add(event)
+
+      const finish = (allowDefault: boolean): boolean => {
+        if (!allowDefault) {
+          event.preventDefault()
+        }
+        handledKeyEventsRef.current.set(event, allowDefault)
+        return allowDefault
+      }
 
       if (event.type !== 'keydown') {
-        return true
+        return finish(true)
       }
 
       const hasPrimaryModifier = (event.ctrlKey || event.metaKey) && !event.altKey
       if (!hasPrimaryModifier) {
-        return true
+        return finish(true)
       }
 
       const key = event.key.toLowerCase()
@@ -158,17 +166,17 @@ export function TerminalPanel({
             void callbacksRef.current.writeClipboardText(selectedText).catch(() => undefined)
           }
           instance.clearSelection()
-          return false
+          return finish(false)
         }
-        return !event.shiftKey
+        return finish(!event.shiftKey)
       }
 
       if (key === 'v') {
         pasteClipboardToSession(sessionId)
-        return false
+        return finish(false)
       }
 
-      return true
+      return finish(true)
     },
     [pasteClipboardToSession]
   )

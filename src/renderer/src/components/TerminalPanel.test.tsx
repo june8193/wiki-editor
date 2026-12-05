@@ -403,29 +403,83 @@ describe('TerminalPanel', () => {
     )
 
     const record = records.get('term-1')!
+    const instanceEl = screen.getByTestId('terminal-instance-term-1')
 
-    // 1. Ctrl+C with selection copies text and blocks SIGINT (returns false)
+    // 1. Ctrl+C with selection copies text, prevents default, and blocks SIGINT (returns false)
     record.selection = 'copied output'
-    const copyEvent = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true })
+    const copyEvent = new KeyboardEvent('keydown', {
+      key: 'c',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    })
     expect(record.emitKeyEvent?.(copyEvent)).toBe(false)
+    instanceEl.dispatchEvent(copyEvent)
+    expect(copyEvent.defaultPrevented).toBe(true)
+    expect(writeClipboardText).toHaveBeenCalledTimes(1)
     expect(writeClipboardText).toHaveBeenCalledWith('copied output')
     expect(onWriteSession).not.toHaveBeenCalled()
 
     // 2. Ctrl+C without selection passes through to xterm (returns true -> SIGINT)
     record.selection = ''
-    const sigintEvent = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true })
+    const sigintEvent = new KeyboardEvent('keydown', {
+      key: 'c',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    })
     expect(record.emitKeyEvent?.(sigintEvent)).toBe(true)
+    instanceEl.dispatchEvent(sigintEvent)
+    expect(sigintEvent.defaultPrevented).toBe(false)
 
-    // 3. Ctrl+V reads clipboard and pastes into active session
-    const pasteEvent = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, cancelable: true })
+    // 2b. Ctrl+Shift+C without selection prevents default and blocks SIGINT (returns false)
+    const shiftCopyEvent = new KeyboardEvent('keydown', {
+      key: 'C',
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true
+    })
+    expect(record.emitKeyEvent?.(shiftCopyEvent)).toBe(false)
+    instanceEl.dispatchEvent(shiftCopyEvent)
+    expect(shiftCopyEvent.defaultPrevented).toBe(true)
+
+    // 3. Ctrl+V reads clipboard, prevents default (blocking native paste), and pastes once
+    const pasteEvent = new KeyboardEvent('keydown', {
+      key: 'v',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    })
     expect(record.emitKeyEvent?.(pasteEvent)).toBe(false)
+    instanceEl.dispatchEvent(pasteEvent)
+    expect(pasteEvent.defaultPrevented).toBe(true)
     await vi.waitFor(() => {
       expect(onWriteSession).toHaveBeenCalledWith('term-1', 'echo pasted')
     })
+    expect(readClipboardText).toHaveBeenCalledTimes(1)
+    expect(onWriteSession).toHaveBeenCalledTimes(1)
+
+    // 3b. Ctrl+Shift+V prevents default and pastes once
+    readClipboardText.mockResolvedValueOnce('echo shift-pasted')
+    const shiftPasteEvent = new KeyboardEvent('keydown', {
+      key: 'V',
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true
+    })
+    expect(record.emitKeyEvent?.(shiftPasteEvent)).toBe(false)
+    instanceEl.dispatchEvent(shiftPasteEvent)
+    expect(shiftPasteEvent.defaultPrevented).toBe(true)
+    await vi.waitFor(() => {
+      expect(onWriteSession).toHaveBeenCalledWith('term-1', 'echo shift-pasted')
+    })
+    expect(readClipboardText).toHaveBeenCalledTimes(2)
+    expect(onWriteSession).toHaveBeenCalledTimes(2)
 
     // 4. Right-click on terminal container prevents default and pastes clipboard text
     readClipboardText.mockResolvedValueOnce('echo right-click')
-    const instanceEl = screen.getByTestId('terminal-instance-term-1')
     const contextMenuEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
     instanceEl.dispatchEvent(contextMenuEvent)
     expect(contextMenuEvent.defaultPrevented).toBe(true)
