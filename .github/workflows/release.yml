@@ -36,16 +36,33 @@ jobs:
       - name: Extract release notes from CHANGELOG.md
         run: node scripts/extract-release-notes.mjs "${{ github.ref_name }}" --out release-notes.md
 
-      - name: Package NSIS installer and publish to GitHub Releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --publish always
-
-      - name: Attach extracted release notes
+      - name: Ensure GitHub Release with extracted notes
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ((Test-Path "release-notes.md") -and ((Get-Item "release-notes.md").Length -gt 0)) {
-            gh release edit "${{ github.ref_name }}" --notes-file release-notes.md
+          $tag = "${{ github.ref_name }}"
+          $hasNotes = (Test-Path "release-notes.md") -and ((Get-Item "release-notes.md").Length -gt 0)
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag 2>&1 | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+          if ($exists) {
+            if ($hasNotes) {
+              gh release edit $tag --title $tag --notes-file release-notes.md
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } else {
+            if ($hasNotes) {
+              gh release create $tag --title $tag --notes-file release-notes.md
+            } else {
+              gh release create $tag --title $tag --notes ""
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: Package NSIS installer and publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always

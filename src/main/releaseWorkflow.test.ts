@@ -43,7 +43,7 @@ describe('.github/workflows/release.yml contract', () => {
     expect(jobs[0]['runs-on']).toBe('windows-latest')
   })
 
-  it('runs typecheck, test, build, changelog extraction, and electron-builder publish in order', () => {
+  it('runs typecheck, test, build, changelog extraction, pre-creates release, and publishes in order', () => {
     const workflow = parse(readFileSync(workflowPath, 'utf8')) as WorkflowDocument
     const steps = Object.values(workflow.jobs ?? {})[0]?.steps ?? []
     const runCommands = steps.map((step) => step.run ?? '').filter(Boolean)
@@ -55,18 +55,25 @@ describe('.github/workflows/release.yml contract', () => {
     const extractIndex = runCommands.findIndex((cmd) =>
       cmd.includes('scripts/extract-release-notes.mjs')
     )
+    const ensureReleaseIndex = runCommands.findIndex(
+      (cmd) => cmd.includes('gh release create') && cmd.includes('gh release edit')
+    )
     const publishIndex = runCommands.findIndex((cmd) =>
       cmd.includes('electron-builder --win --publish always')
     )
-    const notesIndex = runCommands.findIndex((cmd) => cmd.includes('gh release edit'))
 
     expect(ciIndex).toBeGreaterThanOrEqual(0)
     expect(typecheckIndex).toBeGreaterThan(ciIndex)
     expect(testIndex).toBeGreaterThan(typecheckIndex)
     expect(buildIndex).toBeGreaterThan(testIndex)
     expect(extractIndex).toBeGreaterThanOrEqual(0)
-    expect(publishIndex).toBeGreaterThan(buildIndex)
-    expect(notesIndex).toBeGreaterThan(publishIndex)
+    expect(ensureReleaseIndex).toBeGreaterThan(extractIndex)
+    expect(publishIndex).toBeGreaterThan(ensureReleaseIndex)
+
+    const ensureReleaseStep = steps.find((step) =>
+      (step.run ?? '').includes('gh release create')
+    )
+    expect(ensureReleaseStep?.env?.GH_TOKEN).toBe('${{ secrets.GITHUB_TOKEN }}')
 
     const publishStep = steps.find((step) =>
       (step.run ?? '').includes('electron-builder --win --publish always')
