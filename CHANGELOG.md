@@ -5,6 +5,11 @@
 
 ---
 
+## [1.15.1] - 2026-12-05
+
+### Fixed
+- GitHub Actions 릴리즈 워크플로우(`.github/workflows/release.yml`)에서 `electron-builder` 병렬 업로드 중 중복 GitHub Release가 생성되어 릴리즈 노트 첨부(`gh release edit`)가 실패하던 레이스 컨디션 수정
+
 ## [1.15.0] - 2026-12-05
 
 ### Added
