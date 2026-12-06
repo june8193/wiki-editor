@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Git 저장소에서 미추적(Untracked) 파일이 **폴더 트리**에 `--git-status-added`(초록) 이름과 우측 끝 `U` 배지로 표시된다.
 - [ ] 하위에 미추적 파일이 1개 이상 있는 모든 상위 폴더가 `--git-status-added`(초록) 이름과 우측 끝 초록 점(`•`)으로 표시된다.

@@ -6,7 +6,7 @@
 
 **Blocked by:** 01-untracked-folder-tree-indicators
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `GitService.status`가 `--ignored=matching`을 사용해 `.gitignore`로 무시된 파일과 폴더(`! <path>`)를 `GitStatus.ignored`로 반환하며, 대규모 무시 폴더는 디렉토리 단위로 수집된다.
 - [ ] `GitStatus.ignored` 항목은 `getGitChangedCount`, **액티비티 바** 변경 파일 수 배지, **Changes 섹션** 목록 및 Discard/Stash 대상에 포함되지 않는다.
