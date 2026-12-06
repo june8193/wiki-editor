@@ -840,6 +840,16 @@ body.is-resizing-sidebar .pane-workspace {
   white-space: nowrap;
 }
 
+.tree-row.is-git-ignored:not(.is-active-file) {
+  color: var(--text-secondary);
+  opacity: 0.52;
+}
+
+.tree-row.is-git-ignored.is-active-file {
+  color: var(--accent-color);
+  opacity: 0.78;
+}
+
 .tree-row.is-git-untracked:not(.is-active-file) .tree-label,
 .tree-row.is-git-contains-untracked .tree-label {
   color: var(--git-status-added);

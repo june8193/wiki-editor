@@ -4,12 +4,14 @@ import { createFolderTreeGitDecorationResolver } from './folderTreeGitDecoration
 
 function makeRepoStatus(
   repoRoot: string,
-  untrackedPaths: string[]
+  untrackedPaths: string[],
+  ignoredPaths: string[] = []
 ): GitStatus {
   return {
     ...createEmptyGitStatus(true, repoRoot),
     branch: 'main',
-    untracked: untrackedPaths.map((path) => ({ path, status: '?' as const }))
+    untracked: untrackedPaths.map((path) => ({ path, status: '?' as const })),
+    ignored: ignoredPaths
   }
 }
 
@@ -55,5 +57,38 @@ describe('createFolderTreeGitDecorationResolver', () => {
     expect(resolver.getDecoration('C:\\Repo\\Sub', 'directory')).toBeNull()
     expect(resolver.getDecoration('C:\\Repo\\outside\\ignored-by-scope.md', 'file')).toBeNull()
     expect(resolver.getDecoration('C:\\Repo\\outside', 'directory')).toBeNull()
+  })
+
+  it('marks ignored files, ignored directories, and all descendants inside ignored directories as ignored', () => {
+    const status = makeRepoStatus(
+      'C:\\Repo',
+      ['sub/docs/new.md'],
+      ['sub/secret.log', 'sub/node_modules/', 'sub/한글 무시 폴더/', 'outside/ignored.txt']
+    )
+    const resolver = createFolderTreeGitDecorationResolver(status, 'c:/repo/SUB')
+
+    expect(resolver.getDecoration('C:\\Repo\\Sub\\secret.log', 'file')).toBe('ignored')
+    expect(resolver.getDecoration('c:/repo/sub/node_modules', 'directory')).toBe('ignored')
+    expect(resolver.getDecoration('c:/repo/sub/node_modules/pkg', 'directory')).toBe('ignored')
+    expect(resolver.getDecoration('c:/repo/sub/node_modules/pkg/index.js', 'file')).toBe('ignored')
+    expect(resolver.getDecoration('c:/repo/sub/한글 무시 폴더', 'directory')).toBe('ignored')
+    expect(resolver.getDecoration('c:/repo/sub/한글 무시 폴더/deep/file.md', 'file')).toBe('ignored')
+    expect(resolver.getDecoration('c:/repo/sub/docs', 'directory')).toBe('contains-untracked')
+    expect(resolver.getDecoration('c:/repo/sub/docs/new.md', 'file')).toBe('untracked')
+    expect(resolver.getDecoration('c:/repo/sub/clean.md', 'file')).toBeNull()
+  })
+
+  it('gives ignored priority over untracked/contains-untracked', () => {
+    const status = makeRepoStatus(
+      '/repo',
+      ['dist/bundle.js'],
+      ['dist/', 'conflict.log']
+    )
+    status.untracked.push({ path: 'conflict.log', status: '?' })
+    const resolver = createFolderTreeGitDecorationResolver(status, '/repo')
+
+    expect(resolver.getDecoration('/repo/dist', 'directory')).toBe('ignored')
+    expect(resolver.getDecoration('/repo/dist/bundle.js', 'file')).toBe('ignored')
+    expect(resolver.getDecoration('/repo/conflict.log', 'file')).toBe('ignored')
   })
 })

@@ -22,6 +22,7 @@ export interface GitStatus {
   staged: GitChangedFile[]
   unstaged: GitChangedFile[]
   untracked: GitChangedFile[]
+  ignored?: string[]
 }
 
 export interface GitBranchInfo {
@@ -205,7 +206,8 @@ export function createEmptyGitStatus(isRepo = false, repoRoot: string | null = n
     hasConflicts: false,
     staged: [],
     unstaged: [],
-    untracked: []
+    untracked: [],
+    ignored: []
   }
 }
 

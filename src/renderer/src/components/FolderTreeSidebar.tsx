@@ -98,8 +98,8 @@ function treeIndentStyle(depth: number): CSSProperties {
 
 interface FolderTreeGitDecorationMeta {
   rowClassName: string
-  indicatorClassName: string
-  symbol: string
+  indicatorClassName?: string
+  symbol?: string
   description: string
 }
 
@@ -107,6 +107,10 @@ const FOLDER_TREE_GIT_DECORATION_META: Record<
   Exclude<FolderTreeGitDecoration, null>,
   FolderTreeGitDecorationMeta
 > = {
+  ignored: {
+    rowClassName: 'is-git-ignored',
+    description: 'Git: 무시된 항목 (Ignored)'
+  },
   untracked: {
     rowClassName: 'is-git-untracked',
     indicatorClassName: 'tree-git-indicator--untracked',
@@ -438,7 +442,7 @@ export function FolderTreeSidebar({
             ) : (
               <>
                 <span className="tree-label">{entry.name}</span>
-                {gitMeta && (
+                {gitMeta?.symbol && gitMeta.indicatorClassName && (
                   <span
                     className={`tree-git-indicator ${gitMeta.indicatorClassName}`}
                     aria-hidden="true"

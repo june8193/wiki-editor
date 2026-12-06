@@ -1,6 +1,7 @@
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { getGitChangedCount } from '@shared/git'
 import { formatGitError, parsePorcelainV2Z } from './GitService'
 import { withGitTestSandbox } from './gitTestSandbox'
 
@@ -22,7 +23,8 @@ describe('GitService integration (status, init, stage, unstage, commit, branches
       hasConflicts: false,
       staged: [],
       unstaged: [],
-      untracked: []
+      untracked: [],
+      ignored: []
     })
 
     await expect(service.commit(nonGitDir, 'Initial')).rejects.toThrow(/Git 저장소가 아닙니다/)
@@ -168,6 +170,49 @@ describe('GitService integration (status, init, stage, unstage, commit, branches
     await writeFile(join(repoDir, 'shared.md'), '# Uncommitted Dirty\n', 'utf8')
     await expect(service.checkout(repoDir, 'main')).rejects.toThrow(/로컬 변경 사항/)
   }), 60_000)
+
+  it('collects ignored files and directory-level ignored folders via --ignored=matching without affecting changed count or discard', () =>
+    withGitTestSandbox(async (sandbox) => {
+      const { service, repoDir } = sandbox
+      await service.init(repoDir)
+
+      await writeFile(
+        join(repoDir, '.gitignore'),
+        '*.log\nnode_modules/\n한글 무시 폴더/\nignored note.md\n',
+        'utf8'
+      )
+      await writeFile(join(repoDir, 'kept.md'), '# Kept\n', 'utf8')
+      await service.stageAll(repoDir)
+      await service.commit(repoDir, 'init gitignore')
+
+      await mkdir(join(repoDir, 'node_modules', 'pkg', 'sub'), { recursive: true })
+      await writeFile(join(repoDir, 'node_modules', 'pkg', 'index.js'), 'export {}\n', 'utf8')
+      await writeFile(join(repoDir, 'node_modules', 'pkg', 'sub', 'deep.js'), 'export {}\n', 'utf8')
+      await mkdir(join(repoDir, '한글 무시 폴더'), { recursive: true })
+      await writeFile(join(repoDir, '한글 무시 폴더', 'secret.md'), '# Secret\n', 'utf8')
+      await writeFile(join(repoDir, 'app.log'), 'log\n', 'utf8')
+      await writeFile(join(repoDir, 'ignored note.md'), '# Ignored\n', 'utf8')
+
+      await mkdir(join(repoDir, 'sub'), { recursive: true })
+      await writeFile(join(repoDir, 'sub', 'new.md'), '# New\n', 'utf8')
+
+      const st = await service.status(repoDir)
+      expect(st.ignored).toEqual(
+        expect.arrayContaining(['app.log', 'ignored note.md', 'node_modules/', '한글 무시 폴더/'])
+      )
+      expect(st.ignored).not.toContain('node_modules/pkg/index.js')
+      expect(st.untracked).toEqual([{ path: 'sub/new.md', status: '?' }])
+      expect(getGitChangedCount(st)).toBe(1)
+
+      const subStatus = await service.status(join(repoDir, 'sub'))
+      expect(subStatus.ignored).toEqual(st.ignored)
+
+      await service.discardAll(repoDir)
+      expect((await stat(join(repoDir, 'app.log'))).isFile()).toBe(true)
+      expect((await stat(join(repoDir, 'node_modules', 'pkg', 'index.js'))).isFile()).toBe(true)
+      expect((await stat(join(repoDir, 'ignored note.md'))).isFile()).toBe(true)
+      expect((await stat(join(repoDir, '한글 무시 폴더', 'secret.md'))).isFile()).toBe(true)
+    }), 60_000)
 })
 
 describe('GitService helpers (unit)', () => {
@@ -179,6 +224,7 @@ describe('GitService helpers (unit)', () => {
       '# branch.ab +2 -1',
       'u UU N... 100644 100644 100644 100644 h1 h2 h3 conflict.md',
       '! ignored.tmp',
+      '! dist/',
       ''
     ].join('\0')
 
@@ -192,6 +238,7 @@ describe('GitService helpers (unit)', () => {
     expect(parsed.staged).toEqual([])
     expect(parsed.unstaged).toContainEqual({ path: 'conflict.md', status: 'U' })
     expect(parsed.untracked).toEqual([])
+    expect(parsed.ignored).toEqual(['ignored.tmp', 'dist/'])
   })
 
   it('maps ENOENT, timeouts, authentication failures, conflicts, and network failures cleanly', () => {

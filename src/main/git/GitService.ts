@@ -1122,7 +1122,8 @@ export class GitService {
         '--porcelain=v2',
         '--branch',
         '-z',
-        '--untracked-files=all'
+        '--untracked-files=all',
+        '--ignored=matching'
       ])
       return parsePorcelainV2Z(raw, repoRoot)
     } catch (error) {

@@ -199,4 +199,94 @@ describe('FolderTreeSidebar Git Untracked indicators', () => {
     expect(todoItem.querySelector('.tree-row')).not.toHaveClass('is-git-untracked')
     expect(todoItem.querySelector('.tree-git-indicator')).toBeNull()
   })
+
+  it('dims ignored files, ignored folders, and expanded descendants, keeps active-file readability, excludes ignored from Git badge, and refreshes after .gitignore save', async () => {
+    const user = userEvent.setup()
+    let untrackedPaths: string[] = ['temp.log']
+    let ignoredPaths: string[] = ['secret.log', 'node_modules/']
+
+    const getWikiStatus = (): GitStatus => ({
+      ...createEmptyGitStatus(true, 'C:/wiki'),
+      branch: 'main',
+      untracked: untrackedPaths.map((path) => ({ path, status: '?' as const })),
+      ignored: ignoredPaths
+    })
+
+    const { api } = createInMemoryWikiApi(
+      {
+        autoSave: false,
+        recentWorkspaces: ['C:/wiki']
+      },
+      {
+        workspaces: {
+          'C:/wiki': {
+            '.gitignore': 'secret.log\nnode_modules/\n',
+            'secret.log': 'secret',
+            'temp.log': 'temp',
+            'node_modules/pkg/index.js': 'export {}'
+          }
+        },
+        git: {
+          status: vi.fn(async () => getWikiStatus())
+        }
+      }
+    )
+    window.wikiApi = api
+
+    render(<App />)
+
+    const explorer = await screen.findByLabelText('워크스페이스 탐색기')
+
+    // Activity Bar Git badge counts only untracked (1), excluding ignored (2)
+    const gitButton = screen.getByRole('button', { name: /Git/ })
+    expect(within(gitButton).getByText('1')).toBeInTheDocument()
+
+    // Ignored file has is-git-ignored, tooltip, aria-description, and no U/dot badge
+    const secretItem = await within(explorer).findByRole('treeitem', { name: 'secret.log' })
+    const secretRow = secretItem.querySelector('.tree-row')!
+    expect(secretRow).toHaveClass('is-git-ignored')
+    expect(secretRow).toHaveAttribute('title', expect.stringContaining('Ignored'))
+    expect(secretItem).toHaveAttribute('aria-description', expect.stringContaining('Ignored'))
+    expect(secretItem.querySelector('.tree-git-indicator')).toBeNull()
+
+    // Clicking ignored file makes it active while preserving is-git-ignored
+    await user.click(within(secretItem).getByText('secret.log'))
+    expect(secretRow).toHaveClass('is-active-file')
+    expect(secretRow).toHaveClass('is-git-ignored')
+
+    // Expanding ignored folder dims all descendants
+    const nodeModulesItem = within(explorer).getByRole('treeitem', { name: 'node_modules' })
+    expect(nodeModulesItem.querySelector('.tree-row')).toHaveClass('is-git-ignored')
+    await user.click(within(nodeModulesItem).getByText('node_modules'))
+
+    const pkgItem = await within(explorer).findByRole('treeitem', { name: 'pkg' })
+    expect(pkgItem.querySelector('.tree-row')).toHaveClass('is-git-ignored')
+    await user.click(within(pkgItem).getByText('pkg'))
+
+    const indexItem = await within(explorer).findByRole('treeitem', { name: 'index.js' })
+    expect(indexItem.querySelector('.tree-row')).toHaveClass('is-git-ignored')
+    expect(indexItem.querySelector('.tree-git-indicator')).toBeNull()
+
+    // temp.log starts as untracked, then becomes ignored after editing & saving .gitignore
+    const tempItem = within(explorer).getByRole('treeitem', { name: 'temp.log' })
+    expect(tempItem.querySelector('.tree-row')).toHaveClass('is-git-untracked')
+
+    const gitignoreItem = within(explorer).getByRole('treeitem', { name: '.gitignore' })
+    await user.click(within(gitignoreItem).getByText('.gitignore'))
+
+    untrackedPaths = []
+    ignoredPaths = ['secret.log', 'temp.log', 'node_modules/']
+
+    const editorTextbox = await screen.findByRole('textbox')
+    await user.click(editorTextbox)
+    await user.keyboard('{End}{Enter}*.log')
+    await user.click(screen.getByRole('button', { name: '저장' }))
+
+    await waitFor(() => {
+      expect(tempItem.querySelector('.tree-row')).toHaveClass('is-git-ignored')
+    })
+    expect(tempItem.querySelector('.tree-row')).not.toHaveClass('is-git-untracked')
+    expect(tempItem.querySelector('.tree-git-indicator')).toBeNull()
+    expect(within(gitButton).queryByText('1')).toBeNull()
+  })
 })

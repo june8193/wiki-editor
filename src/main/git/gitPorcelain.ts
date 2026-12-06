@@ -94,6 +94,11 @@ export function parsePorcelainV2Z(raw: string, repoRoot: string): GitStatus {
 
     if (token.startsWith('? ')) {
       status.untracked.push({ path: token.slice(2), status: '?' })
+      continue
+    }
+
+    if (token.startsWith('! ')) {
+      ;(status.ignored ??= []).push(token.slice(2))
     }
   }
 
