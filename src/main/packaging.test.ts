@@ -48,16 +48,15 @@ describe('package.json Electron packaging configuration', () => {
     expect(manifest.scripts?.['build:win']).toBe('npm run build && electron-builder --win')
   })
 
-  it('configures Windows NSIS installer wizard, shortcuts, artifact name, and GitHub publish', () => {
+  it('configures Windows NSIS one-click installer, shortcuts, artifact name, and GitHub publish', () => {
     expect(manifest.build?.npmRebuild).toBe(false)
     expect(manifest.build?.files).toEqual(['out/**/*', 'build/icon.png'])
     expect(manifest.build?.asarUnpack).toContain('node_modules/node-pty/**/*')
     expect(manifest.build?.win?.target).toBe('nsis')
     expect(manifest.build?.win?.icon).toBe('build/icon.ico')
     expect(manifest.build?.nsis).toEqual({
-      oneClick: false,
+      oneClick: true,
       perMachine: false,
-      allowToChangeInstallationDirectory: true,
       createDesktopShortcut: true,
       createStartMenuShortcut: true,
       shortcutName: 'Wiki Editor',

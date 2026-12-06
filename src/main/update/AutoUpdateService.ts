@@ -190,7 +190,7 @@ export class AutoUpdateService {
       if (!approved || this.disposed) {
         return false
       }
-      this.updater.quitAndInstall()
+      this.updater.quitAndInstall(true, true)
       return true
     })()
 

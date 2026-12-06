@@ -152,5 +152,6 @@ describe('AutoUpdateService', () => {
     prepareQuitAndInstall.mockResolvedValueOnce(true)
     expect(await service.quitAndInstall()).toBe(true)
     expect(updater.quitAndInstall).toHaveBeenCalledTimes(1)
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true)
   })
 })
