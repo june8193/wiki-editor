@@ -5,6 +5,11 @@
 
 ---
 
+## [1.16.1] - 2026-12-06
+
+### Changed
+- Windows NSIS 설치 및 자동 업데이트를 원클릭 무음 설치·자동 재실행 방식으로 전환: `package.json`의 NSIS 설정을 `oneClick: true`로 변경하고(`allowToChangeInstallationDirectory` 제거), `AutoUpdateService.quitAndInstall`이 `quitAndInstall(true, true)`를 호출해 설치 마법사 없이 조용히 업데이트 후 앱을 자동 재실행하도록 개선 및 사용자 매뉴얼(`docs/manual.md`) 갱신
+
 ## [1.16.0] - 2026-12-06
 
 ### Added
