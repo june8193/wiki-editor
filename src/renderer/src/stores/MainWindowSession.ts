@@ -111,9 +111,18 @@ export class MainWindowSession {
         })
         void this.git.actions.refreshStatus()
       },
-      onFileCreated: syncClient.openCreatedFile,
-      onEntryRenamed: syncClient.syncRenamedPath,
-      onEntryDeleted: syncClient.syncDeletedPath
+      onFileCreated: (created) => {
+        syncClient.openCreatedFile(created)
+        void this.git.actions.refreshStatus()
+      },
+      onEntryRenamed: (oldPath, renamed) => {
+        syncClient.syncRenamedPath(oldPath, renamed)
+        void this.git.actions.refreshStatus()
+      },
+      onEntryDeleted: (deletedPath) => {
+        syncClient.syncDeletedPath(deletedPath)
+        void this.git.actions.refreshStatus()
+      }
     })
 
     this.git = new GitSession({

@@ -10,6 +10,7 @@ import {
   useRef,
   useState
 } from 'react'
+import type { GitStatus } from '@shared/git'
 import {
   getWorkspacePathKey,
   isSameWorkspacePath,
@@ -22,6 +23,10 @@ import {
   collectVisibleTreeEntries,
   resolveSelectedTreeEntries
 } from '../utils/folderTree'
+import {
+  createFolderTreeGitDecorationResolver,
+  type FolderTreeGitDecoration
+} from '../utils/folderTreeGitDecoration'
 import { useDismissable } from '../hooks/useDismissable'
 import { useFolderTreeDnd } from '../hooks/useFolderTreeDnd'
 import type { WorkspaceTreeState } from '../hooks/useWorkspaceTree'
@@ -91,12 +96,38 @@ function treeIndentStyle(depth: number): CSSProperties {
   return { paddingLeft: `${12 + depth * 14}px` }
 }
 
+interface FolderTreeGitDecorationMeta {
+  rowClassName: string
+  indicatorClassName: string
+  symbol: string
+  description: string
+}
+
+const FOLDER_TREE_GIT_DECORATION_META: Record<
+  Exclude<FolderTreeGitDecoration, null>,
+  FolderTreeGitDecorationMeta
+> = {
+  untracked: {
+    rowClassName: 'is-git-untracked',
+    indicatorClassName: 'tree-git-indicator--untracked',
+    symbol: 'U',
+    description: 'Git: 추적되지 않은 파일 (Untracked)'
+  },
+  'contains-untracked': {
+    rowClassName: 'is-git-contains-untracked',
+    indicatorClassName: 'tree-git-indicator--contains-untracked',
+    symbol: '•',
+    description: 'Git: 추적되지 않은 파일 포함 (Untracked)'
+  }
+}
+
 export type EntryPathCopyMode = 'relative' | 'absolute'
 
 interface FolderTreeSidebarProps {
   workspace: WorkspaceSummary | null
   tree: WorkspaceTreeState
   activeFilePath: string | null
+  gitStatus?: GitStatus | null
   onSelectPath: (path: string | null) => void
   onToggleSelectPath: (path: string) => void
   onSelectPathRange: (targetPath: string, visibleEntries: readonly WorkspaceEntry[]) => void
@@ -118,6 +149,7 @@ export function FolderTreeSidebar({
   workspace,
   tree,
   activeFilePath,
+  gitStatus = null,
   onSelectPath,
   onToggleSelectPath,
   onSelectPathRange,
@@ -163,6 +195,11 @@ export function FolderTreeSidebar({
   const visibleEntries = useMemo(
     () => collectVisibleTreeEntries(tree.rootEntries, tree),
     [tree]
+  )
+
+  const gitDecorationResolver = useMemo(
+    () => createFolderTreeGitDecorationResolver(gitStatus, workspace?.rootPath),
+    [gitStatus, workspace?.rootPath]
   )
 
   const entryByKey = useMemo(() => buildTreeEntryMap(tree), [tree])
@@ -340,12 +377,17 @@ export function FolderTreeSidebar({
         isSameWorkspacePath(dropTargetDirPath, entry.path)
       const childEntries = tree.childrenByDir[entry.path] ?? []
       const showCreateInside = inlineCreate?.parentDirPath === entry.path
+      const gitDecoration = gitDecorationResolver.getDecoration(entry.path, entry.kind)
+      const gitMeta = gitDecoration ? FOLDER_TREE_GIT_DECORATION_META[gitDecoration] : null
+      const gitDecorationDescription = gitMeta?.description
+      const gitDecorationClass = gitMeta ? ` ${gitMeta.rowClassName}` : ''
 
       return (
         <li
           key={entry.path}
           role="treeitem"
           aria-label={entry.name}
+          aria-description={gitDecorationDescription}
           aria-expanded={isDir ? isExpanded : undefined}
           aria-selected={isSelected}
           tabIndex={0}
@@ -359,8 +401,9 @@ export function FolderTreeSidebar({
           onContextMenu={(event) => handleRowContextMenu(event, entry)}
         >
           <div
-            className={`tree-row${isSelected ? ' is-selected' : ''}${isActiveFile ? ' is-active-file' : ''}${isDropTarget ? ' is-drop-target' : ''}`}
+            className={`tree-row${isSelected ? ' is-selected' : ''}${isActiveFile ? ' is-active-file' : ''}${isDropTarget ? ' is-drop-target' : ''}${gitDecorationClass}`}
             data-drop-target={isDropTarget ? 'true' : undefined}
+            title={gitDecorationDescription}
             style={treeIndentStyle(depth)}
             onClick={(event) => {
               event.stopPropagation()
@@ -393,7 +436,17 @@ export function FolderTreeSidebar({
                 onCancel={() => setRenamingEntry(null)}
               />
             ) : (
-              <span className="tree-label">{entry.name}</span>
+              <>
+                <span className="tree-label">{entry.name}</span>
+                {gitMeta && (
+                  <span
+                    className={`tree-git-indicator ${gitMeta.indicatorClassName}`}
+                    aria-hidden="true"
+                  >
+                    {gitMeta.symbol}
+                  </span>
+                )}
+              </>
             )}
           </div>
 

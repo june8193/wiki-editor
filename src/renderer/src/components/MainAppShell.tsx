@@ -393,10 +393,9 @@ function MainAppShellContent() {
   const terminalActionsRef = useRef(terminal.actions)
   terminalActionsRef.current = terminal.actions
 
-  const activeGitIsRepo =
-    git.panelState.workspaceRootPath === activeWorkspaceRoot
-      ? (git.panelState.status?.isRepo ?? null)
-      : null
+  const activeGitStatus =
+    git.panelState.workspaceRootPath === activeWorkspaceRoot ? git.panelState.status : null
+  const activeGitIsRepo = activeGitStatus?.isRepo ?? null
 
   const compare = useCompareSession({
     workspaceRootPath: activeWorkspaceRoot,
@@ -637,6 +636,7 @@ function MainAppShellContent() {
                 workspace={workspace}
                 tree={treeState}
                 activeFilePath={editor.activeFilePath}
+                gitStatus={activeGitStatus}
                 onSelectPath={setSelectedTreePath}
                 onToggleSelectPath={toggleSelectTreePath}
                 onSelectPathRange={selectTreePathRange}
