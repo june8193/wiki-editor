@@ -5,6 +5,11 @@
 
 ---
 
+## [1.16.0] - 2026-12-06
+
+### Added
+- 탐색기 폴더 트리 Git 미추적(Untracked)·무시(Ignored) 항목 시각 구분 기능 추가: `GitService` 상태 조회(`--ignored=matching`) 및 Porcelain v2 파서 확장을 통해 `.gitignore`로 무시된 파일·폴더와 그 하위 항목 전체를 흐리게(muted + 낮은 opacity, 활성 파일은 강조색·상향된 opacity로 가독성 유지) 표시하고, 미추적 파일은 초록색 이름과 우측 `U` 배지, 미추적 파일을 포함한 상위 폴더는 초록색 이름과 우측 초록 점(`•`)으로 표시하며 `GitSession` 상태 변경 시 실시간 동기화·저장소 하위 디렉토리 워크스페이스·라이트/다크 테마·툴팁/접근성 지원 (`ignored` 항목은 변경 파일 수 배지 및 Changes 섹션 대상에서 제외) ([상세 스펙](.backlog/done/folder-tree-git-indicators/spec.md), [티켓 01](.backlog/done/folder-tree-git-indicators/issues/01-untracked-folder-tree-indicators.md), [티켓 02](.backlog/done/folder-tree-git-indicators/issues/02-ignored-status-and-folder-tree-dimming.md))
+
 ## [1.15.1] - 2026-12-05
 
 ### Fixed
