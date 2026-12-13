@@ -1060,7 +1060,7 @@ describe('Multi-window Git Stash integration (<App />)', () => {
     expect(within(primaryPane).getByText('Stashed untracked line')).toBeInTheDocument()
     expect(within(primaryPane).getByRole('button', { name: '파일 열기' })).toBeDisabled()
 
-    await user.click(within(primaryPane).getByRole('button', { name: '인라인' }))
+    await user.click(within(primaryPane).getByRole('button', { name: '원문 인라인' }))
     expect(within(primaryPane).getByTestId('diff-inline')).toBeInTheDocument()
 
     // 5. Click wiki/notes.md inside stash@{0} detail -> replaces active Diff tab in primaryPane, enables 파일 열기

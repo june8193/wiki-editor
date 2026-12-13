@@ -73,6 +73,7 @@ const CHANNEL_METADATA_EXTRACTORS: Record<string, (args: unknown[]) => Record<st
     textLength: typeof text === 'string' ? text.length : 0
   }),
   [GIT_IPC_CHANNELS.diff]: (args) => extractGitDiffMetadata(args),
+  [GIT_IPC_CHANNELS.diffContents]: (args) => extractGitDiffMetadata(args),
   [DIAGRAM_IPC_CHANNELS.copyText]: ([text]) => ({
     textLength: typeof text === 'string' ? text.length : 0
   }),

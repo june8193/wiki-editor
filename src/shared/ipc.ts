@@ -26,6 +26,7 @@ import type {
   GitCompareRefList,
   GitCompareSummary,
   GitCompareSummaryRequest,
+  GitDiffDocumentContents,
   GitDiffRequest,
   GitFileDiff,
   GitLogOptions,
@@ -145,6 +146,7 @@ export const GIT_IPC_CHANNELS = {
   log: 'git:log',
   commitDetail: 'git:commit-detail',
   diff: 'git:diff',
+  diffContents: 'git:diff-contents',
   readBlobSnapshot: 'git:read-blob-snapshot',
   compareRefs: 'git:compare-refs',
   compareSummary: 'git:compare-summary',
@@ -316,6 +318,7 @@ export interface WikiGitApi {
   log(workspacePath: string, options?: GitLogOptions): Promise<GitLogResult>
   commitDetail(workspacePath: string, commitHash: string): Promise<GitCommitDetail>
   diff(workspacePath: string, request: GitDiffRequest): Promise<GitFileDiff>
+  diffContents(workspacePath: string, request: GitDiffRequest): Promise<GitDiffDocumentContents>
   readBlobSnapshot(
     workspacePath: string,
     request: GitBlobSnapshotRequest

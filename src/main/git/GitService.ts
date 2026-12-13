@@ -12,6 +12,7 @@ import {
   type GitCompareRefList,
   type GitCompareSummary,
   type GitCompareSummaryRequest,
+  type GitDiffDocumentContents,
   type GitDiffRequest,
   type GitFileDiff,
   type GitLogOptions,
@@ -57,7 +58,7 @@ import {
   parseWorktreeListPorcelain,
   resolveDefaultBaseRef
 } from './gitCompare'
-import { computeGitDiff, validateGitDiffTarget } from './gitDiff'
+import { computeGitDiff, computeGitDiffContents, validateGitDiffTarget } from './gitDiff'
 import { readGitBlobSnapshot, validateBlobSnapshotRequest } from './gitBlobSnapshot'
 import { grepGitSymbols, validateSymbolQueryScope } from './gitSymbolSearch'
 import { parseForEachRefOutput, parseGitLogOutput } from './gitLog'
@@ -609,6 +610,22 @@ export class GitService {
   }
 
   async diff(workspacePath: string, request: GitDiffRequest): Promise<GitFileDiff> {
+    return this.executeDiffOperation('diff', workspacePath, request, computeGitDiff)
+  }
+
+  async diffContents(
+    workspacePath: string,
+    request: GitDiffRequest
+  ): Promise<GitDiffDocumentContents> {
+    return this.executeDiffOperation('diffContents', workspacePath, request, computeGitDiffContents)
+  }
+
+  private async executeDiffOperation<T>(
+    operationName: 'diff' | 'diffContents',
+    workspacePath: string,
+    request: GitDiffRequest,
+    compute: (options: Parameters<typeof computeGitDiff>[0]) => Promise<T>
+  ): Promise<T> {
     const target = validateGitDiffTarget(request)
     const { repoRoot, workspaceRealRoot } = await this.requireRepoContext(workspacePath)
     const rawPaths = request.origPath ? [request.path, request.origPath] : [request.path]
@@ -630,7 +647,7 @@ export class GitService {
       const effectiveTarget = needsMergeBaseCheck
         ? { ...target, mergeBaseHash: resolvedMergeBase }
         : target
-      return await computeGitDiff({
+      return await compute({
         repoRoot,
         workspaceRealRoot,
         target: effectiveTarget,
@@ -646,9 +663,12 @@ export class GitService {
       })
     } catch (error) {
       if (target.kind === 'branch-compare' && !(await this.hasHeadCommit(repoRoot))) {
-        throw await this.formatAndLogGitError('diff', new Error(UNBORN_COMPARE_ERROR_MESSAGE))
+        throw await this.formatAndLogGitError(
+          operationName,
+          new Error(UNBORN_COMPARE_ERROR_MESSAGE)
+        )
       }
-      throw await this.formatAndLogGitError('diff', error)
+      throw await this.formatAndLogGitError(operationName, error)
     }
   }
 

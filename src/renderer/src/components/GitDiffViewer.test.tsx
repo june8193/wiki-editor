@@ -69,13 +69,14 @@ describe('GitDiffViewer', () => {
 
     expect(screen.getByText('docs/guide.md')).toBeTruthy()
     expect(screen.getByText('Staged')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '좌우 비교' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: '인라인' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '원문 좌우' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '원문 인라인' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '렌더링 비교' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByTestId('diff-side-by-side')).toBeTruthy()
     expect(screen.getByText(matchDiffLineText('old line'))).toBeTruthy()
     expect(screen.getByText(matchDiffLineText('new line'))).toBeTruthy()
 
-    await user.click(screen.getByRole('button', { name: '인라인' }))
+    await user.click(screen.getByRole('button', { name: '원문 인라인' }))
     expect(onChangeViewMode).toHaveBeenCalledWith('inline')
 
     const openBtn = screen.getByRole('button', { name: '파일 열기' })
@@ -1217,5 +1218,502 @@ describe('GitDiffViewer', () => {
     fireEvent.keyDown(findInput, { key: 'Escape' })
     expect(screen.queryByLabelText('문서 내 검색어 입력')).toBeNull()
     expect(container.querySelectorAll('.viewer-search-match').length).toBe(0)
+  })
+
+  it('renders markdown side-by-side preview in rendered mode, keeps non-markdown toggle, and handles loading/error/binary/truncated/new/deleted states and splitter', async () => {
+    const user = userEvent.setup()
+    const onChangeViewMode = vi.fn()
+    const onChangeSplitRatio = vi.fn()
+
+    // 1. Non-markdown keeps [좌우 비교 | 인라인]
+    const { rerender } = render(
+      <GitDiffViewer
+        request={{ kind: 'unstaged', path: 'src/app.ts', status: 'M' }}
+        viewMode="side-by-side"
+        state={{ status: 'loaded', diff: makeDiff({ path: 'src/app.ts' }) }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByRole('button', { name: '좌우 비교' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '인라인' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '렌더링 비교' })).toBeNull()
+
+    // 2. Markdown shows [원문 좌우 | 원문 인라인 | 렌더링 비교]
+    const mdRequest: GitDiffRequest = { kind: 'staged', path: 'docs/guide.md', status: 'M' }
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="side-by-side"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: '렌더링 비교' }))
+    expect(onChangeViewMode).toHaveBeenCalledWith('rendered')
+
+    // 3. Loading state
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{ status: 'loading' }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText('Diff 불러오는 중...')).toBeTruthy()
+
+    // 4. Error state
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{ status: 'error', errorMessage: '본문 로드 실패' }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByRole('alert').textContent).toContain('본문 로드 실패')
+
+    // 5. Binary state
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: null,
+            newContent: null,
+            oldLabel: 'HEAD',
+            newLabel: 'Staged',
+            isBinary: true,
+            isTruncated: false
+          }
+        }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText('바이너리 파일은 Diff 미리보기를 지원하지 않습니다.')).toBeTruthy()
+
+    // 6. Loaded & truncated state with markdown content & splitter
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: '# 이전 제목\n옛 문단',
+            newContent: '# 새 제목\n새 문단',
+            oldLabel: 'HEAD',
+            newLabel: 'Staged',
+            isBinary: false,
+            isTruncated: true
+          }
+        }}
+        splitRatio={0.65}
+        onChangeSplitRatio={onChangeSplitRatio}
+        onChangeViewMode={onChangeViewMode}
+        theme="dark"
+        documentPath="c:/wiki/docs/guide.md"
+      />
+    )
+    expect(screen.getByRole('status').textContent).toContain('1MB')
+    expect(screen.getByTestId('diff-rendered')).toBeTruthy()
+    expect(screen.getByText('HEAD')).toBeTruthy()
+    expect(screen.getAllByText('Staged').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('이전 제목')).toBeTruthy()
+    expect(screen.getByText('새 제목')).toBeTruthy()
+
+    const renderedResizer = screen.getByRole('separator', { name: '렌더링 비교 좌우 비율 조절' })
+    fireEvent.doubleClick(renderedResizer)
+    expect(onChangeSplitRatio).toHaveBeenCalledWith(0.5)
+
+    // 7. New file (oldContent: null) & Deleted file (newContent: null)
+    rerender(
+      <GitDiffViewer
+        request={{ kind: 'unstaged', path: 'docs/new.md', status: '?' }}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff({ path: 'docs/new.md', status: '?' }) }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: null,
+            newContent: '# 새 문서',
+            oldLabel: '없음',
+            newLabel: 'Working Tree',
+            isBinary: false,
+            isTruncated: false
+          }
+        }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText(/이전 버전이 없습니다/)).toBeTruthy()
+    expect(screen.getByText('새 문서')).toBeTruthy()
+
+    rerender(
+      <GitDiffViewer
+        request={{ kind: 'staged', path: 'docs/del.md', status: 'D' }}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff({ path: 'docs/del.md', status: 'D' }) }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: '# 삭제될 문서',
+            newContent: null,
+            oldLabel: 'HEAD',
+            newLabel: 'Staged',
+            isBinary: false,
+            isTruncated: false
+          }
+        }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText('삭제될 문서')).toBeTruthy()
+    expect(screen.getByText(/이후 버전이 없습니다/)).toBeTruthy()
+  })
+
+  it('renders collapsible frontmatter diff card, block/word highlights, and subheader change navigation in rendered mode', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewSpy = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const mdRequest: GitDiffRequest = { kind: 'staged', path: 'docs/guide.md', status: 'M' }
+
+      // 1. No frontmatter changes -> frontmatter card hidden
+      const { container, rerender } = render(
+        <GitDiffViewer
+          request={mdRequest}
+          viewMode="rendered"
+          state={{
+            status: 'loaded',
+            diff: makeDiff({
+              rawPatch: [
+                'diff --git a/docs/guide.md b/docs/guide.md',
+                '--- a/docs/guide.md',
+                '+++ b/docs/guide.md',
+                '@@ -1,3 +1,3 @@',
+                ' # Title',
+                ' ',
+                '-Old word here.',
+                '+New word here.'
+              ].join('\n')
+            })
+          }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: '# Title\n\nOld word here.',
+              newContent: '# Title\n\nNew word here.',
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+        />
+      )
+
+      expect(container.querySelector('.git-diff-frontmatter-card')).toBeNull()
+      expect(container.querySelectorAll('.md-diff-block--modified')).toHaveLength(2)
+      expect(container.querySelectorAll('mark.md-diff-word-highlight')).toHaveLength(2)
+
+      // 2. With frontmatter changes + 2 body changes -> frontmatter card shown & collapsible, change nav works
+      const oldWithFm = [
+        '---',
+        'title: Before',
+        'legacy: yes',
+        '---',
+        '',
+        '# Heading',
+        '',
+        'First old paragraph.',
+        '',
+        'Second removed paragraph.'
+      ].join('\n')
+
+      const newWithFm = [
+        '---',
+        'title: After',
+        'owner: Bob',
+        '---',
+        '',
+        '# Heading',
+        '',
+        'First new paragraph.',
+        '',
+        'Second added paragraph.'
+      ].join('\n')
+
+      const patchWithFm = [
+        'diff --git a/docs/guide.md b/docs/guide.md',
+        '--- a/docs/guide.md',
+        '+++ b/docs/guide.md',
+        '@@ -7,4 +7,4 @@',
+        ' ',
+        '-First old paragraph.',
+        '+First new paragraph.',
+        ' ',
+        '-Second removed paragraph.',
+        '+Second added paragraph.'
+      ].join('\n')
+
+      rerender(
+        <GitDiffViewer
+          request={mdRequest}
+          viewMode="rendered"
+          state={{ status: 'loaded', diff: makeDiff({ rawPatch: patchWithFm }) }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: oldWithFm,
+              newContent: newWithFm,
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+        />
+      )
+
+      const fmCard = container.querySelector('.git-diff-frontmatter-card')
+      expect(fmCard).toBeTruthy()
+      const fmToggle = screen.getByRole('button', { name: /프론트매터 변경/ })
+      expect(fmToggle).toHaveAttribute('aria-expanded', 'true')
+      expect(fmCard?.textContent).toContain('title')
+      expect(fmCard?.textContent).toContain('Before')
+      expect(fmCard?.textContent).toContain('After')
+      expect(fmCard?.textContent).toContain('legacy')
+      expect(fmCard?.textContent).toContain('owner')
+
+      // Collapse and re-expand
+      await user.click(fmToggle)
+      expect(fmToggle).toHaveAttribute('aria-expanded', 'false')
+      expect(container.querySelector('.git-diff-frontmatter-list')).toBeNull()
+
+      await user.click(fmToggle)
+      expect(fmToggle).toHaveAttribute('aria-expanded', 'true')
+      expect(container.querySelector('.git-diff-frontmatter-list')).toBeTruthy()
+
+      // Subheader change navigation: 0 / 2 변경 -> ↓ -> 1 / 2 변경 -> ↓ -> 2 / 2 변경 -> ↑ -> 1 / 2 변경
+      expect(screen.getByText('0 / 2 변경')).toBeTruthy()
+      const nextChangeBtn = screen.getByRole('button', { name: '다음 변경' })
+      const prevChangeBtn = screen.getByRole('button', { name: '이전 변경' })
+
+      await user.click(nextChangeBtn)
+      expect(screen.getByText('1 / 2 변경')).toBeTruthy()
+      expect(container.querySelectorAll('.is-diff-focused')).toHaveLength(2)
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
+
+      await user.click(nextChangeBtn)
+      expect(screen.getByText('2 / 2 변경')).toBeTruthy()
+      expect(container.querySelectorAll('[data-diff-change-index="1"].is-diff-focused')).toHaveLength(2)
+
+      await user.click(prevChangeBtn)
+      expect(screen.getByText('1 / 2 변경')).toBeTruthy()
+      expect(container.querySelectorAll('[data-diff-change-index="0"].is-diff-focused')).toHaveLength(2)
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
+
+  it('provides a default-ON 스크롤 동기화 toggle in rendered mode with rAF recursion guard and independent scroll when OFF', async () => {
+    const user = userEvent.setup()
+    const rafCallbacks: FrameRequestCallback[] = []
+    let nextRafId = 1
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        rafCallbacks.push(cb)
+        return nextRafId++
+      })
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      render(
+        <GitDiffViewer
+          request={{ kind: 'staged', path: 'docs/guide.md', status: 'M' }}
+          viewMode="rendered"
+          state={{ status: 'loaded', diff: makeDiff() }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: '# Old\n\nParagraph',
+              newContent: '# New\n\nParagraph',
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+        />
+      )
+
+      const syncToggle = screen.getByRole('button', { name: '스크롤 동기화' })
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'true')
+
+      const oldPane = screen.getByTestId('diff-rendered-old')
+      const newPane = screen.getByTestId('diff-rendered-new')
+
+      const oldStub = installScrollContainerStub(oldPane, {
+        clientHeight: 200,
+        initialScrollTop: 0,
+        getScrollHeight: () => 1000 // maxScroll = 800
+      })
+      const newStub = installScrollContainerStub(newPane, {
+        clientHeight: 200,
+        initialScrollTop: 0,
+        getScrollHeight: () => 1400 // maxScroll = 1200
+      })
+
+      // Scroll old to 50% (400 / 800) -> new should sync to 50% (600 / 1200)
+      act(() => {
+        oldStub.setScrollTop(400)
+        fireEvent.scroll(oldPane)
+      })
+      expect(newStub.getScrollTop()).toBe(600)
+      expect(rafSpy).toHaveBeenCalledTimes(1)
+
+      // Simulated echo scroll event on new while rAF guard is active must NOT recurse back to old
+      act(() => {
+        oldStub.setScrollTop(410) // change old slightly to prove new's echo doesn't overwrite it
+        fireEvent.scroll(newPane)
+      })
+      expect(oldStub.getScrollTop()).toBe(410)
+
+      // Flush rAF guard, then scroll new to 25% (300 / 1200) -> old should sync to 25% (200 / 800)
+      act(() => {
+        const pending = rafCallbacks.splice(0, rafCallbacks.length)
+        pending.forEach((cb) => cb(16))
+      })
+      act(() => {
+        newStub.setScrollTop(300)
+        fireEvent.scroll(newPane)
+      })
+      expect(oldStub.getScrollTop()).toBe(200)
+
+      // Flush rAF and toggle OFF -> scrolling old does NOT affect new
+      act(() => {
+        const pending = rafCallbacks.splice(0, rafCallbacks.length)
+        pending.forEach((cb) => cb(32))
+      })
+      await user.click(syncToggle)
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'false')
+
+      act(() => {
+        oldStub.setScrollTop(700)
+        fireEvent.scroll(oldPane)
+      })
+      expect(newStub.getScrollTop()).toBe(300)
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
+  })
+
+  it('supports Ctrl+F Find Bar in rendered mode across both panes, cycles active match with Enter/Shift+Enter, and scrolls target pane', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewSpy = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const { container } = render(
+        <GitDiffViewer
+          request={{ kind: 'staged', path: 'docs/guide.md', status: 'M' }}
+          viewMode="rendered"
+          state={{ status: 'loaded', diff: makeDiff() }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: '# Guide\n\nFirst alpha item.\n\nSecond alpha item.',
+              newContent: '# Guide\n\nUpdated alpha item.\n\nOnly new beta.',
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+          isActive
+        />
+      )
+
+      // Open Find Bar with Ctrl+F and search for "alpha" (2 in old, 1 in new => 3 total)
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+      const findInput = screen.getByLabelText('문서 내 검색어 입력') as HTMLInputElement
+      await user.type(findInput, 'alpha')
+
+      expect(screen.getByText('1 / 3')).toBeTruthy()
+      const oldPane = screen.getByTestId('diff-rendered-old')
+      const newPane = screen.getByTestId('diff-rendered-new')
+
+      expect(oldPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(2)
+      expect(newPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(1)
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="0"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(newPane.querySelector('mark.preview-search-match-active')).toBeNull()
+
+      // Enter -> 2 / 3 (still in old pane, index 1)
+      scrollIntoViewSpy.mockClear()
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      expect(screen.getByText('2 / 3')).toBeTruthy()
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="1"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(scrollIntoViewSpy).toHaveBeenCalled()
+
+      // Enter -> 3 / 3 (crosses into new pane, index 0)
+      scrollIntoViewSpy.mockClear()
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      expect(screen.getByText('3 / 3')).toBeTruthy()
+      expect(oldPane.querySelector('mark.preview-search-match-active')).toBeNull()
+      expect(
+        newPane
+          .querySelector('mark[data-search-match-index="0"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(scrollIntoViewSpy).toHaveBeenCalled()
+
+      // Shift+Enter -> back to 2 / 3 (old pane, index 1)
+      fireEvent.keyDown(findInput, { key: 'Enter', shiftKey: true })
+      expect(screen.getByText('2 / 3')).toBeTruthy()
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="1"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+
+      // Next/Prev buttons also cycle
+      await user.click(screen.getByRole('button', { name: '다음 일치' }))
+      expect(screen.getByText('3 / 3')).toBeTruthy()
+      expect(container.querySelectorAll('mark.preview-search-match-active')).toHaveLength(1)
+
+      await user.click(screen.getByRole('button', { name: '이전 일치' }))
+      expect(screen.getByText('2 / 3')).toBeTruthy()
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="1"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
   })
 })

@@ -223,9 +223,11 @@ function mergeTokenRanges(tokens: readonly DiffToken[], matched: readonly boolea
   return ranges
 }
 
-function computeIntraLineHighlights(
+export function computeIntraLineHighlights(
   oldText: string,
-  newText: string
+  newText: string,
+  maxLength = MAX_INTRA_LINE_LENGTH,
+  maxTokens = MAX_INTRA_LINE_TOKENS
 ): { oldRanges: DiffTextRange[]; newRanges: DiffTextRange[] } {
   if (oldText === newText) {
     return { oldRanges: [], newRanges: [] }
@@ -236,7 +238,7 @@ function computeIntraLineHighlights(
     newRanges: newText.length > 0 ? [{ from: 0, to: newText.length }] : []
   })
 
-  if (oldText.length > MAX_INTRA_LINE_LENGTH || newText.length > MAX_INTRA_LINE_LENGTH) {
+  if (oldText.length > maxLength || newText.length > maxLength) {
     return fullFallback()
   }
 
@@ -265,7 +267,7 @@ function computeIntraLineHighlights(
   const oldMidLen = oldTokens.length - prefix - suffix
   const newMidLen = newTokens.length - prefix - suffix
 
-  if (oldMidLen > MAX_INTRA_LINE_TOKENS || newMidLen > MAX_INTRA_LINE_TOKENS) {
+  if (oldMidLen > maxTokens || newMidLen > maxTokens) {
     return fullFallback()
   }
 

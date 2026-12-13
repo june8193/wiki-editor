@@ -1772,7 +1772,7 @@ describe('Git Diff viewer tab and Changes section integration', () => {
     expect(within(primaryPane).getByText(matchDiffLineText('old guide.md r1'))).toBeInTheDocument()
 
     // Switch to inline view
-    await user.click(within(primaryPane).getByRole('button', { name: '인라인' }))
+    await user.click(within(primaryPane).getByRole('button', { name: '원문 인라인' }))
     expect(within(primaryPane).getByTestId('diff-inline')).toBeInTheDocument()
 
     // 3. Clicking another file in Changes reuses the existing Diff tab in primary pane
@@ -2136,7 +2136,7 @@ describe('Git Graph commit file diff integration', () => {
     expect(within(primaryPane).getByText(matchDiffLineText('commit after'))).toBeInTheDocument()
 
     // Toggle Side-by-Side -> Inline on commit Diff tab
-    await user.click(within(primaryPane).getByRole('button', { name: '인라인' }))
+    await user.click(within(primaryPane).getByRole('button', { name: '원문 인라인' }))
     expect(within(primaryPane).getByTestId('diff-inline')).toBeInTheDocument()
 
     const openFileBtn = within(primaryPane).getByRole('button', { name: '파일 열기' })
@@ -2410,5 +2410,178 @@ describe('Git Graph commit file diff integration', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('클립보드 복사 오류')
     })
+  })
+
+  it('loads markdown diffContents on-demand, renders side-by-side preview, remembers session mode for markdown, and falls back for non-markdown', async () => {
+    const user = userEvent.setup()
+    const diffContentsSpy = vi.fn(async (_wp: string, req: { path: string }) => ({
+      oldContent: `# Old ${req.path}\nold body`,
+      newContent: `# New ${req.path}\nnew body`,
+      oldLabel: 'Staged',
+      newLabel: 'Working Tree',
+      isBinary: false,
+      isTruncated: false
+    }))
+
+    const { api, emitMenuCommand } = createInMemoryWikiApi(
+      {},
+      {
+        selectedFolder: 'C:/wiki',
+        workspaces: {
+          'C:/wiki': {
+            'docs/a.md': '# New docs/a.md\nnew body',
+            'docs/b.md': '# New docs/b.md\nnew body',
+            'src/app.ts': 'export const x = 1\n'
+          }
+        },
+        git: {
+          status: async () => ({
+            ...createEmptyGitStatus(true, 'C:/wiki'),
+            branch: 'main',
+            unstaged: [
+              { path: 'docs/a.md', status: 'M' },
+              { path: 'docs/b.md', status: 'M' },
+              { path: 'src/app.ts', status: 'M' }
+            ]
+          }),
+          diff: async (_wp, req) => ({
+            path: req.path,
+            status: req.status,
+            isBinary: false,
+            isTruncated: false,
+            existsInWorkspace: true,
+            rawPatch: `@@ -1 +1 @@\n-old\n+new ${req.path}\n`
+          }),
+          diffContents: diffContentsSpy
+        }
+      }
+    )
+    window.wikiApi = api
+
+    render(<App />)
+    await triggerMenuCommand(emitMenuCommand, 'open-folder')
+    await clickActivityBarButton(user, 'Git')
+    const gitPanel = await screen.findByLabelText('Git 소스 제어')
+
+    // 1. Open docs/a.md -> opens in default 원문 좌우, diffContents not called yet
+    await user.click(within(gitPanel).getByTitle('docs/a.md'))
+    await screen.findByTestId('diff-side-by-side')
+    expect(diffContentsSpy).not.toHaveBeenCalled()
+
+    // 2. Switch to 렌더링 비교 -> calls diffContents and renders both panes
+    await user.click(screen.getByRole('button', { name: '렌더링 비교' }))
+    await screen.findByTestId('diff-rendered')
+    expect(diffContentsSpy).toHaveBeenCalledWith(
+      'C:/wiki',
+      expect.objectContaining({ path: 'docs/a.md' })
+    )
+    expect(screen.getByRole('heading', { name: 'Old docs/a.md' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New docs/a.md' })).toBeInTheDocument()
+
+    // 3. Open docs/b.md -> inherits remembered 'rendered' mode automatically
+    await user.click(within(gitPanel).getByTitle('docs/b.md'))
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Old docs/b.md' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'New docs/b.md' })).toBeInTheDocument()
+    })
+    expect(diffContentsSpy).toHaveBeenCalledWith(
+      'C:/wiki',
+      expect.objectContaining({ path: 'docs/b.md' })
+    )
+
+    // 4. Open src/app.ts -> falls back to side-by-side ('좌우 비교' | '인라인') without calling diffContents
+    await user.click(within(gitPanel).getByTitle('src/app.ts'))
+    await screen.findByTestId('diff-side-by-side')
+    expect(screen.getByRole('button', { name: '좌우 비교' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '렌더링 비교' })).not.toBeInTheDocument()
+    expect(diffContentsSpy).not.toHaveBeenCalledWith(
+      'C:/wiki',
+      expect.objectContaining({ path: 'src/app.ts' })
+    )
+  })
+
+  it('supports scroll sync toggle and Ctrl+F Find Bar across both rendered diff panes in App', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewSpy = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const { api, emitMenuCommand } = createInMemoryWikiApi(
+        {},
+        {
+          selectedFolder: 'C:/wiki',
+          workspaces: {
+            'C:/wiki': {
+              'docs/find.md': '# New\n\nUpdated token item.\n\nOnly new.'
+            }
+          },
+          git: {
+            status: async () => ({
+              ...createEmptyGitStatus(true, 'C:/wiki'),
+              branch: 'main',
+              unstaged: [{ path: 'docs/find.md', status: 'M' }]
+            }),
+            diff: async (_wp, req) => ({
+              path: req.path,
+              status: req.status,
+              isBinary: false,
+              isTruncated: false,
+              existsInWorkspace: true,
+              rawPatch: '@@ -3 +3 @@\n-Old token item.\n+Updated token item.\n'
+            }),
+            diffContents: async () => ({
+              oldContent: '# Old\n\nOld token item.\n\nSecond token item.',
+              newContent: '# New\n\nUpdated token item.\n\nOnly new.',
+              oldLabel: 'Staged',
+              newLabel: 'Working Tree',
+              isBinary: false,
+              isTruncated: false
+            })
+          }
+        }
+      )
+      window.wikiApi = api
+
+      render(<App />)
+      await triggerMenuCommand(emitMenuCommand, 'open-folder')
+      await clickActivityBarButton(user, 'Git')
+      const gitPanel = await screen.findByLabelText('Git 소스 제어')
+
+      await user.click(within(gitPanel).getByTitle('docs/find.md'))
+      await screen.findByTestId('diff-side-by-side')
+      await user.click(screen.getByRole('button', { name: '렌더링 비교' }))
+      await screen.findByTestId('diff-rendered')
+
+      // Scroll sync toggle is ON by default and toggles cleanly
+      const syncToggle = screen.getByRole('button', { name: '스크롤 동기화' })
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'true')
+      await user.click(syncToggle)
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'false')
+
+      // Ctrl+F opens Find Bar via App's usePaneDocumentFind and searches both rendered panes
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+      const findInput = await screen.findByLabelText('문서 내 검색어 입력')
+      await user.type(findInput, 'token')
+
+      expect(screen.getByText('1 / 3')).toBeInTheDocument()
+      const oldPane = screen.getByTestId('diff-rendered-old')
+      const newPane = screen.getByTestId('diff-rendered-new')
+      expect(oldPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(2)
+      expect(newPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(1)
+
+      // Enter twice reaches the 3rd match in the new pane
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      expect(screen.getByText('3 / 3')).toBeInTheDocument()
+      expect(
+        newPane
+          .querySelector('mark[data-search-match-index="0"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(scrollIntoViewSpy).toHaveBeenCalled()
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
   })
 })

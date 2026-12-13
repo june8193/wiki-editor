@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { GitDiffRequest, GitFileDiff } from '@shared/git'
+import type { GitDiffDocumentContents, GitDiffRequest, GitFileDiff } from '@shared/git'
 import type { GitBlobSnapshot, GitBlobSnapshotRequest } from '@shared/symbol'
 import { PaneTabStore, formatGitSnapshotTabKey } from './PaneTabStore'
 import { formatGitDiffTabKey } from '../utils/gitFilePresentation'
@@ -48,6 +48,7 @@ function makeSnapshot(
 function createInMemoryVirtualTabHarness(initialRoot: string | null = '/repo') {
   const tabStore = new PaneTabStore()
   const diffCalls: Array<{ rootPath: string; request: GitDiffRequest }> = []
+  const diffContentsCalls: Array<{ rootPath: string; request: GitDiffRequest }> = []
   const snapshotCalls: Array<{ rootPath: string; request: GitBlobSnapshotRequest }> = []
   const openedFiles: Array<{ filePath: string; targetPaneId?: string; explicitName?: string }> = []
 
@@ -64,8 +65,23 @@ function createInMemoryVirtualTabHarness(initialRoot: string | null = '/repo') {
     }
   )
 
+  const diffContentsHandler = vi.fn(
+    async (rootPath: string, request: GitDiffRequest): Promise<GitDiffDocumentContents> => {
+      diffContentsCalls.push({ rootPath, request })
+      return {
+        oldContent: `old:${request.path}`,
+        newContent: `new:${request.path}`,
+        oldLabel: 'HEAD',
+        newLabel: 'Working Tree',
+        isBinary: false,
+        isTruncated: false
+      }
+    }
+  )
+
   const gitAdapter: VirtualTabGitAdapter = {
     diff: diffHandler,
+    diffContents: diffContentsHandler,
     readBlobSnapshot: snapshotHandler
   }
 
@@ -91,11 +107,18 @@ function createInMemoryVirtualTabHarness(initialRoot: string | null = '/repo') {
     tabStore,
     runtime,
     diffCalls,
+    diffContentsCalls,
     snapshotCalls,
     openedFiles,
     diffHandler,
+    diffContentsHandler,
     snapshotHandler
   }
+}
+
+const flushMicrotasks = async (): Promise<void> => {
+  await Promise.resolve()
+  await Promise.resolve()
 }
 
 describe('VirtualTabRuntime', () => {
@@ -325,6 +348,65 @@ describe('VirtualTabRuntime', () => {
       { filePath: '/repo/wiki/docs/guide.md', targetPaneId: undefined, explicitName: 'guide.md' },
       { filePath: '/repo/wiki/src/index.ts', targetPaneId: undefined, explicitName: 'index.ts' }
     ])
+
+    dispose()
+  })
+
+  it('loads diffContents on-demand only for rendered markdown tabs, caches immutable entries, prunes stashes, and invalidates working tree', async () => {
+    const harness = createInMemoryVirtualTabHarness()
+    const dispose = harness.runtime.start()
+
+    // 1. Opening markdown diff in default side-by-side mode does NOT fetch diffContents
+    const unstagedReq: GitDiffRequest = { kind: 'unstaged', path: 'docs/guide.md', status: 'M' }
+    const tab = harness.tabStore.openDiffTab(unstagedReq, { pinned: true })
+    await flushMicrotasks()
+    expect(harness.diffCalls).toHaveLength(1)
+    expect(harness.diffContentsCalls).toHaveLength(0)
+
+    // 2. Switching to 'rendered' fetches diffContents on-demand
+    harness.tabStore.updateDiffTabViewMode('primary', tab.id, 'rendered')
+    await flushMicrotasks()
+    expect(harness.diffContentsCalls).toHaveLength(1)
+    const unstagedKey = formatGitDiffTabKey(unstagedReq)
+    expect(harness.runtime.getSnapshot().diffContentsByKey[unstagedKey]).toEqual({
+      status: 'loaded',
+      contents: {
+        oldContent: 'old:docs/guide.md',
+        newContent: 'new:docs/guide.md',
+        oldLabel: 'HEAD',
+        newLabel: 'Working Tree',
+        isBinary: false,
+        isTruncated: false
+      }
+    })
+
+    // 3. Mutable unstaged diffContents re-fetches on invalidateWorkingTree
+    harness.runtime.invalidateWorkingTree()
+    await flushMicrotasks()
+    expect(harness.diffContentsCalls).toHaveLength(2)
+
+    // 4. Immutable stash diffContents is cached across close/reopen and pruned when stashHash is removed
+    const stashReq: GitDiffRequest = {
+      kind: 'stash',
+      stashRef: 'stash@{0}',
+      stashHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      path: 'docs/stashed.md',
+      status: 'M'
+    }
+    const stashTab = harness.tabStore.openDiffTab(stashReq, { pinned: true, viewMode: 'rendered' })
+    await flushMicrotasks()
+    expect(harness.diffContentsCalls).toHaveLength(3)
+
+    harness.tabStore.closeTab('primary', stashTab.id)
+    harness.tabStore.openDiffTab(stashReq, { pinned: true, viewMode: 'rendered' })
+    await flushMicrotasks()
+    expect(harness.diffContentsCalls).toHaveLength(3)
+
+    harness.tabStore.reconcileStashDiffTabs([])
+    harness.runtime.pruneStashes(new Set())
+    harness.tabStore.openDiffTab(stashReq, { pinned: true, viewMode: 'rendered' })
+    await flushMicrotasks()
+    expect(harness.diffContentsCalls).toHaveLength(4)
 
     dispose()
   })

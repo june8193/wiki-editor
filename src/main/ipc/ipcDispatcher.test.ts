@@ -187,6 +187,14 @@ describe('Declarative IPC contract, preload bridge & generic main dispatcher sea
         rawPatch: '',
         hunks: []
       }),
+      diffContents: () => ({
+        oldContent: 'old',
+        newContent: 'new',
+        oldLabel: 'HEAD',
+        newLabel: 'Working Tree',
+        isBinary: false,
+        isTruncated: false
+      }),
       readBlobSnapshot: () => ({
         found: false,
         path: 'a.md',

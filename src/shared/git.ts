@@ -142,7 +142,7 @@ export interface GitCompareSummaryRequest {
   mode: GitCompareMode
 }
 
-export type GitDiffViewMode = 'side-by-side' | 'inline'
+export type GitDiffViewMode = 'side-by-side' | 'inline' | 'rendered'
 
 export type GitDiffRequest =
   | ({ kind: 'staged' } & GitChangedFile)
@@ -191,6 +191,15 @@ export interface GitFileDiff extends GitChangedFile {
   isTruncated: boolean
   existsInWorkspace: boolean
   rawPatch: string
+}
+
+export interface GitDiffDocumentContents {
+  oldContent: string | null
+  newContent: string | null
+  oldLabel: string
+  newLabel: string
+  isBinary: boolean
+  isTruncated: boolean
 }
 
 export function createEmptyGitStatus(isRepo = false, repoRoot: string | null = null): GitStatus {

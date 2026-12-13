@@ -102,6 +102,14 @@ function createTestGitApi(overrides: Partial<WikiGitApi> = {}): WikiGitApi {
       existsInWorkspace: true,
       rawPatch: ''
     })),
+    diffContents: vi.fn(async () => ({
+      oldContent: null,
+      newContent: null,
+      oldLabel: 'HEAD',
+      newLabel: 'Working Tree',
+      isBinary: false,
+      isTruncated: false
+    })),
     readBlobSnapshot: vi.fn(async (_ws, req) => ({
       path: req.path,
       scope: req.scope,
