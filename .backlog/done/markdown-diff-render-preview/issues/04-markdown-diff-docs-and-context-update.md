@@ -6,8 +6,8 @@
 
 **Blocked by:** 02-rendered-block-word-diff-and-frontmatter-card, 03-rendered-scroll-sync-and-in-document-find
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `docs/manual.md`에 마크다운 **Diff 탭** `렌더링 비교` 사용법, 옵션(변경 이동·스크롤 동기화·프론트매터 카드), 및 기존 원문 모드와의 차이가 명확히 문서화된다.
-- [ ] `CONTEXT.md`의 **Diff 탭 / Diff 뷰어** 공식 어휘 설명에 마크다운 `렌더링 비교` 기능이 반영된다.
-- [ ] 매뉴얼 관련 기존 테스트(예: `manualDocument.test.ts`) 및 전체 테스트·타입체크(`npm run typecheck`, `npm test`)가 통과한다.
+- [x] `docs/manual.md`에 마크다운 **Diff 탭** `렌더링 비교` 사용법, 옵션(변경 이동·스크롤 동기화·프론트매터 카드), 및 기존 원문 모드와의 차이가 명확히 문서화된다.
+- [x] `CONTEXT.md`의 **Diff 탭 / Diff 뷰어** 공식 어휘 설명에 마크다운 `렌더링 비교` 기능이 반영된다.
+- [x] 매뉴얼 관련 기존 테스트(예: `manualDocument.test.ts`) 및 전체 테스트·타입체크(`npm run typecheck`, `npm test`)가 통과한다.
