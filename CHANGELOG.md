@@ -5,6 +5,15 @@
 
 ---
 
+## [1.17.0] - 2026-12-13
+
+### Added
+- 마크다운(`.md`, `.markdown`) **Diff 탭** `렌더링 비교` 모드 추가: 마크다운 Diff 헤더 `[원문 좌우 | 원문 인라인 | 렌더링 비교]` 토글 및 세션 마지막 모드 기억(비마크다운은 기존 `[좌우 비교 | 인라인]` 유지·보조 창 이동/복제 보존), 5종 Diff 소스(`staged`·`unstaged`·`commit`·`stash`·`branch-compare`) 온디맨드 본문 조회(`git:diffContents`, EUC-KR/CP949 자동 폴백·바이너리/1MB 절단 가드·불변 LRU 캐시), 변경 전/후 전체 문서 좌우 렌더링(GFM·코드 하이라이트·Mermaid 다이어그램·로컬 이미지), 블록·단어 단위 변경 하이라이트, 접이식 YAML 프론트매터 변경 카드, 변경 블록 순회(`↑`/`↓`), 좌우 스크롤 동기화 토글, 분할 구분선 조절 및 `Ctrl+F` 양쪽 동시 찾기 지원 ([상세 스펙](.backlog/done/markdown-diff-render-preview/spec.md), [티켓 01](.backlog/done/markdown-diff-render-preview/issues/01-diff-contents-backend-and-rendered-view.md), [티켓 02](.backlog/done/markdown-diff-render-preview/issues/02-rendered-block-word-diff-and-frontmatter-card.md), [티켓 03](.backlog/done/markdown-diff-render-preview/issues/03-rendered-scroll-sync-and-in-document-find.md), [티켓 04](.backlog/done/markdown-diff-render-preview/issues/04-markdown-diff-docs-and-context-update.md))
+- 탭 바 우클릭 컨텍스트 메뉴 일괄 닫기 추가: `'다른 탭 모두 닫기'`(단일 탭 시 비활성화) 및 `'모든 탭 닫기'` 액션, `PaneTabStore.closeTabs` 원자적 다중 닫기 및 분할 화면 승격/해제, 마지막 참조인 미저장 문서 버퍼 포함 시 1회 확인 다이얼로그(`모두 저장 후 닫기`·`버리고 닫기`·`취소`) 보호 및 보조 창 0탭 자동 종료 연동 ([상세 스펙](.backlog/done/tab-bar-cleanup-and-batch-close/spec.md), [티켓 02](.backlog/done/tab-bar-cleanup-and-batch-close/issues/02-tab-context-menu-batch-close.md))
+
+### Changed
+- 탭 바 좌측의 탐색 히스토리 `←`/`→` 버튼을 제거해 탭 영역을 단순화하고, `Alt+←`/`Alt+→` 및 마우스 측면 뒤로/앞으로 버튼 탐색에 창 셸 스코프 격리를 적용해 메인·보조 창 간 이벤트 간섭을 차단 ([티켓 01](.backlog/done/tab-bar-cleanup-and-batch-close/issues/01-remove-tab-bar-history-buttons.md))
+
 ## [1.16.1] - 2026-12-06
 
 ### Changed
