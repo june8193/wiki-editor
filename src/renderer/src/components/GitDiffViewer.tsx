@@ -21,6 +21,7 @@ import type { CodeBlockHighlightSpan, CodeParser } from '../editor/codeBlockHigh
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
   type DocumentFindCriteria,
+  type DocumentFindHighlightQuery,
   inspectDomSingleLineSelection
 } from '../editor/documentFind'
 import {
@@ -40,6 +41,7 @@ import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSe
 import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import type { GitDiffViewMode } from '../stores/PaneTabStore'
 import type { GitDiffContentsState } from '../stores/VirtualTabRuntime'
+import { findPreviewSearchMatches } from '../editor/markdownPreview'
 import { MarkdownPreview } from './MarkdownPreview'
 import { ResizableSeparator } from './ResizableSeparator'
 import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
@@ -352,6 +354,266 @@ function getDiffSplitColumnWidths(
   }
 }
 
+function isRenderedFindSearchable(
+  viewMode: GitDiffViewMode,
+  isFindActive: boolean,
+  query: string,
+  contents: { isBinary: boolean } | null
+): boolean {
+  return (
+    viewMode === 'rendered' &&
+    isFindActive &&
+    query.length > 0 &&
+    contents !== null &&
+    !contents.isBinary
+  )
+}
+
+function RenderedDiffSection({
+  fileKey,
+  loadedContents,
+  renderedAnalysis,
+  effectiveRatio,
+  theme,
+  documentPath,
+  renderedSplitRef,
+  oldFindHighlight,
+  newFindHighlight,
+  onChangeSplitRatio
+}: {
+  fileKey: string
+  loadedContents: NonNullable<Extract<GitDiffContentsState, { status: 'loaded' }>['contents']>
+  renderedAnalysis: NonNullable<ReturnType<typeof analyzeMarkdownRenderedDiff>>
+  effectiveRatio: number
+  theme: ThemeMode
+  documentPath?: string
+  renderedSplitRef: { current: HTMLDivElement | null }
+  oldFindHighlight: DocumentFindHighlightQuery | null
+  newFindHighlight: DocumentFindHighlightQuery | null
+  onChangeSplitRatio: (nextRatio: number) => void
+}) {
+  const [activeChangeIndex, setActiveChangeIndex] = useState(-1)
+  const [changeNavNonce, setChangeNavNonce] = useState(0)
+  const [isFrontmatterExpanded, setIsFrontmatterExpanded] = useState(true)
+  const [isScrollSyncEnabled, setIsScrollSyncEnabled] = useState(true)
+  const oldPreviewRef = useRef<HTMLDivElement | null>(null)
+  const newPreviewRef = useRef<HTMLDivElement | null>(null)
+  const scrollSyncSourceRef = useRef<'old' | 'new' | null>(null)
+  const scrollSyncRafRef = useRef<number | null>(null)
+
+  const totalRenderedChanges = renderedAnalysis.totalChanges
+
+  useEffect(() => {
+    setActiveChangeIndex(-1)
+  }, [fileKey, totalRenderedChanges])
+
+  useEffect(() => {
+    if (activeChangeIndex < 0 || !renderedSplitRef.current) {
+      return
+    }
+    const targets = renderedSplitRef.current.querySelectorAll(
+      `[data-diff-change-index="${activeChangeIndex}"]`
+    )
+    for (const target of targets) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'center' })
+      }
+    }
+  }, [activeChangeIndex, changeNavNonce, renderedSplitRef])
+
+  useEffect(() => {
+    if (!isScrollSyncEnabled) {
+      scrollSyncSourceRef.current = null
+      if (scrollSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollSyncRafRef.current)
+        scrollSyncRafRef.current = null
+      }
+      return
+    }
+    const oldEl = oldPreviewRef.current
+    const newEl = newPreviewRef.current
+    if (!oldEl || !newEl) {
+      return
+    }
+
+    const syncScroll = (
+      sourceSide: 'old' | 'new',
+      sourceEl: HTMLDivElement,
+      targetEl: HTMLDivElement
+    ): void => {
+      if (scrollSyncSourceRef.current !== null && scrollSyncSourceRef.current !== sourceSide) {
+        return
+      }
+      scrollSyncSourceRef.current = sourceSide
+      const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight
+      const targetMax = targetEl.scrollHeight - targetEl.clientHeight
+      const ratio = sourceMax > 0 ? Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax)) : 0
+      targetEl.scrollTop = targetMax > 0 ? Math.round(ratio * targetMax) : 0
+
+      if (scrollSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollSyncRafRef.current)
+      }
+      scrollSyncRafRef.current = window.requestAnimationFrame(() => {
+        scrollSyncSourceRef.current = null
+        scrollSyncRafRef.current = null
+      })
+    }
+
+    const handleOldScroll = (): void => syncScroll('old', oldEl, newEl)
+    const handleNewScroll = (): void => syncScroll('new', newEl, oldEl)
+
+    oldEl.addEventListener('scroll', handleOldScroll, { passive: true })
+    newEl.addEventListener('scroll', handleNewScroll, { passive: true })
+    return () => {
+      oldEl.removeEventListener('scroll', handleOldScroll)
+      newEl.removeEventListener('scroll', handleNewScroll)
+      if (scrollSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollSyncRafRef.current)
+        scrollSyncRafRef.current = null
+      }
+      scrollSyncSourceRef.current = null
+    }
+  }, [isScrollSyncEnabled, loadedContents])
+
+  const handleNavigateChange = useCallback(
+    (delta: 1 | -1) => {
+      if (totalRenderedChanges <= 0) {
+        return
+      }
+      setActiveChangeIndex((prev) => {
+        if (prev < 0) {
+          return delta > 0 ? 0 : totalRenderedChanges - 1
+        }
+        return (prev + delta + totalRenderedChanges) % totalRenderedChanges
+      })
+      setChangeNavNonce((n) => n + 1)
+    },
+    [totalRenderedChanges]
+  )
+
+  return (
+    <div className="git-diff-rendered-container">
+      <div className="git-diff-rendered-subheader">
+        <button
+          type="button"
+          className={`git-diff-toggle-btn git-diff-rendered-sync-btn${isScrollSyncEnabled ? ' is-active' : ''}`}
+          aria-pressed={isScrollSyncEnabled}
+          onClick={() => setIsScrollSyncEnabled((prev) => !prev)}
+        >
+          스크롤 동기화
+        </button>
+        <div className="git-diff-rendered-change-nav" role="group" aria-label="변경 블록 탐색">
+          <button
+            type="button"
+            className="git-diff-nav-btn"
+            aria-label="이전 변경"
+            title="이전 변경"
+            disabled={totalRenderedChanges === 0}
+            onClick={() => handleNavigateChange(-1)}
+          >
+            ↑
+          </button>
+          <span className="git-diff-nav-counter">
+            {`${activeChangeIndex >= 0 ? activeChangeIndex + 1 : 0} / ${totalRenderedChanges} 변경`}
+          </span>
+          <button
+            type="button"
+            className="git-diff-nav-btn"
+            aria-label="다음 변경"
+            title="다음 변경"
+            disabled={totalRenderedChanges === 0}
+            onClick={() => handleNavigateChange(1)}
+          >
+            ↓
+          </button>
+        </div>
+      </div>
+      <RenderedFrontmatterCard
+        entries={renderedAnalysis.frontmatterChanges}
+        isExpanded={isFrontmatterExpanded}
+        onToggle={() => setIsFrontmatterExpanded((prev) => !prev)}
+      />
+      <div
+        ref={renderedSplitRef}
+        className="git-diff-rendered-split"
+        data-testid="diff-rendered"
+      >
+        <RenderedDiffPane
+          side="old"
+          label={loadedContents.oldLabel}
+          content={loadedContents.oldContent}
+          emptyMessage="새 파일 — 이전 버전이 없습니다."
+          flexBasisPct={roundSplitRatio(effectiveRatio * 100)}
+          theme={theme}
+          documentPath={documentPath}
+          diffBlocks={renderedAnalysis.oldBlocks}
+          activeDiffChangeIndex={activeChangeIndex}
+          findHighlight={oldFindHighlight}
+          scrollContainerRef={oldPreviewRef}
+        />
+        <ResizableSeparator
+          orientation="vertical"
+          mode="ratio"
+          value={effectiveRatio}
+          bounds={{
+            min: MIN_SPLIT_RATIO,
+            max: MAX_SPLIT_RATIO,
+            defaultValue: DEFAULT_SPLIT_RATIO
+          }}
+          containerRef={renderedSplitRef}
+          ariaLabel="렌더링 비교 좌우 비율 조절"
+          bodyClassName="is-resizing-diff-split"
+          className="git-diff-rendered-resizer"
+          onChange={onChangeSplitRatio}
+        />
+        <RenderedDiffPane
+          side="new"
+          label={loadedContents.newLabel}
+          content={loadedContents.newContent}
+          emptyMessage="삭제된 파일 — 이후 버전이 없습니다."
+          flexBasisPct={roundSplitRatio((1 - effectiveRatio) * 100)}
+          theme={theme}
+          documentPath={documentPath}
+          diffBlocks={renderedAnalysis.newBlocks}
+          activeDiffChangeIndex={activeChangeIndex}
+          findHighlight={newFindHighlight}
+          scrollContainerRef={newPreviewRef}
+        />
+      </div>
+    </div>
+  )
+}
+
+function buildRenderedPaneFindHighlight(
+  content: string | null,
+  criteria: DocumentFindCriteria,
+  activeMatchIndex: number,
+  matchOffset: number,
+  matchCount: number,
+  scrollNonce: number
+): DocumentFindHighlightQuery | null {
+  if (content === null) {
+    return null
+  }
+  const isSideActive =
+    activeMatchIndex >= matchOffset && activeMatchIndex < matchOffset + matchCount
+  return {
+    isActive: true,
+    criteria,
+    activeIndex: isSideActive ? activeMatchIndex - matchOffset : -1,
+    scrollNonce: isSideActive ? scrollNonce : 0
+  }
+}
+
+function resolveRenderedSideFind(
+  content: string | null,
+  criteria: DocumentFindCriteria
+): { matchCount: number; errorMessage: string | null } {
+  return content !== null
+    ? findPreviewSearchMatches(content, criteria)
+    : { matchCount: 0, errorMessage: null }
+}
+
 function RenderedDiffPane({
   side,
   label,
@@ -361,7 +623,9 @@ function RenderedDiffPane({
   theme,
   documentPath,
   diffBlocks,
-  activeDiffChangeIndex
+  activeDiffChangeIndex,
+  findHighlight,
+  scrollContainerRef
 }: {
   side: 'old' | 'new'
   label: string
@@ -372,6 +636,8 @@ function RenderedDiffPane({
   documentPath?: string
   diffBlocks?: readonly MarkdownDiffBlockAnnotation[] | null
   activeDiffChangeIndex?: number | null
+  findHighlight?: DocumentFindHighlightQuery | null
+  scrollContainerRef?: { current: HTMLDivElement | null }
 }) {
   return (
     <div
@@ -389,6 +655,8 @@ function RenderedDiffPane({
           documentPath={documentPath}
           diffBlocks={diffBlocks}
           activeDiffChangeIndex={activeDiffChangeIndex}
+          findHighlight={findHighlight}
+          scrollContainerRef={scrollContainerRef}
           testId={`diff-rendered-${side}`}
         />
       )}
@@ -485,9 +753,6 @@ function GitDiffViewerInner({
   const [uncontrolledSplitRatio, setUncontrolledSplitRatio] = useState(DEFAULT_SPLIT_RATIO)
   const [observedScrollElement, setObservedScrollElement] = useState<HTMLDivElement | null>(null)
   const [tableWidth, setTableWidth] = useState(0)
-  const [activeChangeIndex, setActiveChangeIndex] = useState(-1)
-  const [changeNavNonce, setChangeNavNonce] = useState(0)
-  const [isFrontmatterExpanded, setIsFrontmatterExpanded] = useState(true)
   const scrollElementRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
   const renderedSplitRef = useRef<HTMLDivElement | null>(null)
@@ -546,45 +811,6 @@ function GitDiffViewerInner({
       rawPatch: loadedDiff?.rawPatch
     })
   }, [effectiveViewMode, loadedContents, loadedDiff?.rawPatch])
-  const totalRenderedChanges = renderedAnalysis?.totalChanges ?? 0
-
-  useEffect(() => {
-    setActiveChangeIndex(-1)
-  }, [fileKey, totalRenderedChanges])
-
-  useEffect(() => {
-    if (
-      effectiveViewMode !== 'rendered' ||
-      activeChangeIndex < 0 ||
-      !renderedSplitRef.current
-    ) {
-      return
-    }
-    const targets = renderedSplitRef.current.querySelectorAll(
-      `[data-diff-change-index="${activeChangeIndex}"]`
-    )
-    for (const target of targets) {
-      if (typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ block: 'center' })
-      }
-    }
-  }, [activeChangeIndex, changeNavNonce, effectiveViewMode])
-
-  const handleNavigateChange = useCallback(
-    (delta: 1 | -1) => {
-      if (totalRenderedChanges <= 0) {
-        return
-      }
-      setActiveChangeIndex((prev) => {
-        if (prev < 0) {
-          return delta > 0 ? 0 : totalRenderedChanges - 1
-        }
-        return (prev + delta + totalRenderedChanges) % totalRenderedChanges
-      })
-      setChangeNavNonce((n) => n + 1)
-    },
-    [totalRenderedChanges]
-  )
   const totalRows = viewMode === 'side-by-side' ? sideBySideRows.length : inlineRows.length
   const {
     isVirtualized,
@@ -724,34 +950,80 @@ function GitDiffViewerInner({
     [viewMode, sideBySideRows, inlineRows]
   )
 
-  const readDiffSelection = useCallback(
-    () =>
-      inspectDomSingleLineSelection(
-        scrollElementRef.current,
-        '.git-diff-gutter, .git-diff-marker, .git-diff-hunk-row, .document-find-bar'
-      ).value,
-    []
-  )
+  const readDiffSelection = useCallback(() => {
+    if (effectiveViewMode === 'rendered') {
+      return inspectDomSingleLineSelection(
+        renderedSplitRef.current,
+        '.git-diff-rendered-pane-header, .document-find-bar'
+      ).value
+    }
+    return inspectDomSingleLineSelection(
+      scrollElementRef.current,
+      '.git-diff-gutter, .git-diff-marker, .git-diff-hunk-row, .document-find-bar'
+    ).value
+  }, [effectiveViewMode])
 
   const resolveDiffMatches = useCallback(
-    (criteria: DocumentFindCriteria, isFindActive: boolean) =>
-      compileViewerFindMatches(isFindActive, criteria, computeDiffMatches),
-    [computeDiffMatches]
+    (criteria: DocumentFindCriteria, isFindActiveNow: boolean) => {
+      if (effectiveViewMode === 'rendered') {
+        const emptyRendered = {
+          matches: [] as DiffFindMatch[],
+          matchCount: 0,
+          errorMessage: null as string | null,
+          renderedOldMatchCount: 0,
+          renderedNewMatchCount: 0
+        }
+        if (!isRenderedFindSearchable(effectiveViewMode, isFindActiveNow, criteria.query, loadedContents)) {
+          return emptyRendered
+        }
+        const oldResult = resolveRenderedSideFind(loadedContents!.oldContent, criteria)
+        const newResult = resolveRenderedSideFind(loadedContents!.newContent, criteria)
+        const errorMessage = oldResult.errorMessage ?? newResult.errorMessage
+        if (errorMessage) {
+          return { ...emptyRendered, errorMessage }
+        }
+        return {
+          matches: [] as DiffFindMatch[],
+          matchCount: oldResult.matchCount + newResult.matchCount,
+          errorMessage: null,
+          renderedOldMatchCount: oldResult.matchCount,
+          renderedNewMatchCount: newResult.matchCount
+        }
+      }
+
+      const rawResult = compileViewerFindMatches(isFindActiveNow, criteria, computeDiffMatches)
+      return {
+        ...rawResult,
+        renderedOldMatchCount: 0,
+        renderedNewMatchCount: 0
+      }
+    },
+    [computeDiffMatches, effectiveViewMode, loadedContents]
   )
 
   const handleScrollToDiffMatch = useCallback(
     (activeIdx: number, result: { matches: DiffFindMatch[] }) => {
+      if (effectiveViewMode === 'rendered') {
+        return
+      }
       const activeMatch = result.matches[activeIdx]
       if (!activeMatch) return
       scrollToRowIndex(activeMatch.rowIndex)
       scrollActiveViewerMatchIntoView(scrollElementRef.current)
     },
-    [scrollToRowIndex]
+    [effectiveViewMode, scrollToRowIndex]
   )
 
   const {
-    matchResult: { matches: findMatches },
+    isFindActive,
+    criteria: findCriteria,
+    matchResult: {
+      matches: findMatches,
+      renderedOldMatchCount,
+      renderedNewMatchCount
+    },
     activeMatchIndex,
+    scrollNonce: findScrollNonce,
     findBarProps
   } = usePaneFindSession({
     findControl,
@@ -762,6 +1034,42 @@ function GitDiffViewerInner({
     resolveMatches: resolveDiffMatches,
     onScrollToMatch: handleScrollToDiffMatch
   })
+
+  const { oldFindHighlight, newFindHighlight } = useMemo<{
+    oldFindHighlight: DocumentFindHighlightQuery | null
+    newFindHighlight: DocumentFindHighlightQuery | null
+  }>(() => {
+    if (!isRenderedFindSearchable(effectiveViewMode, isFindActive, findCriteria.query, loadedContents)) {
+      return { oldFindHighlight: null, newFindHighlight: null }
+    }
+    return {
+      oldFindHighlight: buildRenderedPaneFindHighlight(
+        loadedContents!.oldContent,
+        findCriteria,
+        activeMatchIndex,
+        0,
+        renderedOldMatchCount,
+        findScrollNonce
+      ),
+      newFindHighlight: buildRenderedPaneFindHighlight(
+        loadedContents!.newContent,
+        findCriteria,
+        activeMatchIndex,
+        renderedOldMatchCount,
+        renderedNewMatchCount,
+        findScrollNonce
+      )
+    }
+  }, [
+    activeMatchIndex,
+    effectiveViewMode,
+    findCriteria,
+    findScrollNonce,
+    isFindActive,
+    loadedContents,
+    renderedNewMatchCount,
+    renderedOldMatchCount
+  ])
 
   const findHighlightsByCell = useMemo(
     () => groupFindHighlightsByKey(findMatches, activeMatchIndex, (m) => `${m.rowIndex}:${m.side}`),
@@ -877,83 +1185,18 @@ function GitDiffViewerInner({
           ) : loadedContents?.isBinary ? (
             <div className="git-diff-empty-state">바이너리 파일은 Diff 미리보기를 지원하지 않습니다.</div>
           ) : loadedContents && renderedAnalysis ? (
-            <div className="git-diff-rendered-container">
-              <div className="git-diff-rendered-subheader">
-                <div className="git-diff-rendered-change-nav" role="group" aria-label="변경 블록 탐색">
-                  <button
-                    type="button"
-                    className="git-diff-nav-btn"
-                    aria-label="이전 변경"
-                    title="이전 변경"
-                    disabled={totalRenderedChanges === 0}
-                    onClick={() => handleNavigateChange(-1)}
-                  >
-                    ↑
-                  </button>
-                  <span className="git-diff-nav-counter">
-                    {`${activeChangeIndex >= 0 ? activeChangeIndex + 1 : 0} / ${totalRenderedChanges} 변경`}
-                  </span>
-                  <button
-                    type="button"
-                    className="git-diff-nav-btn"
-                    aria-label="다음 변경"
-                    title="다음 변경"
-                    disabled={totalRenderedChanges === 0}
-                    onClick={() => handleNavigateChange(1)}
-                  >
-                    ↓
-                  </button>
-                </div>
-              </div>
-              <RenderedFrontmatterCard
-                entries={renderedAnalysis.frontmatterChanges}
-                isExpanded={isFrontmatterExpanded}
-                onToggle={() => setIsFrontmatterExpanded((prev) => !prev)}
-              />
-              <div
-                ref={renderedSplitRef}
-                className="git-diff-rendered-split"
-                data-testid="diff-rendered"
-              >
-                <RenderedDiffPane
-                  side="old"
-                  label={loadedContents.oldLabel}
-                  content={loadedContents.oldContent}
-                  emptyMessage="새 파일 — 이전 버전이 없습니다."
-                  flexBasisPct={roundSplitRatio(effectiveRatio * 100)}
-                  theme={theme}
-                  documentPath={documentPath}
-                  diffBlocks={renderedAnalysis.oldBlocks}
-                  activeDiffChangeIndex={activeChangeIndex}
-                />
-                <ResizableSeparator
-                  orientation="vertical"
-                  mode="ratio"
-                  value={effectiveRatio}
-                  bounds={{
-                    min: MIN_SPLIT_RATIO,
-                    max: MAX_SPLIT_RATIO,
-                    defaultValue: DEFAULT_SPLIT_RATIO
-                  }}
-                  containerRef={renderedSplitRef}
-                  ariaLabel="렌더링 비교 좌우 비율 조절"
-                  bodyClassName="is-resizing-diff-split"
-                  className="git-diff-rendered-resizer"
-                  onChange={handleChangeSplitRatio}
-                />
-                <RenderedDiffPane
-                  side="new"
-                  label={loadedContents.newLabel}
-                  content={loadedContents.newContent}
-                  emptyMessage="삭제된 파일 — 이후 버전이 없습니다."
-                  flexBasisPct={roundSplitRatio((1 - effectiveRatio) * 100)}
-                  theme={theme}
-                  documentPath={documentPath}
-                  diffBlocks={renderedAnalysis.newBlocks}
-                  activeDiffChangeIndex={activeChangeIndex}
-                />
-              </div>
-            </div>
+            <RenderedDiffSection
+              fileKey={fileKey}
+              loadedContents={loadedContents}
+              renderedAnalysis={renderedAnalysis}
+              effectiveRatio={effectiveRatio}
+              theme={theme}
+              documentPath={documentPath}
+              renderedSplitRef={renderedSplitRef}
+              oldFindHighlight={oldFindHighlight}
+              newFindHighlight={newFindHighlight}
+              onChangeSplitRatio={handleChangeSplitRatio}
+            />
           ) : null
         ) : state.status === 'loading' ? (
           <div className="git-diff-empty-state">Diff 불러오는 중...</div>

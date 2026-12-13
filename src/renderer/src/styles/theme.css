@@ -4402,12 +4402,19 @@ body.is-resizing-right-sections * {
 .git-diff-rendered-subheader {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
   padding: 4px 12px;
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
+}
+
+.git-diff-rendered-sync-btn {
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
 .git-diff-rendered-change-nav {

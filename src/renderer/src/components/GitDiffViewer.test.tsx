@@ -1526,4 +1526,194 @@ describe('GitDiffViewer', () => {
       Element.prototype.scrollIntoView = originalScrollIntoView
     }
   })
+
+  it('provides a default-ON 스크롤 동기화 toggle in rendered mode with rAF recursion guard and independent scroll when OFF', async () => {
+    const user = userEvent.setup()
+    const rafCallbacks: FrameRequestCallback[] = []
+    let nextRafId = 1
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        rafCallbacks.push(cb)
+        return nextRafId++
+      })
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      render(
+        <GitDiffViewer
+          request={{ kind: 'staged', path: 'docs/guide.md', status: 'M' }}
+          viewMode="rendered"
+          state={{ status: 'loaded', diff: makeDiff() }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: '# Old\n\nParagraph',
+              newContent: '# New\n\nParagraph',
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+        />
+      )
+
+      const syncToggle = screen.getByRole('button', { name: '스크롤 동기화' })
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'true')
+
+      const oldPane = screen.getByTestId('diff-rendered-old')
+      const newPane = screen.getByTestId('diff-rendered-new')
+
+      const oldStub = installScrollContainerStub(oldPane, {
+        clientHeight: 200,
+        initialScrollTop: 0,
+        getScrollHeight: () => 1000 // maxScroll = 800
+      })
+      const newStub = installScrollContainerStub(newPane, {
+        clientHeight: 200,
+        initialScrollTop: 0,
+        getScrollHeight: () => 1400 // maxScroll = 1200
+      })
+
+      // Scroll old to 50% (400 / 800) -> new should sync to 50% (600 / 1200)
+      act(() => {
+        oldStub.setScrollTop(400)
+        fireEvent.scroll(oldPane)
+      })
+      expect(newStub.getScrollTop()).toBe(600)
+      expect(rafSpy).toHaveBeenCalledTimes(1)
+
+      // Simulated echo scroll event on new while rAF guard is active must NOT recurse back to old
+      act(() => {
+        oldStub.setScrollTop(410) // change old slightly to prove new's echo doesn't overwrite it
+        fireEvent.scroll(newPane)
+      })
+      expect(oldStub.getScrollTop()).toBe(410)
+
+      // Flush rAF guard, then scroll new to 25% (300 / 1200) -> old should sync to 25% (200 / 800)
+      act(() => {
+        const pending = rafCallbacks.splice(0, rafCallbacks.length)
+        pending.forEach((cb) => cb(16))
+      })
+      act(() => {
+        newStub.setScrollTop(300)
+        fireEvent.scroll(newPane)
+      })
+      expect(oldStub.getScrollTop()).toBe(200)
+
+      // Flush rAF and toggle OFF -> scrolling old does NOT affect new
+      act(() => {
+        const pending = rafCallbacks.splice(0, rafCallbacks.length)
+        pending.forEach((cb) => cb(32))
+      })
+      await user.click(syncToggle)
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'false')
+
+      act(() => {
+        oldStub.setScrollTop(700)
+        fireEvent.scroll(oldPane)
+      })
+      expect(newStub.getScrollTop()).toBe(300)
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
+  })
+
+  it('supports Ctrl+F Find Bar in rendered mode across both panes, cycles active match with Enter/Shift+Enter, and scrolls target pane', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewSpy = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const { container } = render(
+        <GitDiffViewer
+          request={{ kind: 'staged', path: 'docs/guide.md', status: 'M' }}
+          viewMode="rendered"
+          state={{ status: 'loaded', diff: makeDiff() }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: '# Guide\n\nFirst alpha item.\n\nSecond alpha item.',
+              newContent: '# Guide\n\nUpdated alpha item.\n\nOnly new beta.',
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+          isActive
+        />
+      )
+
+      // Open Find Bar with Ctrl+F and search for "alpha" (2 in old, 1 in new => 3 total)
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+      const findInput = screen.getByLabelText('문서 내 검색어 입력') as HTMLInputElement
+      await user.type(findInput, 'alpha')
+
+      expect(screen.getByText('1 / 3')).toBeTruthy()
+      const oldPane = screen.getByTestId('diff-rendered-old')
+      const newPane = screen.getByTestId('diff-rendered-new')
+
+      expect(oldPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(2)
+      expect(newPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(1)
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="0"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(newPane.querySelector('mark.preview-search-match-active')).toBeNull()
+
+      // Enter -> 2 / 3 (still in old pane, index 1)
+      scrollIntoViewSpy.mockClear()
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      expect(screen.getByText('2 / 3')).toBeTruthy()
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="1"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(scrollIntoViewSpy).toHaveBeenCalled()
+
+      // Enter -> 3 / 3 (crosses into new pane, index 0)
+      scrollIntoViewSpy.mockClear()
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      expect(screen.getByText('3 / 3')).toBeTruthy()
+      expect(oldPane.querySelector('mark.preview-search-match-active')).toBeNull()
+      expect(
+        newPane
+          .querySelector('mark[data-search-match-index="0"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(scrollIntoViewSpy).toHaveBeenCalled()
+
+      // Shift+Enter -> back to 2 / 3 (old pane, index 1)
+      fireEvent.keyDown(findInput, { key: 'Enter', shiftKey: true })
+      expect(screen.getByText('2 / 3')).toBeTruthy()
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="1"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+
+      // Next/Prev buttons also cycle
+      await user.click(screen.getByRole('button', { name: '다음 일치' }))
+      expect(screen.getByText('3 / 3')).toBeTruthy()
+      expect(container.querySelectorAll('mark.preview-search-match-active')).toHaveLength(1)
+
+      await user.click(screen.getByRole('button', { name: '이전 일치' }))
+      expect(screen.getByText('2 / 3')).toBeTruthy()
+      expect(
+        oldPane
+          .querySelector('mark[data-search-match-index="1"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
 })

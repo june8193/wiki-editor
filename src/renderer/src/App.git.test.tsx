@@ -2499,4 +2499,89 @@ describe('Git Graph commit file diff integration', () => {
       expect.objectContaining({ path: 'src/app.ts' })
     )
   })
+
+  it('supports scroll sync toggle and Ctrl+F Find Bar across both rendered diff panes in App', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewSpy = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const { api, emitMenuCommand } = createInMemoryWikiApi(
+        {},
+        {
+          selectedFolder: 'C:/wiki',
+          workspaces: {
+            'C:/wiki': {
+              'docs/find.md': '# New\n\nUpdated token item.\n\nOnly new.'
+            }
+          },
+          git: {
+            status: async () => ({
+              ...createEmptyGitStatus(true, 'C:/wiki'),
+              branch: 'main',
+              unstaged: [{ path: 'docs/find.md', status: 'M' }]
+            }),
+            diff: async (_wp, req) => ({
+              path: req.path,
+              status: req.status,
+              isBinary: false,
+              isTruncated: false,
+              existsInWorkspace: true,
+              rawPatch: '@@ -3 +3 @@\n-Old token item.\n+Updated token item.\n'
+            }),
+            diffContents: async () => ({
+              oldContent: '# Old\n\nOld token item.\n\nSecond token item.',
+              newContent: '# New\n\nUpdated token item.\n\nOnly new.',
+              oldLabel: 'Staged',
+              newLabel: 'Working Tree',
+              isBinary: false,
+              isTruncated: false
+            })
+          }
+        }
+      )
+      window.wikiApi = api
+
+      render(<App />)
+      await triggerMenuCommand(emitMenuCommand, 'open-folder')
+      await clickActivityBarButton(user, 'Git')
+      const gitPanel = await screen.findByLabelText('Git 소스 제어')
+
+      await user.click(within(gitPanel).getByTitle('docs/find.md'))
+      await screen.findByTestId('diff-side-by-side')
+      await user.click(screen.getByRole('button', { name: '렌더링 비교' }))
+      await screen.findByTestId('diff-rendered')
+
+      // Scroll sync toggle is ON by default and toggles cleanly
+      const syncToggle = screen.getByRole('button', { name: '스크롤 동기화' })
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'true')
+      await user.click(syncToggle)
+      expect(syncToggle).toHaveAttribute('aria-pressed', 'false')
+
+      // Ctrl+F opens Find Bar via App's usePaneDocumentFind and searches both rendered panes
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+      const findInput = await screen.findByLabelText('문서 내 검색어 입력')
+      await user.type(findInput, 'token')
+
+      expect(screen.getByText('1 / 3')).toBeInTheDocument()
+      const oldPane = screen.getByTestId('diff-rendered-old')
+      const newPane = screen.getByTestId('diff-rendered-new')
+      expect(oldPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(2)
+      expect(newPane.querySelectorAll('mark[data-search-match-index]')).toHaveLength(1)
+
+      // Enter twice reaches the 3rd match in the new pane
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      fireEvent.keyDown(findInput, { key: 'Enter' })
+      expect(screen.getByText('3 / 3')).toBeInTheDocument()
+      expect(
+        newPane
+          .querySelector('mark[data-search-match-index="0"]')
+          ?.classList.contains('preview-search-match-active')
+      ).toBe(true)
+      expect(scrollIntoViewSpy).toHaveBeenCalled()
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
 })
