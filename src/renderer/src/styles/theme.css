@@ -6707,38 +6707,6 @@ body.is-resizing-terminal .pane-workspace {
   outline: 1px solid var(--search-match-active-outline);
   outline-offset: -1px;
 }
-.pane-history-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding-right: 4px;
-  margin-right: 2px;
-  border-right: 1px solid var(--border-color);
-  flex-shrink: 0;
-}
-
-.pane-history-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.pane-history-btn:hover:not(:disabled) {
-  background-color: var(--bg-elevated);
-}
-
-.pane-history-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
 
 .tab-snapshot-badge {
   font-size: 10px;

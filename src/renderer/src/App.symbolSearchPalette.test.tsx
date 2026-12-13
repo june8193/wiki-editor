@@ -118,13 +118,13 @@ describe('App Ctrl+T Symbol Search Palette and Diff/Snapshot Ctrl+F integration'
       expect(screen.queryByRole('dialog', { name: '심볼 검색 팔레트' })).toBeNull()
     })
 
-    // Verify jumped to src/other.ts (options[1], since changed.ts sorts before other.ts) and back button returns to main.ts
+    // Verify jumped to src/other.ts (options[1], since changed.ts sorts before other.ts) and Alt+← returns to main.ts
     const activeTab = screen.getByRole('tab', { selected: true })
     expect(activeTab.textContent).toContain('other.ts')
 
-    const backBtn = screen.getByRole('button', { name: '이전 위치로 이동' })
-    expect(backBtn).toBeEnabled()
-    await user.click(backBtn)
+    expect(screen.queryByRole('button', { name: '이전 위치로 이동' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '다음 위치로 이동' })).toBeNull()
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true })
     await waitFor(() => {
       expect(screen.getByRole('tab', { selected: true }).textContent).toContain('main.ts')
     })

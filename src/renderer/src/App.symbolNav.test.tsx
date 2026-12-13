@@ -155,25 +155,35 @@ describe('App snapshot tab, per-pane navigation history, and Ctrl+click symbol d
       expect(within(rightSidebar).getByText('VERSION')).toBeTruthy()
     })
 
-    // Pane history back button should be enabled and return to the Diff tab
-    const backBtn = screen.getByRole('button', { name: '이전 위치로 이동' })
-    expect((backBtn as HTMLButtonElement).disabled).toBe(false)
-    await user.click(backBtn)
+    // Tab bar should not render history navigation buttons
+    expect(screen.queryByRole('button', { name: '이전 위치로 이동' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '다음 위치로 이동' })).toBeNull()
+
+    // Alt+← should return to the Diff tab
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true })
 
     await waitFor(() => {
       expect(screen.getByTestId('diff-side-by-side')).toBeTruthy()
     })
 
-    // Forward button should return to the snapshot tab
-    const forwardBtn = screen.getByRole('button', { name: '다음 위치로 이동' })
-    expect((forwardBtn as HTMLButtonElement).disabled).toBe(false)
-    await user.click(forwardBtn)
+    // Alt+→ should return to the snapshot tab
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true })
 
     const restoredSnapshot = await screen.findByTestId('snapshot-viewer')
     expect(within(restoredSnapshot).getByText('🔒 abc1234')).toBeTruthy()
 
+    // Mouse side back/forward buttons (button 3 / 4) should also navigate history
+    fireEvent.mouseUp(window, { button: 3 })
+    await waitFor(() => {
+      expect(screen.getByTestId('diff-side-by-side')).toBeTruthy()
+    })
+
+    fireEvent.mouseUp(window, { button: 4 })
+    const restoredSnapshotViaMouse = await screen.findByTestId('snapshot-viewer')
+    expect(within(restoredSnapshotViaMouse).getByText('🔒 abc1234')).toBeTruthy()
+
     // Clicking [로컬 파일 열기] opens the local editable Raw tab
-    await user.click(within(restoredSnapshot).getByRole('button', { name: '로컬 파일 열기' }))
+    await user.click(within(restoredSnapshotViaMouse).getByRole('button', { name: '로컬 파일 열기' }))
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '저장' })).toBeTruthy()
     })

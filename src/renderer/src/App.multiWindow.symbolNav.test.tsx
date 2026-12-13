@@ -220,10 +220,20 @@ describe('Multi-window Snapshot tab detach/re-merge and symbol navigation parity
       expect(within(auxPrimaryPane).getByRole('tab', { name: /helper\.ts/ })).toBeInTheDocument()
     })
 
-    // 4. Per-pane navigation history (← / →) works in Auxiliary Window
-    const backBtn = within(auxPrimaryPane).getByRole('button', { name: '이전 위치로 이동' })
-    expect(backBtn).not.toBeDisabled()
-    await user.click(backBtn)
+    // 4. Per-pane navigation history (Alt+← / Alt+→ and mouse side buttons) works in Auxiliary Window without tab bar buttons
+    expect(within(auxPrimaryPane).queryByRole('button', { name: '이전 위치로 이동' })).toBeNull()
+    expect(within(auxPrimaryPane).queryByRole('button', { name: '다음 위치로 이동' })).toBeNull()
+    fireEvent.keyDown(auxPrimaryPane, { key: 'ArrowLeft', altKey: true })
+    await waitFor(() => {
+      const activeTab = within(auxPrimaryPane).getByRole('tab', { selected: true })
+      expect(activeTab.textContent).toContain('math.ts')
+    })
+    fireEvent.keyDown(auxPrimaryPane, { key: 'ArrowRight', altKey: true })
+    await waitFor(() => {
+      const activeTab = within(auxPrimaryPane).getByRole('tab', { selected: true })
+      expect(activeTab.textContent).toContain('helper.ts')
+    })
+    fireEvent.mouseUp(auxPrimaryPane, { button: 3 })
     await waitFor(() => {
       const activeTab = within(auxPrimaryPane).getByRole('tab', { selected: true })
       expect(activeTab.textContent).toContain('math.ts')
@@ -343,9 +353,9 @@ describe('Multi-window Snapshot tab detach/re-merge and symbol navigation parity
       expect(within(auxPrimaryPane).getByRole('tab', { name: /math\.ts/ })).toBeInTheDocument()
     })
 
-    const backBtn = within(auxPrimaryPane).getByRole('button', { name: '이전 위치로 이동' })
-    expect(backBtn).not.toBeDisabled()
-    await user.click(backBtn)
+    expect(within(auxPrimaryPane).queryByRole('button', { name: '이전 위치로 이동' })).toBeNull()
+    expect(within(auxPrimaryPane).queryByRole('button', { name: '다음 위치로 이동' })).toBeNull()
+    fireEvent.keyDown(auxPrimaryPane, { key: 'ArrowLeft', altKey: true })
     await waitFor(() => {
       const activeTab = within(auxPrimaryPane).getByRole('tab', { selected: true })
       expect(activeTab.textContent).toContain('caller.ts')
@@ -390,7 +400,7 @@ describe('Multi-window Snapshot tab detach/re-merge and symbol navigation parity
     const computeTotalEl = await within(primaryPaneA).findByText('computeTotal')
     fireEvent.click(computeTotalEl, { ctrlKey: true, clientX: 120, clientY: 120 })
     await within(primaryPaneA).findByTestId('snapshot-viewer')
-    expect(within(primaryPaneA).getByRole('button', { name: '이전 위치로 이동' })).not.toBeDisabled()
+    expect(within(primaryPaneA).queryByRole('button', { name: '이전 위치로 이동' })).toBeNull()
 
     // Trigger Shift+F12 to populate References section
     const snapshotViewerA = within(primaryPaneA).getByTestId('snapshot-viewer')
@@ -445,14 +455,77 @@ describe('Multi-window Snapshot tab detach/re-merge and symbol navigation parity
       // Snapshot tab cleared
       expect(within(primaryPaneA).queryByTestId('snapshot-viewer')).toBeNull()
       expect(within(primaryPaneA).queryByRole('tab', { name: /math\.ts/ })).toBeNull()
-      // Per-pane navigation history cleared
-      expect(within(primaryPaneA).getByRole('button', { name: '이전 위치로 이동' })).toBeDisabled()
-      expect(within(primaryPaneA).getByRole('button', { name: '다음 위치로 이동' })).toBeDisabled()
+      // Per-pane navigation history cleared (no tab bar buttons and Alt+←/Alt+→ do not leave README.md)
+      expect(within(primaryPaneA).queryByRole('button', { name: '이전 위치로 이동' })).toBeNull()
+      expect(within(primaryPaneA).queryByRole('button', { name: '다음 위치로 이동' })).toBeNull()
       // Symbol Search Palette closed
       expect(within(renderedA.container).queryByPlaceholderText(/심볼 선언 검색/)).toBeNull()
       // References section cleared (no stale src/helper.ts from previous workspace)
       expect(within(renderedA.container).queryByText('src/helper.ts')).toBeNull()
       expect(workspaceRoot).not.toBe(thirdWorkspaceRoot)
     })
+
+    fireEvent.keyDown(primaryPaneA, { key: 'ArrowLeft', altKey: true })
+    fireEvent.keyDown(primaryPaneA, { key: 'ArrowRight', altKey: true })
+    expect(within(primaryPaneA).getByRole('tab', { selected: true }).textContent).toContain('README.md')
+  })
+
+  it('isolates Alt+←/Alt+→ and mouse side-button navigation to the window where the event originated', async () => {
+    const user = userEvent.setup()
+    const { harness, searchSymbolsMock } = createSymbolMultiWindowHarness(createHarness)
+
+    const mainWin = harness.createWindow({ role: 'main' })
+    mainWin.api.workspace.searchSymbols = searchSymbolsMock
+    const mainRendered = render(<App wikiApi={mainWin.api} />)
+
+    await user.click(within(mainRendered.container).getByRole('button', { name: '폴더 열기...' }))
+    await within(mainRendered.container).findByText('repo')
+
+    // Open caller.ts Diff in Main Window -> Ctrl+click computeTotal -> jumps to math.ts Snapshot tab (Main Window has history)
+    await clickActivityBarButton(user, 'Git')
+    await user.click(await within(mainRendered.container).findByText('caller.ts'))
+    const mainPrimaryPane = within(mainRendered.container).getByTestId('pane-primary')
+    const mainComputeTotalEl = await within(mainPrimaryPane).findByText('computeTotal')
+    fireEvent.click(mainComputeTotalEl, { ctrlKey: true, clientX: 120, clientY: 120 })
+    await within(mainPrimaryPane).findByTestId('snapshot-viewer')
+    expect(within(mainPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('math.ts')
+
+    // Detach caller.ts Diff tab to Auxiliary Window (Main Window keeps math.ts Snapshot tab with backStack: [caller.ts Diff])
+    await detachTabViaContextMenu(user, mainPrimaryPane, /caller\.ts/)
+    await waitFor(() => {
+      expect(harness.getAuxiliaryWindows(mainWin.windowId)).toHaveLength(1)
+    })
+
+    const auxWin = harness.getAuxiliaryWindows(mainWin.windowId)[0]
+    auxWin.api.workspace.searchSymbols = searchSymbolsMock
+    const auxRendered = render(<App wikiApi={auxWin.api} />)
+    const auxPrimaryPane = await within(auxRendered.container).findByTestId('pane-primary')
+    const auxComputeTotalEl = await within(auxPrimaryPane).findByText('computeTotal')
+    fireEvent.click(auxComputeTotalEl, { ctrlKey: true, clientX: 100, clientY: 100 })
+    await waitFor(() => {
+      expect(within(auxPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('math.ts')
+    })
+
+    // Now BOTH Main Window (active: math.ts, backStack: caller.ts Diff) and Aux Window (active: math.ts, backStack: caller.ts) have history!
+    // Dispatch Alt+← inside Aux Window -> ONLY Aux Window navigates back to caller.ts; Main Window stays on math.ts!
+    fireEvent.keyDown(auxPrimaryPane, { key: 'ArrowLeft', altKey: true })
+    await waitFor(() => {
+      expect(within(auxPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('caller.ts')
+    })
+    expect(within(mainPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('math.ts')
+
+    // Dispatch mouse forward (button: 4) inside Aux Window -> ONLY Aux Window navigates forward to math.ts; Main Window stays on math.ts
+    fireEvent.mouseUp(auxPrimaryPane, { button: 4 })
+    await waitFor(() => {
+      expect(within(auxPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('math.ts')
+    })
+    expect(within(mainPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('math.ts')
+
+    // Dispatch mouse back (button: 3) inside Main Window -> ONLY Main Window navigates back to caller.ts; Aux Window stays on math.ts!
+    fireEvent.mouseUp(mainPrimaryPane, { button: 3 })
+    await waitFor(() => {
+      expect(within(mainPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('caller.ts')
+    })
+    expect(within(auxPrimaryPane).getByRole('tab', { selected: true }).textContent).toContain('math.ts')
   })
 })

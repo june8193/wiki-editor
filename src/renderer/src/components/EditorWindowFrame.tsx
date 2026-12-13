@@ -68,7 +68,6 @@ interface RightSidebarState {
 export type WindowFramePaneWorkspaceProps = Omit<
   PaneWorkspaceProps,
   | 'jumpTargetByPane'
-  | 'historyByPane'
   | 'onActiveHeadingChange'
   | 'getPaneFindControl'
   | 'isShortcutDisabled'
@@ -441,9 +440,7 @@ export function EditorWindowFrame({
       onNavigateLink: navigation.navigateMarkdownLink,
       onSymbolNavigate: navigation.handleSymbolNavigate,
       onSymbolContextMenu: navigation.handleSymbolContextMenu,
-      onFindReferences: navigation.handleFindReferences,
-      onGoBack: (paneId) => void navigation.goBack(paneId),
-      onGoForward: (paneId) => void navigation.goForward(paneId)
+      onFindReferences: navigation.handleFindReferences
     }),
     [navigation, paneWorkspaceProps.actions]
   )
@@ -480,6 +477,7 @@ export function EditorWindowFrame({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (isEventOutsideShell(event.target, shellRef.current)) return
       if (event.defaultPrevented || effectiveShortcutDisabled) return
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.key === 'ArrowLeft') {
@@ -491,6 +489,7 @@ export function EditorWindowFrame({
       }
     }
     const handleMouseUp = (event: MouseEvent): void => {
+      if (isEventOutsideShell(event.target, shellRef.current)) return
       if (effectiveShortcutDisabled) return
       if (event.button === 3) {
         event.preventDefault()
@@ -506,7 +505,7 @@ export function EditorWindowFrame({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('mouseup', handleMouseUp)
     }
-  }, [activePaneId, effectiveShortcutDisabled, navigation])
+  }, [activePaneId, effectiveShortcutDisabled, navigation, shellRef])
 
   const activePane = paneWorkspaceProps.layout.panes[paneWorkspaceProps.layout.activePaneId]
   const activeTab = getPaneActiveTab(activePane)
@@ -562,7 +561,6 @@ export function EditorWindowFrame({
               {...paneWorkspaceProps}
               isShortcutDisabled={effectiveShortcutDisabled}
               jumpTargetByPane={navState.jumpTargetByPane}
-              historyByPane={navState.historyByPane}
               getPaneFindControl={paneFind.getPaneFindControl}
               onActiveHeadingChange={navigation.reportActiveHeading}
               actions={paneActions}

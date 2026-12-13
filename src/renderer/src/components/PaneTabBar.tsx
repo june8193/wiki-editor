@@ -44,8 +44,6 @@ export interface PaneInteractionActions extends TabDragDropActions {
     options?: OpenSnapshotTabOptions
   ) => SnapshotTabItem
   onUpdateSnapshotScrollTop?: (paneId: PaneId, tabId: string, scrollTop: number) => void
-  onGoBack?: (paneId: PaneId) => void
-  onGoForward?: (paneId: PaneId) => void
   onNavigateLink?: (paneId: PaneId, tabId: string, href: string) => void
   onSymbolNavigate?: (paneId: PaneId, tabId: string, request: SymbolNavigateRequest) => void
   onSymbolContextMenu?: (paneId: PaneId, tabId: string, request: SymbolNavigateRequest) => void
@@ -66,7 +64,6 @@ interface PaneTabBarProps {
   canMoveToSplit: boolean
   buffers: DocumentBufferSnapshot
   dragState: TabDragUiState
-  history?: { canGoBack: boolean; canGoForward: boolean }
   actions: Pick<
     PaneInteractionActions,
     | 'onActivateTab'
@@ -79,8 +76,6 @@ interface PaneTabBarProps {
     | 'onDropTabInWindow'
     | 'onEndTabDrag'
     | 'onPinTab'
-    | 'onGoBack'
-    | 'onGoForward'
   >
 }
 
@@ -95,7 +90,6 @@ export function PaneTabBar({
   canMoveToSplit,
   buffers,
   dragState,
-  history,
   actions
 }: PaneTabBarProps) {
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
@@ -116,28 +110,6 @@ export function PaneTabBar({
         handleTabMoveDrop(event, dragState, paneId, actions, { stopPropagation: true })
       }
     >
-      <div className="pane-history-controls">
-        <button
-          type="button"
-          className="pane-history-btn"
-          aria-label="이전 위치로 이동"
-          title="이전 위치로 이동 (Alt+←)"
-          disabled={!history?.canGoBack}
-          onClick={() => actions.onGoBack?.(paneId)}
-        >
-          ←
-        </button>
-        <button
-          type="button"
-          className="pane-history-btn"
-          aria-label="다음 위치로 이동"
-          title="다음 위치로 이동 (Alt+→)"
-          disabled={!history?.canGoForward}
-          onClick={() => actions.onGoForward?.(paneId)}
-        >
-          →
-        </button>
-      </div>
       {tabs.map((tab, index) => {
         const descriptor = describeTab(tab, { buffers })
         if (!descriptor.isRenderable) return null

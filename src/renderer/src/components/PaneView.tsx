@@ -45,7 +45,6 @@ interface PaneViewProps {
   diffSplitRatio?: number
   onChangeDiffSplitRatio?: (nextRatio: number) => void
   dragState: TabDragUiState
-  history?: { canGoBack: boolean; canGoForward: boolean }
   findControl?: PaneFindControl
   onActiveHeadingChange?: (report: OutlineActiveHeadingReport) => void
   actions: PaneInteractionActions
@@ -69,7 +68,6 @@ export function PaneView({
   diffSplitRatio,
   onChangeDiffSplitRatio,
   dragState,
-  history,
   findControl,
   onActiveHeadingChange,
   actions
@@ -159,7 +157,6 @@ export function PaneView({
           canMoveToSplit={canMoveToSplit}
           buffers={buffers}
           dragState={dragState}
-          history={history}
           actions={actions}
         />
       )}
