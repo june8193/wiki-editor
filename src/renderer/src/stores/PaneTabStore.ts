@@ -135,6 +135,11 @@ export interface CloseTabResult {
   isLastReferenceForBuffer: boolean
 }
 
+export interface CloseTabsResult {
+  closedTabs: readonly TabItem[]
+  lastReferenceBufferKeys: readonly string[]
+}
+
 export type PaneTabTransition =
   | { type: 'tab-opened'; paneId: PaneId; tab: TabItem }
   | {
@@ -821,9 +826,45 @@ export class PaneTabStore {
   }
 
   closeTab(paneId: PaneId, tabId: string): CloseTabResult | null {
-    const { nextPane, removed } = removeTabFromPane(this.state.panes[paneId], tabId)
-    if (!removed) return null
+    const { closedTabs, lastReferenceBufferKeys } = this.closeTabs(paneId, [tabId])
+    if (closedTabs.length === 0) return null
+    return {
+      closedTab: closedTabs[0],
+      isLastReferenceForBuffer: lastReferenceBufferKeys.length > 0
+    }
+  }
 
+  closeTabs(paneId: PaneId, tabIds: readonly string[]): CloseTabsResult {
+    if (tabIds.length === 0) {
+      return { closedTabs: [], lastReferenceBufferKeys: [] }
+    }
+
+    const pane = this.state.panes[paneId]
+    const targetIdSet = new Set(tabIds)
+    const closedTabs = pane.tabs.filter((tab) => targetIdSet.has(tab.id))
+    if (closedTabs.length === 0) {
+      return { closedTabs: [], lastReferenceBufferKeys: [] }
+    }
+
+    const nextTabs = pane.tabs.filter((tab) => !targetIdSet.has(tab.id))
+    let nextActiveTabId = pane.activeTabId
+    if (pane.activeTabId && targetIdSet.has(pane.activeTabId)) {
+      if (nextTabs.length === 0) {
+        nextActiveTabId = null
+      } else {
+        const activeIndex = pane.tabs.findIndex((tab) => tab.id === pane.activeTabId)
+        const survivingBefore = pane.tabs
+          .slice(0, activeIndex)
+          .filter((tab) => !targetIdSet.has(tab.id)).length
+        nextActiveTabId = nextTabs[Math.min(survivingBefore, nextTabs.length - 1)].id
+      }
+    }
+
+    const nextPane: PaneState = {
+      ...pane,
+      tabs: nextTabs,
+      activeTabId: nextActiveTabId
+    }
     const nextPrimary = paneId === 'primary' ? nextPane : this.state.panes.primary
     const nextSecondary = paneId === 'secondary' ? nextPane : this.state.panes.secondary
     const reconciled = collapseOrPromoteSplitLayout(
@@ -833,21 +874,39 @@ export class PaneTabStore {
       this.state.activePaneId,
       paneId === 'primary' && this.state.splitMode !== 'single'
     )
-    const isLastReferenceForBuffer =
-      removed.kind === 'document' &&
-      !hasBufferReferenceInPanes(reconciled.panes, removed.bufferKey)
+
+    const lastReferenceBufferKeys: string[] = []
+    const lastReferenceSet = new Set<string>()
+    for (const closedTab of closedTabs) {
+      if (
+        closedTab.kind === 'document' &&
+        !lastReferenceSet.has(closedTab.bufferKey) &&
+        !hasBufferReferenceInPanes(reconciled.panes, closedTab.bufferKey)
+      ) {
+        lastReferenceSet.add(closedTab.bufferKey)
+        lastReferenceBufferKeys.push(closedTab.bufferKey)
+      }
+    }
+
+    const transitions: PaneTabTransition[] = closedTabs.map((closedTab) => ({
+      type: 'tab-closed',
+      paneId,
+      closedTab,
+      isLastReferenceForBuffer:
+        closedTab.kind === 'document' && lastReferenceSet.has(closedTab.bufferKey)
+    }))
 
     this.commit(
       {
         ...this.state,
         ...reconciled
       },
-      [{ type: 'tab-closed', paneId, closedTab: removed, isLastReferenceForBuffer }]
+      transitions
     )
 
     return {
-      closedTab: removed,
-      isLastReferenceForBuffer
+      closedTabs,
+      lastReferenceBufferKeys
     }
   }
 

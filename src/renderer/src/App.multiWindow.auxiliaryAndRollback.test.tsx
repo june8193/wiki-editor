@@ -201,7 +201,9 @@ describe('Auxiliary window shell, tab detach/merge, and close guards (<App />)',
       '분할 영역으로 이동',
       '분할 영역에 복제 열기',
       '새 창으로 이동',
-      '닫기'
+      '닫기',
+      '다른 탭 모두 닫기',
+      '모든 탭 닫기'
     ])
     const detachMenuItem = within(menu).getByRole('menuitem', { name: '새 창으로 이동' })
     expect(detachMenuItem).not.toBeDisabled()

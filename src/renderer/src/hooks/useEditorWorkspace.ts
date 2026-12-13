@@ -111,6 +111,8 @@ export function useEditorWorkspace({
       onFocusPane: tabStore.focusPane,
       onActivateTab: tabStore.activateTab,
       onCloseTab: syncClient.requestCloseTab,
+      onCloseOtherTabs: syncClient.requestCloseOtherTabs,
+      onCloseAllTabs: syncClient.requestCloseAllTabs,
       onMoveTab: tabStore.moveTab,
       onDuplicateTab: tabStore.duplicateTabToOtherPane,
       ...(canDetachToNewWindow

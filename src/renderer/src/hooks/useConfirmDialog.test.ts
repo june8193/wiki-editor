@@ -192,6 +192,32 @@ describe('useConfirmDialog & promptUnsavedWorkspaceChanges', () => {
     await expect(overriddenByCloseTabPromise).resolves.toBe(false)
     expect(result.current.pendingDialog?.confirmLabel).toBe('저장 후 닫기')
 
+    // 2c. Batch dirty tab close shows summary message and '모두 저장 후 닫기'
+    act(() => {
+      result.current.confirmCloseDirtyTab({
+        buffer: {
+          key: 'c:/wiki/a.md',
+          path: 'C:/wiki/a.md',
+          name: 'a.md',
+          content: '',
+          savedContent: 'old',
+          isDirty: true,
+          isReadOnly: false,
+          isImage: false
+        },
+        dirtyCount: 3,
+        dirtySummary: 'a.md 외 2개',
+        saveAndClose: async () => true,
+        discardAndClose: () => undefined
+      } as never)
+    })
+    expect(result.current.pendingDialog?.confirmLabel).toBe('모두 저장 후 닫기')
+    expect(result.current.pendingDialog?.secondaryLabel).toBe('버리고 닫기')
+    expect(result.current.pendingDialog?.message).toContain('a.md 외 2개')
+    act(() => {
+      result.current.dismissDialog()
+    })
+
     // 3. Unmount settles any open confirm with false
     let unmountPromise!: Promise<boolean>
     act(() => {

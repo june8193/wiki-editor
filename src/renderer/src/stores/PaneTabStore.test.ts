@@ -1070,4 +1070,70 @@ describe('PaneTabStore', () => {
     store.closeAllSnapshotTabs()
     expect(store.getSnapshot().panes.primary.tabs.map((t) => t.id)).toEqual([docTab.id])
   })
+
+  it('closes multiple tabs atomically via closeTabs, recalculates active tab, collapses/promotes split layout, returns lastReferenceBufferKeys, and emits tab-closed events', () => {
+    const transitions: PaneTabTransition[] = []
+    const store = new PaneTabStore({
+      onTransition: (transition) => transitions.push(transition)
+    })
+
+    const a = store.openTab('c:/wiki/a.md')
+    const b = store.openTab('c:/wiki/b.md')
+    const c = store.openTab('c:/wiki/c.md')
+    const d = store.openTab('c:/wiki/d.md')
+    // Activate b, then close [a, b, d] -> c should become active
+    store.activateTab('primary', b.id)
+
+    // Also open a.md in secondary so a.md is NOT a last-reference buffer when closed in primary
+    store.openTab('c:/wiki/a.md', { paneId: 'secondary' })
+    store.focusPane('primary')
+
+    const snapshotNotifications: number[] = []
+    const unsubscribe = store.subscribe(() => {
+      snapshotNotifications.push(1)
+    })
+
+    transitions.length = 0
+    const result = store.closeTabs('primary', [a.id, b.id, d.id, 'non-existent-id'])
+    unsubscribe()
+
+    expect(snapshotNotifications).toHaveLength(1)
+    expect(result.closedTabs.map((t) => t.id)).toEqual([a.id, b.id, d.id])
+    expect(result.lastReferenceBufferKeys).toEqual([b.bufferKey, d.bufferKey])
+
+    let snap = store.getSnapshot()
+    expect(snap.panes.primary.tabs.map((t) => t.id)).toEqual([c.id])
+    expect(snap.panes.primary.activeTabId).toBe(c.id)
+    expect(snap.splitMode).toBe('horizontal')
+
+    expect(transitions).toEqual([
+      { type: 'tab-closed', paneId: 'primary', closedTab: a, isLastReferenceForBuffer: false },
+      { type: 'tab-closed', paneId: 'primary', closedTab: b, isLastReferenceForBuffer: true },
+      { type: 'tab-closed', paneId: 'primary', closedTab: d, isLastReferenceForBuffer: true }
+    ])
+
+    // Closing all tabs in primary promotes secondary to primary and collapses split mode
+    transitions.length = 0
+    const promoteResult = store.closeTabs('primary', [c.id])
+    expect(promoteResult.closedTabs.map((t) => t.id)).toEqual([c.id])
+    expect(promoteResult.lastReferenceBufferKeys).toEqual([c.bufferKey])
+
+    snap = store.getSnapshot()
+    expect(snap.splitMode).toBe('single')
+    expect(snap.activePaneId).toBe('primary')
+    expect(snap.panes.primary.tabs.map((t) => (t.kind === 'document' ? t.bufferKey : t.id))).toEqual([
+      a.bufferKey
+    ])
+    expect(snap.panes.secondary.tabs).toHaveLength(0)
+
+    // Splitting again and closing all tabs in secondary collapses split mode back to single
+    const e = store.openTab('c:/wiki/e.md', { paneId: 'secondary' })
+    expect(store.getSnapshot().splitMode).toBe('horizontal')
+    const secondaryClose = store.closeTabs('secondary', [e.id])
+    expect(secondaryClose.lastReferenceBufferKeys).toEqual([e.bufferKey])
+    snap = store.getSnapshot()
+    expect(snap.splitMode).toBe('single')
+    expect(snap.activePaneId).toBe('primary')
+    expect(snap.panes.secondary.tabs).toHaveLength(0)
+  })
 })

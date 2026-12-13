@@ -27,6 +27,8 @@ export interface PaneInteractionActions extends TabDragDropActions {
   onFocusPane: (paneId: PaneId) => void
   onActivateTab: (paneId: PaneId, tabId: string) => void
   onCloseTab: (paneId: PaneId, tabId: string) => void
+  onCloseOtherTabs?: (paneId: PaneId, tabId: string) => void
+  onCloseAllTabs?: (paneId: PaneId) => void
   onDuplicateTab: (sourcePaneId: PaneId, tabId: string) => void
   onDetachTabToNewWindow?: (paneId: PaneId, tabId: string) => void
   onStartTabDrag: (paneId: PaneId, tabId: string) => void
@@ -68,6 +70,8 @@ interface PaneTabBarProps {
     PaneInteractionActions,
     | 'onActivateTab'
     | 'onCloseTab'
+    | 'onCloseOtherTabs'
+    | 'onCloseAllTabs'
     | 'onMoveTab'
     | 'onDuplicateTab'
     | 'onDetachTabToNewWindow'
@@ -245,6 +249,31 @@ export function PaneTabBar({
             }}
           >
             닫기
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-item"
+            disabled={tabs.length <= 1 || !actions.onCloseOtherTabs}
+            onClick={() => {
+              const targetTabId = contextMenu.tabId
+              setContextMenu(null)
+              actions.onCloseOtherTabs?.(paneId, targetTabId)
+            }}
+          >
+            다른 탭 모두 닫기
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-item is-danger"
+            disabled={!actions.onCloseAllTabs}
+            onClick={() => {
+              setContextMenu(null)
+              actions.onCloseAllTabs?.(paneId)
+            }}
+          >
+            모든 탭 닫기
           </button>
         </div>
       )}

@@ -49,6 +49,8 @@ export interface DirtyTabClosePrompt {
   paneId: PaneId
   tabId: string
   buffer: DocumentBuffer
+  dirtyCount?: number
+  dirtySummary?: string
   saveAndClose: () => Promise<boolean>
   discardAndClose: () => void
 }
@@ -988,37 +990,107 @@ export class RendererBufferSyncClient {
   }
 
   forceCloseTab = (paneId: PaneId, tabId: string): void => {
-    const result = this.tabStore.closeTab(paneId, tabId)
-    if (result?.isLastReferenceForBuffer && result.closedTab.kind === 'document') {
-      this.cleanupClosedLocalBuffers([result.closedTab.bufferKey])
+    this.forceCloseTabs(paneId, [tabId])
+  }
+
+  forceCloseTabs = (paneId: PaneId, tabIds: readonly string[]): void => {
+    const result = this.tabStore.closeTabs(paneId, tabIds)
+    if (result.lastReferenceBufferKeys.length > 0) {
+      this.cleanupClosedLocalBuffers(result.lastReferenceBufferKeys)
       return
     }
     this.syncCurrentLayoutTabs()
   }
 
+  requestCloseOtherTabs = (paneId: PaneId, keepTabId: string): void => {
+    const pane = this.tabStore.getSnapshot().panes[paneId]
+    if (!pane.tabs.some((tab) => tab.id === keepTabId)) return
+    const targetTabIds = pane.tabs.filter((tab) => tab.id !== keepTabId).map((tab) => tab.id)
+    this.requestCloseTabs(paneId, targetTabIds)
+  }
+
+  requestCloseAllTabs = (paneId: PaneId): void => {
+    const pane = this.tabStore.getSnapshot().panes[paneId]
+    const targetTabIds = pane.tabs.map((tab) => tab.id)
+    this.requestCloseTabs(paneId, targetTabIds)
+  }
+
+  requestCloseTabs = (paneId: PaneId, tabIds: readonly string[]): void => {
+    if (tabIds.length === 0) return
+    const snapshot = this.tabStore.getSnapshot()
+    const targetPane = snapshot.panes[paneId]
+    const targetIdSet = new Set(tabIds)
+    const targetTabs = targetPane.tabs.filter((tab) => targetIdSet.has(tab.id))
+    if (targetTabs.length === 0) return
+
+    const localTabCounts = new Map<string, number>()
+    for (const pane of [snapshot.panes.primary, snapshot.panes.secondary]) {
+      for (const tab of pane.tabs) {
+        if (tab.kind === 'document') {
+          localTabCounts.set(tab.bufferKey, (localTabCounts.get(tab.bufferKey) ?? 0) + 1)
+        }
+      }
+    }
+
+    const closingCounts = new Map<string, number>()
+    for (const tab of targetTabs) {
+      if (tab.kind === 'document') {
+        closingCounts.set(tab.bufferKey, (closingCounts.get(tab.bufferKey) ?? 0) + 1)
+      }
+    }
+
+    const dirtyEntries: Array<{ tabId: string; buffer: DocumentBuffer }> = []
+    const seenDirtyKeys = new Set<string>()
+    for (const tab of targetTabs) {
+      if (tab.kind !== 'document' || seenDirtyKeys.has(tab.bufferKey)) continue
+      const localCount = localTabCounts.get(tab.bufferKey) ?? 0
+      const closingCount = closingCounts.get(tab.bufferKey) ?? 0
+      const hasRemainingLocalTab = localCount > closingCount
+      const hasOtherWindowTab =
+        (this.effectiveTabCounts[tab.bufferKey] ?? localCount) > localCount
+      if (hasRemainingLocalTab || hasOtherWindowTab) continue
+
+      const buffer = this.bufferStore.getBuffer(tab.bufferKey)
+      if (buffer?.isDirty) {
+        seenDirtyKeys.add(tab.bufferKey)
+        dirtyEntries.push({ tabId: tab.id, buffer })
+      }
+    }
+
+    const targetTabIds = targetTabs.map((tab) => tab.id)
+    if (dirtyEntries.length === 0) {
+      this.forceCloseTabs(paneId, targetTabIds)
+      return
+    }
+
+    void this.bufferApi.setAutoSavePaused(true).catch(() => undefined)
+    const first = dirtyEntries[0]
+    const dirtyCount = dirtyEntries.length
+    const dirtySummary =
+      dirtyCount === 1 ? first.buffer.name : `${first.buffer.name} 외 ${dirtyCount - 1}개`
+
+    this.onConfirmCloseDirtyTab({
+      paneId,
+      tabId: first.tabId,
+      buffer: first.buffer,
+      dirtyCount,
+      dirtySummary,
+      saveAndClose: async () => {
+        for (const entry of dirtyEntries) {
+          const ok = await this.ensureSavedBuffer(entry.buffer.key)
+          if (!ok) return false
+        }
+        this.forceCloseTabs(paneId, targetTabIds)
+        return true
+      },
+      discardAndClose: () => {
+        this.forceCloseTabs(paneId, targetTabIds)
+      }
+    })
+  }
+
   requestCloseTab = (paneId: PaneId, tabId: string): void => {
-    const tab = this.tabStore.getTab(paneId, tabId)
-    if (!tab) return
-    if (tab.kind !== 'document') {
-      this.forceCloseTab(paneId, tabId)
-      return
-    }
-    const buffer = this.bufferStore.getBuffer(tab.bufferKey)
-    const hasOtherTabAcrossWindows =
-      this.tabStore.hasOtherTabForBuffer(tab.bufferKey, tab.id) ||
-      (this.effectiveTabCounts[tab.bufferKey] ?? 1) > 1
-    if (buffer?.isDirty && !hasOtherTabAcrossWindows) {
-      void this.bufferApi.setAutoSavePaused(true).catch(() => undefined)
-      this.onConfirmCloseDirtyTab({
-        paneId,
-        tabId,
-        buffer,
-        saveAndClose: () => this.saveAndCloseTab(paneId, tabId),
-        discardAndClose: () => this.forceCloseTab(paneId, tabId)
-      })
-      return
-    }
-    this.forceCloseTab(paneId, tabId)
+    this.requestCloseTabs(paneId, [tabId])
   }
 
   saveAndCloseTab = async (paneId: PaneId, tabId: string): Promise<boolean> => {

@@ -87,10 +87,14 @@ export function useConfirmDialog() {
 
   const confirmCloseDirtyTab = useCallback(
     (request: DirtyTabCloseRequest): void => {
+      const isBatch = (request.dirtyCount ?? 1) > 1
+      const summary = request.dirtySummary ?? request.buffer.name
       setPendingDialog({
         title: '저장하지 않은 변경 사항',
-        message: `"${request.buffer.name}"에 저장하지 않은 변경 사항이 있습니다. 저장하고 닫을까요?`,
-        confirmLabel: '저장 후 닫기',
+        message: isBatch
+          ? `"${summary}"에 저장하지 않은 변경 사항이 있습니다. 모두 저장하고 닫을까요?`
+          : `"${request.buffer.name}"에 저장하지 않은 변경 사항이 있습니다. 저장하고 닫을까요?`,
+        confirmLabel: isBatch ? '모두 저장 후 닫기' : '저장 후 닫기',
         secondaryLabel: '버리고 닫기',
         onConfirm: async () => {
           updatePendingDialog(null)

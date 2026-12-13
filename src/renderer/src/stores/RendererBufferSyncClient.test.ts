@@ -1018,4 +1018,164 @@ describe('RendererBufferSyncClient race guards', () => {
       hub.dispose()
     }
   })
+
+  it('batch-closes tabs via requestCloseOtherTabs / requestCloseAllTabs / requestCloseTabs with last-reference dirty detection, single prompt summary, auto-save pause, and sequential save abort', async () => {
+    const files = new Map<string, string>([
+      ['C:/wiki/keep.md', '# Keep'],
+      ['C:/wiki/dirty1.md', '# Dirty 1'],
+      ['C:/wiki/dirty2.md', '# Dirty 2'],
+      ['C:/wiki/shared-pane.md', '# Shared Pane'],
+      ['C:/wiki/shared-win.md', '# Shared Win'],
+      ['C:/wiki/clean.md', '# Clean']
+    ])
+    let failWritePath: string | null = null
+    const hub = new SharedDocumentBufferHub({
+      initialAutoSaveConfig: { autoSave: false },
+      storage: {
+        readWorkspaceFile: async (filePath) => files.get(filePath) ?? '',
+        writeWorkspaceFile: async (filePath, content) => {
+          if (failWritePath === filePath) {
+            throw new Error('Disk write failed')
+          }
+          files.set(filePath, content)
+        },
+        getConfigPath: async () => 'C:/Users/test/config.json',
+        readConfigRaw: async () => '{}',
+        saveConfigRaw: async () => ({})
+      }
+    })
+
+    const w1 = attachWindowClient(hub, 1)
+    const w2 = attachWindowClient(hub, 2)
+    const setAutoSavePausedSpy = vi.spyOn(w1.bufferApi, 'setAutoSavePaused')
+    const onConfirm1 = vi.fn()
+    // Replace client1 with a spyable onConfirmCloseDirtyTab
+    const client1 = new RendererBufferSyncClient({
+      bufferStore: w1.bufferStore,
+      tabStore: w1.tabStore,
+      bufferApi: w1.bufferApi,
+      onError: w1.onError,
+      onConfirmCloseDirtyTab: onConfirm1
+    })
+
+    const stop1 = client1.start()
+    const stop2 = w2.client.start()
+
+    try {
+      // Open shared-win.md in window 2 so it has a reference in another window
+      await w2.client.openWorkspaceFile({
+        name: 'shared-win.md',
+        path: 'C:/wiki/shared-win.md',
+        relativePath: 'shared-win.md',
+        kind: 'file'
+      })
+
+      // Open tabs in window 1 primary
+      const keep = (await client1.openWorkspaceFile({
+        name: 'keep.md',
+        path: 'C:/wiki/keep.md',
+        relativePath: 'keep.md',
+        kind: 'file'
+      }))!
+      const dirty1 = (await client1.openWorkspaceFile({
+        name: 'dirty1.md',
+        path: 'C:/wiki/dirty1.md',
+        relativePath: 'dirty1.md',
+        kind: 'file'
+      }))!
+      const dirty2 = (await client1.openWorkspaceFile({
+        name: 'dirty2.md',
+        path: 'C:/wiki/dirty2.md',
+        relativePath: 'dirty2.md',
+        kind: 'file'
+      }))!
+      const sharedPane = (await client1.openWorkspaceFile({
+        name: 'shared-pane.md',
+        path: 'C:/wiki/shared-pane.md',
+        relativePath: 'shared-pane.md',
+        kind: 'file'
+      }))!
+      const sharedWin = (await client1.openWorkspaceFile({
+        name: 'shared-win.md',
+        path: 'C:/wiki/shared-win.md',
+        relativePath: 'shared-win.md',
+        kind: 'file'
+      }))!
+      const clean = (await client1.openWorkspaceFile({
+        name: 'clean.md',
+        path: 'C:/wiki/clean.md',
+        relativePath: 'clean.md',
+        kind: 'file'
+      }))!
+      // Also open a Diff tab in primary and shared-pane.md in secondary
+      w1.tabStore.openDiffTab({
+        kind: 'unstaged',
+        path: 'clean.md',
+        status: 'M'
+      })
+      w1.tabStore.openTab(sharedPane.buffer.key, { paneId: 'secondary' })
+
+      // Make dirty1, dirty2, sharedPane, sharedWin dirty
+      client1.updateBufferContent(dirty1.buffer.key, '# Dirty 1 edited')
+      client1.updateBufferContent(dirty2.buffer.key, '# Dirty 2 edited')
+      client1.updateBufferContent(sharedPane.buffer.key, '# Shared Pane edited')
+      client1.updateBufferContent(sharedWin.buffer.key, '# Shared Win edited')
+
+      // Wait for window 2 tab count sync
+      await vi.waitFor(() => {
+        expect(w1.bufferStore.getBuffer(sharedWin.buffer.key)?.isDirty).toBe(true)
+      })
+
+      // 1) Closing tabs that have no last-reference dirty buffers (clean, diff, sharedPane, sharedWin) closes immediately without prompt
+      client1.requestCloseTabs('primary', [sharedPane.tab.id, sharedWin.tab.id, clean.tab.id])
+      expect(onConfirm1).not.toHaveBeenCalled()
+      expect(w1.tabStore.getSnapshot().panes.primary.tabs.map((t) => t.id)).toEqual([
+        keep.tab.id,
+        dirty1.tab.id,
+        dirty2.tab.id,
+        expect.any(String)
+      ])
+
+      // 2) requestCloseOtherTabs keeping keep.md -> dirty1 & dirty2 are last-reference dirty buffers (2 total)
+      client1.requestCloseOtherTabs('primary', keep.tab.id)
+      expect(setAutoSavePausedSpy).toHaveBeenCalledWith(true)
+      expect(onConfirm1).toHaveBeenCalledTimes(1)
+      const prompt = onConfirm1.mock.calls[0][0]
+      expect(prompt.dirtyCount).toBe(2)
+      expect(prompt.dirtySummary).toBe('dirty1.md 외 1개')
+
+      // 3) Sequential save failure on dirty2 aborts closing (dirty1 saved, dirty2 fails -> no tabs closed)
+      failWritePath = 'C:/wiki/dirty2.md'
+      const aborted = await prompt.saveAndClose()
+      expect(aborted).toBe(false)
+      expect(files.get('C:/wiki/dirty1.md')).toBe('# Dirty 1 edited')
+      expect(w1.tabStore.getSnapshot().panes.primary.tabs).toHaveLength(4)
+
+      // 4) Retry saveAndClose after fixing write error -> saves dirty2 and closes all other tabs
+      failWritePath = null
+      const saved = await prompt.saveAndClose()
+      expect(saved).toBe(true)
+      expect(files.get('C:/wiki/dirty2.md')).toBe('# Dirty 2 edited')
+      expect(w1.tabStore.getSnapshot().panes.primary.tabs.map((t) => t.id)).toEqual([keep.tab.id])
+
+      // 5) requestCloseAllTabs on primary with dirty keep.md -> prompts with dirtyCount 1, discardAndClose closes all
+      onConfirm1.mockClear()
+      client1.updateBufferContent(keep.buffer.key, '# Keep edited')
+      client1.requestCloseAllTabs('primary')
+      expect(onConfirm1).toHaveBeenCalledTimes(1)
+      const allPrompt = onConfirm1.mock.calls[0][0]
+      expect(allPrompt.dirtyCount).toBe(1)
+      expect(allPrompt.dirtySummary).toBe('keep.md')
+      allPrompt.discardAndClose()
+      // Primary was emptied -> secondary (shared-pane.md) promoted to primary
+      expect(w1.tabStore.getSnapshot().splitMode).toBe('single')
+      expect(w1.tabStore.getSnapshot().panes.primary.tabs).toHaveLength(1)
+    } finally {
+      stop1()
+      stop2()
+      w1.detach()
+      w2.detach()
+      hub.dispose()
+    }
+  })
 })
