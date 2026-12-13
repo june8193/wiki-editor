@@ -62,6 +62,11 @@ import {
   type DiffTextRange,
   type UnifiedDiffSideCell
 } from '../utils/unifiedDiff'
+import {
+  analyzeMarkdownRenderedDiff,
+  type FrontmatterDiffEntry,
+  type MarkdownDiffBlockAnnotation
+} from '../utils/markdownRenderedDiff'
 import { DocumentFindBar } from './DocumentFindBar'
 
 export type GitDiffContentState =
@@ -354,7 +359,9 @@ function RenderedDiffPane({
   emptyMessage,
   flexBasisPct,
   theme,
-  documentPath
+  documentPath,
+  diffBlocks,
+  activeDiffChangeIndex
 }: {
   side: 'old' | 'new'
   label: string
@@ -363,6 +370,8 @@ function RenderedDiffPane({
   flexBasisPct: number
   theme: ThemeMode
   documentPath?: string
+  diffBlocks?: readonly MarkdownDiffBlockAnnotation[] | null
+  activeDiffChangeIndex?: number | null
 }) {
   return (
     <div
@@ -378,8 +387,76 @@ function RenderedDiffPane({
           scrollTop={0}
           theme={theme}
           documentPath={documentPath}
+          diffBlocks={diffBlocks}
+          activeDiffChangeIndex={activeDiffChangeIndex}
           testId={`diff-rendered-${side}`}
         />
+      )}
+    </div>
+  )
+}
+
+const FRONTMATTER_STATUS_LABEL: Record<FrontmatterDiffEntry['status'], string> = {
+  added: '추가',
+  removed: '삭제',
+  modified: '수정'
+}
+
+function RenderedFrontmatterCard({
+  entries,
+  isExpanded,
+  onToggle
+}: {
+  entries: readonly FrontmatterDiffEntry[]
+  isExpanded: boolean
+  onToggle: () => void
+}) {
+  if (entries.length === 0) {
+    return null
+  }
+  return (
+    <div className="git-diff-frontmatter-card">
+      <button
+        type="button"
+        className="git-diff-frontmatter-toggle"
+        aria-expanded={isExpanded}
+        onClick={onToggle}
+      >
+        <span className="git-diff-frontmatter-chevron" aria-hidden="true">
+          {isExpanded ? '▾' : '▸'}
+        </span>
+        <span className="git-diff-frontmatter-title">프론트매터 변경</span>
+        <span className="git-diff-frontmatter-count">{entries.length}</span>
+      </button>
+      {isExpanded && (
+        <ul className="git-diff-frontmatter-list">
+          {entries.map((entry) => (
+            <li
+              key={entry.key}
+              className={`git-diff-frontmatter-item is-${entry.status}`}
+            >
+              <span className="git-diff-frontmatter-badge">
+                {FRONTMATTER_STATUS_LABEL[entry.status]}
+              </span>
+              <span className="git-diff-frontmatter-key">{entry.key}</span>
+              <span className="git-diff-frontmatter-values">
+                {entry.status === 'modified' ? (
+                  <>
+                    <span className="git-diff-frontmatter-old">{entry.oldValue}</span>
+                    <span className="git-diff-frontmatter-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <span className="git-diff-frontmatter-new">{entry.newValue}</span>
+                  </>
+                ) : entry.status === 'removed' ? (
+                  <span className="git-diff-frontmatter-old">{entry.oldValue}</span>
+                ) : (
+                  <span className="git-diff-frontmatter-new">{entry.newValue}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   )
@@ -408,6 +485,9 @@ function GitDiffViewerInner({
   const [uncontrolledSplitRatio, setUncontrolledSplitRatio] = useState(DEFAULT_SPLIT_RATIO)
   const [observedScrollElement, setObservedScrollElement] = useState<HTMLDivElement | null>(null)
   const [tableWidth, setTableWidth] = useState(0)
+  const [activeChangeIndex, setActiveChangeIndex] = useState(-1)
+  const [changeNavNonce, setChangeNavNonce] = useState(0)
+  const [isFrontmatterExpanded, setIsFrontmatterExpanded] = useState(true)
   const scrollElementRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
   const renderedSplitRef = useRef<HTMLDivElement | null>(null)
@@ -456,6 +536,55 @@ function GitDiffViewerInner({
     [parsed, viewMode]
   )
   const fileKey = useMemo(() => formatGitDiffTabKey(request), [request])
+  const renderedAnalysis = useMemo(() => {
+    if (effectiveViewMode !== 'rendered' || !loadedContents || loadedContents.isBinary) {
+      return null
+    }
+    return analyzeMarkdownRenderedDiff({
+      oldContent: loadedContents.oldContent,
+      newContent: loadedContents.newContent,
+      rawPatch: loadedDiff?.rawPatch
+    })
+  }, [effectiveViewMode, loadedContents, loadedDiff?.rawPatch])
+  const totalRenderedChanges = renderedAnalysis?.totalChanges ?? 0
+
+  useEffect(() => {
+    setActiveChangeIndex(-1)
+  }, [fileKey, totalRenderedChanges])
+
+  useEffect(() => {
+    if (
+      effectiveViewMode !== 'rendered' ||
+      activeChangeIndex < 0 ||
+      !renderedSplitRef.current
+    ) {
+      return
+    }
+    const targets = renderedSplitRef.current.querySelectorAll(
+      `[data-diff-change-index="${activeChangeIndex}"]`
+    )
+    for (const target of targets) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'center' })
+      }
+    }
+  }, [activeChangeIndex, changeNavNonce, effectiveViewMode])
+
+  const handleNavigateChange = useCallback(
+    (delta: 1 | -1) => {
+      if (totalRenderedChanges <= 0) {
+        return
+      }
+      setActiveChangeIndex((prev) => {
+        if (prev < 0) {
+          return delta > 0 ? 0 : totalRenderedChanges - 1
+        }
+        return (prev + delta + totalRenderedChanges) % totalRenderedChanges
+      })
+      setChangeNavNonce((n) => n + 1)
+    },
+    [totalRenderedChanges]
+  )
   const totalRows = viewMode === 'side-by-side' ? sideBySideRows.length : inlineRows.length
   const {
     isVirtualized,
@@ -747,45 +876,83 @@ function GitDiffViewerInner({
             </div>
           ) : loadedContents?.isBinary ? (
             <div className="git-diff-empty-state">바이너리 파일은 Diff 미리보기를 지원하지 않습니다.</div>
-          ) : loadedContents ? (
-            <div
-              ref={renderedSplitRef}
-              className="git-diff-rendered-split"
-              data-testid="diff-rendered"
-            >
-              <RenderedDiffPane
-                side="old"
-                label={loadedContents.oldLabel}
-                content={loadedContents.oldContent}
-                emptyMessage="새 파일 — 이전 버전이 없습니다."
-                flexBasisPct={roundSplitRatio(effectiveRatio * 100)}
-                theme={theme}
-                documentPath={documentPath}
+          ) : loadedContents && renderedAnalysis ? (
+            <div className="git-diff-rendered-container">
+              <div className="git-diff-rendered-subheader">
+                <div className="git-diff-rendered-change-nav" role="group" aria-label="변경 블록 탐색">
+                  <button
+                    type="button"
+                    className="git-diff-nav-btn"
+                    aria-label="이전 변경"
+                    title="이전 변경"
+                    disabled={totalRenderedChanges === 0}
+                    onClick={() => handleNavigateChange(-1)}
+                  >
+                    ↑
+                  </button>
+                  <span className="git-diff-nav-counter">
+                    {`${activeChangeIndex >= 0 ? activeChangeIndex + 1 : 0} / ${totalRenderedChanges} 변경`}
+                  </span>
+                  <button
+                    type="button"
+                    className="git-diff-nav-btn"
+                    aria-label="다음 변경"
+                    title="다음 변경"
+                    disabled={totalRenderedChanges === 0}
+                    onClick={() => handleNavigateChange(1)}
+                  >
+                    ↓
+                  </button>
+                </div>
+              </div>
+              <RenderedFrontmatterCard
+                entries={renderedAnalysis.frontmatterChanges}
+                isExpanded={isFrontmatterExpanded}
+                onToggle={() => setIsFrontmatterExpanded((prev) => !prev)}
               />
-              <ResizableSeparator
-                orientation="vertical"
-                mode="ratio"
-                value={effectiveRatio}
-                bounds={{
-                  min: MIN_SPLIT_RATIO,
-                  max: MAX_SPLIT_RATIO,
-                  defaultValue: DEFAULT_SPLIT_RATIO
-                }}
-                containerRef={renderedSplitRef}
-                ariaLabel="렌더링 비교 좌우 비율 조절"
-                bodyClassName="is-resizing-diff-split"
-                className="git-diff-rendered-resizer"
-                onChange={handleChangeSplitRatio}
-              />
-              <RenderedDiffPane
-                side="new"
-                label={loadedContents.newLabel}
-                content={loadedContents.newContent}
-                emptyMessage="삭제된 파일 — 이후 버전이 없습니다."
-                flexBasisPct={roundSplitRatio((1 - effectiveRatio) * 100)}
-                theme={theme}
-                documentPath={documentPath}
-              />
+              <div
+                ref={renderedSplitRef}
+                className="git-diff-rendered-split"
+                data-testid="diff-rendered"
+              >
+                <RenderedDiffPane
+                  side="old"
+                  label={loadedContents.oldLabel}
+                  content={loadedContents.oldContent}
+                  emptyMessage="새 파일 — 이전 버전이 없습니다."
+                  flexBasisPct={roundSplitRatio(effectiveRatio * 100)}
+                  theme={theme}
+                  documentPath={documentPath}
+                  diffBlocks={renderedAnalysis.oldBlocks}
+                  activeDiffChangeIndex={activeChangeIndex}
+                />
+                <ResizableSeparator
+                  orientation="vertical"
+                  mode="ratio"
+                  value={effectiveRatio}
+                  bounds={{
+                    min: MIN_SPLIT_RATIO,
+                    max: MAX_SPLIT_RATIO,
+                    defaultValue: DEFAULT_SPLIT_RATIO
+                  }}
+                  containerRef={renderedSplitRef}
+                  ariaLabel="렌더링 비교 좌우 비율 조절"
+                  bodyClassName="is-resizing-diff-split"
+                  className="git-diff-rendered-resizer"
+                  onChange={handleChangeSplitRatio}
+                />
+                <RenderedDiffPane
+                  side="new"
+                  label={loadedContents.newLabel}
+                  content={loadedContents.newContent}
+                  emptyMessage="삭제된 파일 — 이후 버전이 없습니다."
+                  flexBasisPct={roundSplitRatio((1 - effectiveRatio) * 100)}
+                  theme={theme}
+                  documentPath={documentPath}
+                  diffBlocks={renderedAnalysis.newBlocks}
+                  activeDiffChangeIndex={activeChangeIndex}
+                />
+              </div>
             </div>
           ) : null
         ) : state.status === 'loading' ? (

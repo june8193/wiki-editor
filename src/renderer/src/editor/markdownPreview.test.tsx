@@ -774,4 +774,90 @@ describe('markdownPreview local image rendering', () => {
     rerender(<MarkdownPreview content={'---\ntitle: unclosed\n# Fallback'} scrollTop={0} theme="light" />)
     expect(screen.getByRole('heading', { level: 1, name: 'Fallback' })).toBeInTheDocument()
   })
+
+  it('applies optional diff block classes, focus ring, and word highlights without affecting normal preview', () => {
+    const md = ['# Title', '', 'Hello **old** world.', '', 'Added line.'].join('\n')
+
+    const { container, rerender } = render(<MarkdownPreview content={md} scrollTop={0} theme="light" />)
+    expect(container.querySelectorAll('.md-diff-block')).toHaveLength(0)
+    expect(container.querySelectorAll('.md-diff-word-highlight')).toHaveLength(0)
+
+    rerender(
+      <MarkdownPreview
+        content={md}
+        scrollTop={0}
+        theme="light"
+        diffBlocks={[
+          { startLine: 1, endLine: 1, status: 'unchanged', changeIndex: null, wordRanges: [] },
+          {
+            startLine: 3,
+            endLine: 3,
+            status: 'modified',
+            changeIndex: 0,
+            wordRanges: [{ from: 6, to: 9 }]
+          },
+          { startLine: 5, endLine: 5, status: 'added', changeIndex: 1, wordRanges: [] }
+        ]}
+        activeDiffChangeIndex={0}
+      />
+    )
+
+    const h1 = container.querySelector('h1')
+    expect(h1).not.toHaveClass('md-diff-block')
+
+    const modifiedP = container.querySelector('p[data-source-line="3"]')
+    expect(modifiedP).toHaveClass('md-diff-block', 'md-diff-block--modified', 'is-diff-focused')
+    expect(modifiedP).toHaveAttribute('data-diff-change-index', '0')
+
+    const wordMarks = modifiedP?.querySelectorAll('mark.md-diff-word-highlight')
+    expect(wordMarks).toHaveLength(1)
+    expect(wordMarks?.[0].textContent).toBe('old')
+
+    const addedP = container.querySelector('p[data-source-line="5"]')
+    expect(addedP).toHaveClass('md-diff-block', 'md-diff-block--added')
+    expect(addedP).not.toHaveClass('is-diff-focused')
+    expect(addedP).toHaveAttribute('data-diff-change-index', '1')
+  })
+
+  it('aligns word highlights in lists/images and forwards diff attributes onto Mermaid blocks', () => {
+    const md = ['- Item old', '', 'Before ![pic](img.png) after', '', '```mermaid', 'graph TD', '  A --> B', '```'].join('\n')
+    const { container } = render(
+      <MarkdownPreview
+        content={md}
+        scrollTop={0}
+        theme="light"
+        diffBlocks={[
+          {
+            startLine: 1,
+            endLine: 1,
+            status: 'modified',
+            changeIndex: 0,
+            wordRanges: [{ from: 5, to: 8 }] // "old" in "Item old"
+          },
+          {
+            startLine: 3,
+            endLine: 3,
+            status: 'modified',
+            changeIndex: 1,
+            wordRanges: [{ from: 8, to: 13 }] // "after" in "Before  after"
+          },
+          { startLine: 5, endLine: 8, status: 'modified', changeIndex: 2, wordRanges: [] }
+        ]}
+        activeDiffChangeIndex={2}
+      />
+    )
+
+    const listMarks = container.querySelectorAll('ul[data-source-line="1"] mark.md-diff-word-highlight')
+    expect(listMarks).toHaveLength(1)
+    expect(listMarks[0].textContent).toBe('old')
+
+    const imgMarks = container.querySelectorAll('p[data-source-line="3"] mark.md-diff-word-highlight')
+    expect(imgMarks).toHaveLength(1)
+    expect(imgMarks[0].textContent).toBe('after')
+
+    const mermaidBlock = screen.getByTestId('mermaid-diagram')
+    expect(mermaidBlock).toHaveClass('md-diff-block', 'md-diff-block--modified', 'is-diff-focused')
+    expect(mermaidBlock).toHaveAttribute('data-diff-status', 'modified')
+    expect(mermaidBlock).toHaveAttribute('data-diff-change-index', '2')
+  })
 })

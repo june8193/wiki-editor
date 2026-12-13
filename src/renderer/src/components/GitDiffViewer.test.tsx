@@ -1377,4 +1377,153 @@ describe('GitDiffViewer', () => {
     expect(screen.getByText('삭제될 문서')).toBeTruthy()
     expect(screen.getByText(/이후 버전이 없습니다/)).toBeTruthy()
   })
+
+  it('renders collapsible frontmatter diff card, block/word highlights, and subheader change navigation in rendered mode', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewSpy = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const mdRequest: GitDiffRequest = { kind: 'staged', path: 'docs/guide.md', status: 'M' }
+
+      // 1. No frontmatter changes -> frontmatter card hidden
+      const { container, rerender } = render(
+        <GitDiffViewer
+          request={mdRequest}
+          viewMode="rendered"
+          state={{
+            status: 'loaded',
+            diff: makeDiff({
+              rawPatch: [
+                'diff --git a/docs/guide.md b/docs/guide.md',
+                '--- a/docs/guide.md',
+                '+++ b/docs/guide.md',
+                '@@ -1,3 +1,3 @@',
+                ' # Title',
+                ' ',
+                '-Old word here.',
+                '+New word here.'
+              ].join('\n')
+            })
+          }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: '# Title\n\nOld word here.',
+              newContent: '# Title\n\nNew word here.',
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+        />
+      )
+
+      expect(container.querySelector('.git-diff-frontmatter-card')).toBeNull()
+      expect(container.querySelectorAll('.md-diff-block--modified')).toHaveLength(2)
+      expect(container.querySelectorAll('mark.md-diff-word-highlight')).toHaveLength(2)
+
+      // 2. With frontmatter changes + 2 body changes -> frontmatter card shown & collapsible, change nav works
+      const oldWithFm = [
+        '---',
+        'title: Before',
+        'legacy: yes',
+        '---',
+        '',
+        '# Heading',
+        '',
+        'First old paragraph.',
+        '',
+        'Second removed paragraph.'
+      ].join('\n')
+
+      const newWithFm = [
+        '---',
+        'title: After',
+        'owner: Bob',
+        '---',
+        '',
+        '# Heading',
+        '',
+        'First new paragraph.',
+        '',
+        'Second added paragraph.'
+      ].join('\n')
+
+      const patchWithFm = [
+        'diff --git a/docs/guide.md b/docs/guide.md',
+        '--- a/docs/guide.md',
+        '+++ b/docs/guide.md',
+        '@@ -7,4 +7,4 @@',
+        ' ',
+        '-First old paragraph.',
+        '+First new paragraph.',
+        ' ',
+        '-Second removed paragraph.',
+        '+Second added paragraph.'
+      ].join('\n')
+
+      rerender(
+        <GitDiffViewer
+          request={mdRequest}
+          viewMode="rendered"
+          state={{ status: 'loaded', diff: makeDiff({ rawPatch: patchWithFm }) }}
+          contentsState={{
+            status: 'loaded',
+            contents: {
+              oldContent: oldWithFm,
+              newContent: newWithFm,
+              oldLabel: 'HEAD',
+              newLabel: 'Staged',
+              isBinary: false,
+              isTruncated: false
+            }
+          }}
+          onChangeViewMode={vi.fn()}
+        />
+      )
+
+      const fmCard = container.querySelector('.git-diff-frontmatter-card')
+      expect(fmCard).toBeTruthy()
+      const fmToggle = screen.getByRole('button', { name: /프론트매터 변경/ })
+      expect(fmToggle).toHaveAttribute('aria-expanded', 'true')
+      expect(fmCard?.textContent).toContain('title')
+      expect(fmCard?.textContent).toContain('Before')
+      expect(fmCard?.textContent).toContain('After')
+      expect(fmCard?.textContent).toContain('legacy')
+      expect(fmCard?.textContent).toContain('owner')
+
+      // Collapse and re-expand
+      await user.click(fmToggle)
+      expect(fmToggle).toHaveAttribute('aria-expanded', 'false')
+      expect(container.querySelector('.git-diff-frontmatter-list')).toBeNull()
+
+      await user.click(fmToggle)
+      expect(fmToggle).toHaveAttribute('aria-expanded', 'true')
+      expect(container.querySelector('.git-diff-frontmatter-list')).toBeTruthy()
+
+      // Subheader change navigation: 0 / 2 변경 -> ↓ -> 1 / 2 변경 -> ↓ -> 2 / 2 변경 -> ↑ -> 1 / 2 변경
+      expect(screen.getByText('0 / 2 변경')).toBeTruthy()
+      const nextChangeBtn = screen.getByRole('button', { name: '다음 변경' })
+      const prevChangeBtn = screen.getByRole('button', { name: '이전 변경' })
+
+      await user.click(nextChangeBtn)
+      expect(screen.getByText('1 / 2 변경')).toBeTruthy()
+      expect(container.querySelectorAll('.is-diff-focused')).toHaveLength(2)
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
+
+      await user.click(nextChangeBtn)
+      expect(screen.getByText('2 / 2 변경')).toBeTruthy()
+      expect(container.querySelectorAll('[data-diff-change-index="1"].is-diff-focused')).toHaveLength(2)
+
+      await user.click(prevChangeBtn)
+      expect(screen.getByText('1 / 2 변경')).toBeTruthy()
+      expect(container.querySelectorAll('[data-diff-change-index="0"].is-diff-focused')).toHaveLength(2)
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
 })

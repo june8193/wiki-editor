@@ -4390,6 +4390,162 @@ body.is-resizing-right-sections * {
   cursor: pointer;
 }
 
+.git-diff-rendered-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.git-diff-rendered-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 12px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.git-diff-rendered-change-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.git-diff-frontmatter-card {
+  border-bottom: 1px solid var(--border-color);
+  background-color: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.git-diff-frontmatter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-diff-frontmatter-toggle:hover {
+  background-color: var(--bg-hover);
+}
+
+.git-diff-frontmatter-count {
+  padding: 0 6px;
+  border-radius: 10px;
+  background-color: var(--bg-elevated, var(--border-color));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.git-diff-frontmatter-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.git-diff-frontmatter-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+
+.git-diff-frontmatter-item.is-added {
+  background-color: rgba(46, 160, 67, 0.12);
+}
+
+.git-diff-frontmatter-item.is-removed {
+  background-color: rgba(248, 81, 73, 0.12);
+}
+
+.git-diff-frontmatter-item.is-modified {
+  background-color: rgba(210, 153, 34, 0.12);
+}
+
+.git-diff-frontmatter-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background-color: var(--bg-elevated, var(--border-color));
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.git-diff-frontmatter-key {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.git-diff-frontmatter-values {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.git-diff-frontmatter-old {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.git-diff-frontmatter-new {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.md-diff-block {
+  border-left: 3px solid transparent;
+  padding-left: 8px;
+  border-radius: 3px;
+}
+
+.md-diff-block--added {
+  border-left-color: #2ea043;
+  background-color: rgba(46, 160, 67, 0.12);
+}
+
+.md-diff-block--removed {
+  border-left-color: #f85149;
+  background-color: rgba(248, 81, 73, 0.12);
+}
+
+.md-diff-block--modified {
+  border-left-color: #d29922;
+  background-color: rgba(210, 153, 34, 0.12);
+}
+
+.md-diff-block.is-diff-focused {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.md-diff-word-highlight {
+  background-color: rgba(210, 153, 34, 0.35);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 .git-diff-rendered-split {
   display: flex;
   flex: 1;

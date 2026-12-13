@@ -2475,14 +2475,14 @@ describe('Git Graph commit file diff integration', () => {
       'C:/wiki',
       expect.objectContaining({ path: 'docs/a.md' })
     )
-    expect(screen.getByText('Old docs/a.md')).toBeInTheDocument()
-    expect(screen.getByText('New docs/a.md')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Old docs/a.md' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New docs/a.md' })).toBeInTheDocument()
 
     // 3. Open docs/b.md -> inherits remembered 'rendered' mode automatically
     await user.click(within(gitPanel).getByTitle('docs/b.md'))
     await waitFor(() => {
-      expect(screen.getByText('Old docs/b.md')).toBeInTheDocument()
-      expect(screen.getByText('New docs/b.md')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Old docs/b.md' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'New docs/b.md' })).toBeInTheDocument()
     })
     expect(diffContentsSpy).toHaveBeenCalledWith(
       'C:/wiki',

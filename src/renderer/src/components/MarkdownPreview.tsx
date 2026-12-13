@@ -19,6 +19,7 @@ import type { MermaidRenderer } from '../editor/mermaidRenderer'
 import type { HeadingScrollSpySample } from '../editor/outlineScrollSpy'
 import { useContainerOutlineSpy } from '../hooks/useEditorOutlineSpy'
 import type { MermaidDiagramHeightMap } from '../stores/PaneTabStore'
+import type { MarkdownDiffBlockAnnotation } from '../utils/markdownRenderedDiff'
 
 export interface PreviewScrollRequest {
   slug?: string
@@ -38,6 +39,8 @@ interface MarkdownPreviewProps {
   scrollRequest?: PreviewScrollRequest | null
   findHighlight?: DocumentFindHighlightQuery | null
   jumpHighlight?: PreviewJumpHighlightQuery | null
+  diffBlocks?: readonly MarkdownDiffBlockAnnotation[] | null
+  activeDiffChangeIndex?: number | null
   isActive?: boolean
   scrollContainerRef?: { current: HTMLDivElement | null }
   testId?: string
@@ -64,6 +67,8 @@ export function MarkdownPreview({
   scrollRequest,
   findHighlight = null,
   jumpHighlight = null,
+  diffBlocks = null,
+  activeDiffChangeIndex = null,
   isActive = true,
   scrollContainerRef,
   testId = 'document-editor',
@@ -122,11 +127,15 @@ export function MarkdownPreview({
         documentTitle,
         findHighlight,
         jumpHighlight,
+        diffBlocks,
+        activeDiffChangeIndex,
         onAnchorNavigate: onLinkNavigate ? undefined : handleAnchorNavigate,
         onLinkNavigate
       }),
     [
+      activeDiffChangeIndex,
       content,
+      diffBlocks,
       documentPath,
       documentTitle,
       findHighlight,

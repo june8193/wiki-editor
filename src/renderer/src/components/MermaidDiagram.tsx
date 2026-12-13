@@ -16,6 +16,8 @@ export interface MermaidDiagramViewProps {
   className?: string
   sourceLine?: string
   sourceEndLine?: string
+  diffStatus?: string
+  diffChangeIndex?: string
   onMouseEnter?: () => void
   onMouseLeave?: () => void
   children?: ReactNode
@@ -34,6 +36,8 @@ export function MermaidDiagramView({
   className,
   sourceLine,
   sourceEndLine,
+  diffStatus,
+  diffChangeIndex,
   onMouseEnter,
   onMouseLeave,
   children
@@ -47,6 +51,8 @@ export function MermaidDiagramView({
       data-mermaid-theme={mermaidTheme}
       data-source-line={sourceLine}
       data-source-end-line={sourceEndLine}
+      data-diff-status={diffStatus}
+      data-diff-change-index={diffChangeIndex}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
@@ -144,6 +150,8 @@ interface MermaidDiagramProps {
   className?: string
   sourceLine?: string
   sourceEndLine?: string
+  diffStatus?: string
+  diffChangeIndex?: string
 }
 
 /**
@@ -159,7 +167,9 @@ export function MermaidDiagram({
   blockIndex,
   className,
   sourceLine,
-  sourceEndLine
+  sourceEndLine,
+  diffStatus,
+  diffChangeIndex
 }: MermaidDiagramProps) {
   const [isHovered, setIsHovered] = useState(false)
   const sessionHeight = useMermaidSessionHeight(blockIndex)
@@ -194,6 +204,8 @@ export function MermaidDiagram({
       className={className}
       sourceLine={sourceLine}
       sourceEndLine={sourceEndLine}
+      diffStatus={diffStatus}
+      diffChangeIndex={diffChangeIndex}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >

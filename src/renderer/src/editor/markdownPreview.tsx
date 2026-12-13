@@ -1,5 +1,6 @@
 import {
   Children,
+  cloneElement,
   ComponentPropsWithoutRef,
   createContext,
   isValidElement,
@@ -27,6 +28,8 @@ import {
   isMermaidLanguage
 } from './codeBlockHighlight'
 import type { DocumentFindCriteria, DocumentFindHighlightQuery } from './documentFind'
+import type { MarkdownDiffBlockAnnotation } from '../utils/markdownRenderedDiff'
+import type { DiffTextRange } from '../utils/unifiedDiff'
 import { MARKDOWN_SANITIZE_SCHEMA } from './markdownSecurity'
 import { createHeadingSlugTracker, decodeSlugSafely, normalizeLineEndingsToLf } from './MarkdownTocEngine'
 import type { MermaidRenderer } from './mermaidRenderer'
@@ -49,6 +52,8 @@ export interface MarkdownPreviewRenderOptions {
   documentTitle?: string
   findHighlight?: DocumentFindHighlightQuery | null
   jumpHighlight?: PreviewJumpHighlightQuery | null
+  diffBlocks?: readonly MarkdownDiffBlockAnnotation[] | null
+  activeDiffChangeIndex?: number | null
   onAnchorNavigate?: (slug: string) => void
   onLinkNavigate?: (href: string) => void
 }
@@ -66,6 +71,8 @@ interface SourceLineDataProps {
   'data-source-line'?: string
   'data-source-end-line'?: string
   'data-mermaid-index'?: string
+  'data-diff-status'?: string
+  'data-diff-change-index'?: string
 }
 
 const PreviewRenderContext = createContext<PreviewRenderContextValue>({ theme: 'light' })
@@ -298,9 +305,12 @@ function extractFencedCodeBlockInfo(children: ReactNode): FencedCodeBlockInfo | 
 function PreviewPre(props: ComponentPropsWithoutRef<'pre'> & SourceLineDataProps & PreviewPreSearchProps) {
   const { theme, mermaidRenderer, documentTitle } = useContext(PreviewRenderContext)
   const {
+    className,
     'data-source-line': sourceLine,
     'data-source-end-line': sourceEndLine,
     'data-mermaid-index': rawMermaidIndex,
+    'data-diff-status': diffStatus,
+    'data-diff-change-index': diffChangeIndex,
     searchHighlightSpans,
     activeSearchMatchIndex = -1,
     ...preProps
@@ -317,6 +327,7 @@ function PreviewPre(props: ComponentPropsWithoutRef<'pre'> & SourceLineDataProps
           : undefined
       return (
         <MermaidDiagram
+          className={className}
           code={rawCode}
           theme={theme}
           renderer={mermaidRenderer}
@@ -324,17 +335,21 @@ function PreviewPre(props: ComponentPropsWithoutRef<'pre'> & SourceLineDataProps
           blockIndex={blockIndex}
           sourceLine={sourceLine}
           sourceEndLine={sourceEndLine}
+          diffStatus={diffStatus}
+          diffChangeIndex={diffChangeIndex}
         />
       )
     }
 
     return (
       <div
-        className="md-code-block"
+        className={className ? `md-code-block ${className}` : 'md-code-block'}
         data-testid="preview-code-block"
         data-language={rawLanguage || 'plaintext'}
         data-source-line={sourceLine}
         data-source-end-line={sourceEndLine}
+        data-diff-status={diffStatus}
+        data-diff-change-index={diffChangeIndex}
       >
         <div className="code-block-header">
           <span className="code-block-language-label" data-testid="code-block-language-label">
@@ -358,8 +373,11 @@ function PreviewPre(props: ComponentPropsWithoutRef<'pre'> & SourceLineDataProps
 
     return (
       <pre
+        className={className}
         data-source-line={sourceLine}
         data-source-end-line={sourceEndLine}
+        data-diff-status={diffStatus}
+        data-diff-change-index={diffChangeIndex}
         {...preProps}
       />
     )
@@ -367,15 +385,20 @@ function PreviewPre(props: ComponentPropsWithoutRef<'pre'> & SourceLineDataProps
 
 function PreviewTable(props: ComponentPropsWithoutRef<'table'> & SourceLineDataProps) {
   const {
+    className,
     'data-source-line': sourceLine,
     'data-source-end-line': sourceEndLine,
+    'data-diff-status': diffStatus,
+    'data-diff-change-index': diffChangeIndex,
     ...tableProps
   } = props
   return (
     <div
-      className="md-table-wrapper"
+      className={className ? `md-table-wrapper ${className}` : 'md-table-wrapper'}
       data-source-line={sourceLine}
       data-source-end-line={sourceEndLine}
+      data-diff-status={diffStatus}
+      data-diff-change-index={diffChangeIndex}
     >
       <table {...tableProps} />
     </div>
@@ -493,6 +516,178 @@ export function findPreviewSearchMatches(
   return evaluatePreviewSearchMatches(buildPreviewSearchTarget(markdown), criteria)
 }
 
+function renderTextWithDiffWordRanges(
+  text: string,
+  baseOffset: number,
+  wordRanges: readonly DiffTextRange[]
+): ReactNode {
+  const endOffset = baseOffset + text.length
+  const overlapping = wordRanges.filter((r) => r.to > baseOffset && r.from < endOffset)
+  if (overlapping.length === 0) {
+    return text
+  }
+
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (let i = 0; i < overlapping.length; i += 1) {
+    const range = overlapping[i]
+    const localStart = Math.max(0, range.from - baseOffset)
+    const localEnd = Math.min(text.length, range.to - baseOffset)
+    if (localStart > cursor) {
+      parts.push(text.slice(cursor, localStart))
+    }
+    if (localEnd > localStart) {
+      parts.push(
+        <mark
+          key={`diff-word-${baseOffset}-${i}`}
+          className="md-diff-word-highlight"
+          data-diff-word="true"
+        >
+          {text.slice(localStart, localEnd)}
+        </mark>
+      )
+    }
+    cursor = Math.max(cursor, localEnd)
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor))
+  }
+  return parts.length === 1 ? parts[0] : parts
+}
+
+const DIFF_WHITESPACE_CONTAINERS = new Set([
+  'ul',
+  'ol',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'blockquote'
+])
+
+function isDiffWhitespaceContainer(node: ReactElement): boolean {
+  return (
+    node.type === PreviewTable ||
+    (typeof node.type === 'string' && DIFF_WHITESPACE_CONTAINERS.has(node.type))
+  )
+}
+
+function applyWordDiffToChildren(
+  node: ReactNode,
+  cursor: { offset: number },
+  wordRanges: readonly DiffTextRange[],
+  inWhitespaceContainer = false
+): ReactNode {
+  if (typeof node === 'string' || typeof node === 'number') {
+    const text = String(node)
+    if (inWhitespaceContainer && text.trim().length === 0) {
+      return text
+    }
+    const startOffset = cursor.offset
+    cursor.offset += text.length
+    return renderTextWithDiffWordRanges(text, startOffset, wordRanges)
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, idx) => (
+      <Fragment key={idx}>
+        {applyWordDiffToChildren(child, cursor, wordRanges, inWhitespaceContainer)}
+      </Fragment>
+    ))
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    if (node.type === PreviewImage || node.type === PreviewCheckbox) {
+      return node
+    }
+    if (node.props.children === undefined) {
+      return node
+    }
+    return cloneElement(node, {
+      children: applyWordDiffToChildren(
+        node.props.children,
+        cursor,
+        wordRanges,
+        isDiffWhitespaceContainer(node)
+      )
+    })
+  }
+  return node
+}
+
+function annotateTopLevelDiffElement(
+  node: ReactNode,
+  byStartLine: Map<number, MarkdownDiffBlockAnnotation>,
+  activeDiffChangeIndex: number | null | undefined
+): ReactNode {
+  if (Array.isArray(node)) {
+    return node.map((child, idx) => (
+      <Fragment key={idx}>
+        {annotateTopLevelDiffElement(child, byStartLine, activeDiffChangeIndex)}
+      </Fragment>
+    ))
+  }
+  if (!isValidElement<{ className?: string; children?: ReactNode } & SourceLineDataProps>(node)) {
+    return node
+  }
+  if (node.type === Fragment) {
+    return cloneElement(node, {
+      children: annotateTopLevelDiffElement(node.props.children, byStartLine, activeDiffChangeIndex)
+    })
+  }
+
+  const rawStartLine = node.props['data-source-line']
+  if (!rawStartLine) {
+    return node
+  }
+  const annotation = byStartLine.get(Number(rawStartLine))
+  if (!annotation || annotation.status === 'unchanged') {
+    return node
+  }
+
+  const classes = ['md-diff-block', `md-diff-block--${annotation.status}`]
+  if (activeDiffChangeIndex !== null && activeDiffChangeIndex !== undefined && annotation.changeIndex === activeDiffChangeIndex) {
+    classes.push('is-diff-focused')
+  }
+  const nextClassName = node.props.className
+    ? `${node.props.className} ${classes.join(' ')}`
+    : classes.join(' ')
+
+  const nextChildren =
+    annotation.status === 'modified' &&
+    annotation.wordRanges.length > 0 &&
+    node.type !== PreviewPre
+      ? applyWordDiffToChildren(
+          node.props.children,
+          { offset: 0 },
+          annotation.wordRanges,
+          isDiffWhitespaceContainer(node)
+        )
+      : node.props.children
+
+  return cloneElement(node, {
+    className: nextClassName,
+    'data-diff-status': annotation.status,
+    'data-diff-change-index':
+      annotation.changeIndex !== null ? String(annotation.changeIndex) : undefined,
+    children: nextChildren
+  })
+}
+
+function applyDiffBlockAnnotations(
+  tree: ReactNode,
+  diffBlocks: readonly MarkdownDiffBlockAnnotation[] | null | undefined,
+  activeDiffChangeIndex: number | null | undefined
+): ReactNode {
+  if (!diffBlocks || diffBlocks.length === 0) {
+    return tree
+  }
+  const byStartLine = new Map<number, MarkdownDiffBlockAnnotation>()
+  for (const block of diffBlocks) {
+    byStartLine.set(block.startLine, block)
+  }
+  return annotateTopLevelDiffElement(tree, byStartLine, activeDiffChangeIndex)
+}
+
 /**
  * Parses GFM Markdown, sanitizes unsafe HTML/URIs, applies heading anchor slugs,
  * and renders Mermaid code blocks, search highlights, and safe React elements.
@@ -501,11 +696,16 @@ export function renderMarkdownToReact(
   markdown: string,
   options: MarkdownPreviewRenderOptions = {}
 ): ReactNode {
-  const contentTree = highlightPreviewTree(
+  const highlightedTree = highlightPreviewTree(
     buildPreviewSearchTarget(markdown),
     options.findHighlight,
     options.jumpHighlight,
     markdown
+  )
+  const contentTree = applyDiffBlockAnnotations(
+    highlightedTree,
+    options.diffBlocks,
+    options.activeDiffChangeIndex
   )
 
   const contextValue: PreviewRenderContextValue = {
