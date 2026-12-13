@@ -50,6 +50,7 @@ export function registerGitIpc({
     log: ({ rootPath }, _wp, options) => gitService.log(rootPath, options),
     commitDetail: ({ rootPath }, _wp, commitHash) => gitService.commitDetail(rootPath, commitHash),
     diff: ({ rootPath }, _wp, request) => gitService.diff(rootPath, request),
+    diffContents: ({ rootPath }, _wp, request) => gitService.diffContents(rootPath, request),
     readBlobSnapshot: ({ rootPath }, _wp, request) =>
       gitService.readBlobSnapshot(rootPath, request),
     compareRefs: ({ rootPath }) => gitService.compareRefs(rootPath),

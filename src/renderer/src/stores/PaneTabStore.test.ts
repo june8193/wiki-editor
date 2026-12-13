@@ -354,7 +354,7 @@ describe('PaneTabStore', () => {
     expect(store.getSnapshot().panes.primary.tabs).toHaveLength(2)
     expect(diffTabReplaced.diff).toEqual({
       request: { kind: 'staged', path: 'docs/b.md', status: 'A' },
-      viewMode: 'side-by-side',
+      viewMode: 'inline',
       isPreview: true
     })
 
@@ -1069,5 +1069,57 @@ describe('PaneTabStore', () => {
     // 7. closeAllSnapshotTabs removes snapshot tabs while preserving document tabs
     store.closeAllSnapshotTabs()
     expect(store.getSnapshot().panes.primary.tabs.map((t) => t.id)).toEqual([docTab.id])
+  })
+
+  it('remembers last markdown diff viewMode in session, blocks rendered on non-markdown, and preserves viewMode on transfer/duplicate', () => {
+    const store = new PaneTabStore()
+
+    // Default is side-by-side
+    const md1 = store.openDiffTab({ kind: 'unstaged', path: 'docs/a.md', status: 'M' })
+    expect(md1.diff.viewMode).toBe('side-by-side')
+
+    // Switch markdown diff tab to rendered -> remembered for subsequent markdown diff tabs
+    store.updateDiffTabViewMode('primary', md1.id, 'rendered')
+    expect(store.getTab('primary', md1.id)).toMatchObject({
+      kind: 'diff',
+      diff: { viewMode: 'rendered' }
+    })
+
+    const md2 = store.openDiffTab({ kind: 'staged', path: 'docs/b.markdown', status: 'A' })
+    expect(md2.diff.viewMode).toBe('rendered')
+
+    // Non-markdown diff tab falls back to side-by-side even when session mode is rendered or explicitly passed
+    const ts1 = store.openDiffTab({ kind: 'unstaged', path: 'src/app.ts', status: 'M' })
+    expect(ts1.diff.viewMode).toBe('side-by-side')
+
+    const tsExplicit = store.openDiffTab(
+      { kind: 'unstaged', path: 'src/util.ts', status: 'M' },
+      { viewMode: 'rendered', pinned: true }
+    )
+    expect(tsExplicit.diff.viewMode).toBe('side-by-side')
+
+    store.updateDiffTabViewMode('primary', tsExplicit.id, 'rendered')
+    expect(store.getTab('primary', tsExplicit.id)).toMatchObject({
+      kind: 'diff',
+      diff: { viewMode: 'side-by-side' }
+    })
+
+    // Duplicate & acceptTransferredTab preserve 'rendered' for markdown
+    const mdPinned = store.openDiffTab(
+      { kind: 'unstaged', path: 'docs/c.md', status: 'M' },
+      { pinned: true }
+    )
+    expect(mdPinned.diff.viewMode).toBe('rendered')
+    const dup = store.duplicateTabToOtherPane('primary', mdPinned.id)
+    expect(dup?.kind === 'diff' && dup.diff.viewMode).toBe('rendered')
+
+    const transferred = store.acceptTransferredTab({
+      kind: 'diff',
+      diff: {
+        request: { kind: 'unstaged', path: 'docs/d.md', status: 'M' },
+        viewMode: 'rendered'
+      }
+    })
+    expect(transferred.kind === 'diff' && transferred.diff.viewMode).toBe('rendered')
   })
 })

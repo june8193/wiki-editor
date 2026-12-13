@@ -21,6 +21,7 @@ import {
   type GitDiffNavigationProps,
   GitDiffViewer
 } from './GitDiffViewer'
+import type { GitDiffContentsState } from '../stores/VirtualTabRuntime'
 import { type SnapshotContentState, SnapshotViewer } from './SnapshotViewer'
 import {
   allowWikiTabDragOver,
@@ -52,6 +53,7 @@ interface PaneViewProps {
 }
 
 const LOADING_DIFF_STATE: GitDiffContentState = { status: 'loading' }
+const LOADING_DIFF_CONTENTS_STATE: GitDiffContentsState = { status: 'loading' }
 const LOADING_SNAPSHOT_STATE: SnapshotContentState = { status: 'loading' }
 
 export function PaneView({
@@ -83,6 +85,14 @@ export function PaneView({
     activeTab?.kind === 'diff' && activeTabKey
       ? (virtualTabs.diffsByKey[activeTabKey] ?? LOADING_DIFF_STATE)
       : null
+  const activeDiffContentsState =
+    activeTab?.kind === 'diff' && activeTabKey
+      ? (virtualTabs.diffContentsByKey[activeTabKey] ?? LOADING_DIFF_CONTENTS_STATE)
+      : undefined
+  const activeDiffDocumentPath =
+    activeTab?.kind === 'diff'
+      ? virtualTabs.resolveDiffDocumentPath?.(activeTab.diff.request.path)
+      : undefined
   const activeSnapshotState =
     activeTab?.kind === 'snapshot' && activeTabKey
       ? (virtualTabs.snapshotsByKey[activeTabKey] ?? LOADING_SNAPSHOT_STATE)
@@ -169,6 +179,9 @@ export function PaneView({
           request={activeTab.diff.request}
           viewMode={activeTab.diff.viewMode}
           state={activeDiffState}
+          contentsState={activeDiffContentsState}
+          theme={theme}
+          documentPath={activeDiffDocumentPath}
           splitRatio={diffSplitRatio}
           onChangeSplitRatio={onChangeDiffSplitRatio}
           isActive={isActivePane}

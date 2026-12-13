@@ -1,6 +1,7 @@
 import type { BufferKeyRemap } from '@shared/documentBuffer'
 import type { GitChangedFile, GitCompareMode, GitDiffRequest, GitDiffViewMode, GitStashEntry } from '@shared/git'
 import type { GitBlobSnapshotRequest, SnapshotTabState } from '@shared/symbol'
+import { isMarkdownFileName } from '@shared/workspace'
 import {
   clampSplitRatio,
   type CursorPosition,
@@ -387,9 +388,14 @@ export interface ReconcileBranchCompareDiffTabsParams {
   mergeBaseHash?: string | null
 }
 
+function sanitizeDiffViewMode(filePath: string, viewMode: GitDiffViewMode): GitDiffViewMode {
+  return !isMarkdownFileName(filePath) && viewMode === 'rendered' ? 'side-by-side' : viewMode
+}
+
 export class PaneTabStore {
   private state: PaneLayoutState = createInitialState()
   private nextTabSeq = 1
+  private lastMarkdownDiffViewMode: GitDiffViewMode = 'side-by-side'
   private listeners = new Set<() => void>()
   private transitionListeners = new Set<(transition: PaneTabTransition) => void>()
   private readonly onTransition?: (transition: PaneTabTransition) => void
@@ -612,10 +618,16 @@ export class PaneTabStore {
         : undefined
     const existing = existingSameKey ?? existingPreview
 
+    const defaultViewMode: GitDiffViewMode = isMarkdownFileName(request.path)
+      ? this.lastMarkdownDiffViewMode
+      : 'side-by-side'
+
     if (existing) {
       const isSameTarget = formatGitDiffTabKey(existing.diff.request) === nextDiffKey
-      const nextViewMode =
-        options.viewMode ?? (isSameTarget ? existing.diff.viewMode : 'side-by-side')
+      const nextViewMode = sanitizeDiffViewMode(
+        request.path,
+        options.viewMode ?? (isSameTarget ? existing.diff.viewMode : defaultViewMode)
+      )
       const nextIsPreview = shouldPin
         ? false
         : existingSameKey
@@ -665,7 +677,7 @@ export class PaneTabStore {
       kind: 'diff',
       diff: {
         request,
-        viewMode: options.viewMode ?? 'side-by-side',
+        viewMode: sanitizeDiffViewMode(request.path, options.viewMode ?? defaultViewMode),
         ...(options.workspaceRootPath ? { workspaceRootPath: options.workspaceRootPath } : {}),
         isPreview: !shouldPin
       }
@@ -1161,11 +1173,16 @@ export class PaneTabStore {
     const index = pane.tabs.findIndex((tab) => tab.id === tabId)
     if (index === -1) return
     const current = pane.tabs[index]
-    if (current.kind !== 'diff' || current.diff.viewMode === viewMode) return
+    if (current.kind !== 'diff') return
+    const nextViewMode = sanitizeDiffViewMode(current.diff.request.path, viewMode)
+    if (isMarkdownFileName(current.diff.request.path)) {
+      this.lastMarkdownDiffViewMode = nextViewMode
+    }
+    if (current.diff.viewMode === nextViewMode) return
 
     this.replaceTabInPane(paneId, index, {
       ...current,
-      diff: { ...current.diff, viewMode }
+      diff: { ...current.diff, viewMode: nextViewMode }
     })
   }
 

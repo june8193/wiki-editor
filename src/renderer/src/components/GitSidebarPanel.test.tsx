@@ -154,6 +154,7 @@ function createPendingWikiGitApi(): WikiGitApi {
   return {
     status: () => never(),
     diff: () => never(),
+    diffContents: () => never(),
     readBlobSnapshot: () => never(),
     compareRefs: () => never(),
     compareSummary: () => never(),

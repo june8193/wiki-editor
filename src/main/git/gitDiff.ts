@@ -6,6 +6,7 @@ import {
   GIT_EMPTY_TREE_HASH,
   type GitChangedFile,
   type GitCompareMode,
+  type GitDiffDocumentContents,
   type GitDiffRequest,
   type GitFileDiff
 } from '@shared/git'
@@ -360,6 +361,31 @@ function buildUntrackedBlobDiffResult(
   }
 }
 
+async function readWorkingTreeFileCapped(
+  repoRoot: string,
+  safePath: string
+): Promise<GitBufferResult> {
+  const handle = await open(resolve(repoRoot, safePath), 'r')
+  let totalRead = 0
+  const buffer = Buffer.allocUnsafe(GIT_DIFF_MAX_BYTES + 1)
+  try {
+    while (totalRead < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, totalRead, buffer.length - totalRead, totalRead)
+      if (bytesRead === 0) break
+      totalRead += bytesRead
+    }
+  } finally {
+    await handle.close()
+  }
+
+  const sliced = buffer.subarray(0, totalRead)
+  return {
+    buffer: sliced,
+    truncated: totalRead > GIT_DIFF_MAX_BYTES,
+    hasNullByte: sliced.includes(0)
+  }
+}
+
 async function readUntrackedFileDiff(
   repoRoot: string,
   safePath: string,
@@ -377,28 +403,8 @@ async function readUntrackedFileDiff(
     }
   }
 
-  const handle = await open(resolve(repoRoot, safePath), 'r')
-  let totalRead = 0
-  const buffer = Buffer.allocUnsafe(GIT_DIFF_MAX_BYTES + 1)
-  try {
-    while (totalRead < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, totalRead, buffer.length - totalRead, totalRead)
-      if (bytesRead === 0) break
-      totalRead += bytesRead
-    }
-  } finally {
-    await handle.close()
-  }
-
-  return buildUntrackedBlobDiffResult(
-    safePath,
-    {
-      buffer: buffer.subarray(0, totalRead),
-      truncated: totalRead > GIT_DIFF_MAX_BYTES,
-      hasNullByte: false
-    },
-    existsInWorkspace
-  )
+  const fileResult = await readWorkingTreeFileCapped(repoRoot, safePath)
+  return buildUntrackedBlobDiffResult(safePath, fileResult, existsInWorkspace)
 }
 
 async function readStashUntrackedFileDiff(
@@ -420,7 +426,7 @@ export type ValidatedGitDiffTarget =
   | { kind: 'staged' }
   | { kind: 'unstaged'; isUntracked: boolean }
   | { kind: 'commit'; commitHash: string }
-  | { kind: 'stash'; stashHash: string; isUntracked: boolean }
+  | { kind: 'stash'; stashRef: string; stashHash: string; isUntracked: boolean }
   | {
       kind: 'branch-compare'
       baseRef: string
@@ -444,9 +450,10 @@ export function validateGitDiffTarget(request: GitDiffRequest): ValidatedGitDiff
     case 'commit':
       return { kind: 'commit', commitHash: assertValidGitHash(request.commitHash, '커밋') }
     case 'stash':
-      assertValidStashRef(request.stashRef)
+      const stashRef = assertValidStashRef(request.stashRef)
       return {
         kind: 'stash',
+        stashRef,
         stashHash: assertValidGitHash(request.stashHash, 'Stash'),
         isUntracked: request.status === '?'
       }
@@ -617,5 +624,158 @@ export async function computeGitDiff({
     isTruncated: truncated || byteLimitExceeded,
     existsInWorkspace,
     rawPatch: boundedPatch
+  }
+}
+
+function decodeCappedBufferResult(result: GitBufferResult | null): {
+  content: string | null
+  isBinary: boolean
+  isTruncated: boolean
+} {
+  if (!result) {
+    return { content: null, isBinary: false, isTruncated: false }
+  }
+  if (result.hasNullByte || result.buffer.includes(0)) {
+    return { content: null, isBinary: true, isTruncated: false }
+  }
+  const isTruncated = result.truncated || result.buffer.byteLength > GIT_DIFF_MAX_BYTES
+  const bounded = truncateBufferAtCharBoundary(result.buffer, GIT_DIFF_MAX_BYTES, 'auto')
+  return {
+    content: decodeTextAuto(bounded).content,
+    isBinary: false,
+    isTruncated
+  }
+}
+
+async function readCatFileBlobCapped(
+  repoRoot: string,
+  objectSpec: string,
+  execOptions: GitDiffExecOptions
+): Promise<GitBufferResult> {
+  return execGitStdoutCapped({
+    cwd: repoRoot,
+    args: ['cat-file', '-p', objectSpec],
+    execOptions,
+    maxBytes: GIT_DIFF_MAX_BYTES
+  })
+}
+
+export async function computeGitDiffContents({
+  repoRoot,
+  workspaceRealRoot,
+  target,
+  status,
+  safePath,
+  safeOrigPath,
+  hasHeadCommit,
+  execOptions
+}: ComputeGitDiffOptions): Promise<GitDiffDocumentContents> {
+  const oldPath = safeOrigPath ?? safePath
+  let oldLabel: string
+  let newLabel: string
+  let oldPromise: Promise<GitBufferResult | null>
+  let newPromise: Promise<GitBufferResult | null>
+
+  switch (target.kind) {
+    case 'staged': {
+      oldLabel = 'HEAD'
+      newLabel = 'Staged'
+      oldPromise =
+        !hasHeadCommit || status === 'A'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `HEAD:${oldPath}`, execOptions)
+      newPromise =
+        status === 'D'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `:${safePath}`, execOptions)
+      break
+    }
+    case 'unstaged': {
+      oldLabel = target.isUntracked ? '없음' : 'Staged'
+      newLabel = 'Working Tree'
+      oldPromise =
+        target.isUntracked || status === 'A'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `:${oldPath}`, execOptions)
+      newPromise =
+        status === 'D'
+          ? Promise.resolve(null)
+          : inspectTargetFileState(repoRoot, workspaceRealRoot, safePath).then(({ existsOnDisk }) =>
+              existsOnDisk ? readWorkingTreeFileCapped(repoRoot, safePath) : null
+            )
+      break
+    }
+    case 'commit': {
+      const shortHash = target.commitHash.slice(0, 7)
+      oldLabel = `${shortHash}^`
+      newLabel = shortHash
+      oldPromise =
+        status === 'A'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `${target.commitHash}^:${oldPath}`, execOptions)
+      newPromise =
+        status === 'D'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `${target.commitHash}:${safePath}`, execOptions)
+      break
+    }
+    case 'stash': {
+      oldLabel = target.isUntracked ? '없음' : `${target.stashRef}^1`
+      newLabel = target.stashRef
+      oldPromise =
+        target.isUntracked || status === 'A'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `${target.stashHash}^1:${oldPath}`, execOptions)
+      newPromise =
+        status === 'D'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(
+              repoRoot,
+              target.isUntracked
+                ? `${target.stashHash}^3:${safePath}`
+                : `${target.stashHash}:${safePath}`,
+              execOptions
+            )
+      break
+    }
+    case 'branch-compare': {
+      const baseTreeRef =
+        target.mode === 'three-dot' ? (target.mergeBaseHash ?? target.baseRef) : target.baseRef
+      oldLabel = target.baseRef
+      newLabel = target.compareRef
+      oldPromise =
+        status === 'A'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `${baseTreeRef}:${oldPath}`, execOptions)
+      newPromise =
+        status === 'D'
+          ? Promise.resolve(null)
+          : readCatFileBlobCapped(repoRoot, `${target.compareRef}:${safePath}`, execOptions)
+      break
+    }
+  }
+
+  const [oldResult, newResult] = await Promise.all([oldPromise, newPromise])
+  const decodedOld = decodeCappedBufferResult(oldResult)
+  const decodedNew = decodeCappedBufferResult(newResult)
+
+  if (decodedOld.isBinary || decodedNew.isBinary) {
+    return {
+      oldContent: null,
+      newContent: null,
+      oldLabel,
+      newLabel,
+      isBinary: true,
+      isTruncated: false
+    }
+  }
+
+  return {
+    oldContent: decodedOld.content,
+    newContent: decodedNew.content,
+    oldLabel,
+    newLabel,
+    isBinary: false,
+    isTruncated: decodedOld.isTruncated || decodedNew.isTruncated
   }
 }

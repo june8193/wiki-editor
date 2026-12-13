@@ -413,11 +413,18 @@ function MainAppShellContent() {
   const virtualTabs = useMemo(
     () => ({
       diffsByKey: virtualTabsSnapshot.diffsByKey,
+      diffContentsByKey: virtualTabsSnapshot.diffContentsByKey,
       snapshotsByKey: virtualTabsSnapshot.snapshotsByKey,
       openDiffTargetFile: session.virtualTabs.openDiffTargetFile,
+      resolveDiffDocumentPath: session.virtualTabs.resolveDiffDocumentPath,
       openSnapshotTargetFile: session.virtualTabs.openSnapshotTargetFile
     }),
-    [session.virtualTabs, virtualTabsSnapshot.diffsByKey, virtualTabsSnapshot.snapshotsByKey]
+    [
+      session.virtualTabs,
+      virtualTabsSnapshot.diffsByKey,
+      virtualTabsSnapshot.diffContentsByKey,
+      virtualTabsSnapshot.snapshotsByKey
+    ]
   )
 
   const handleOpenFile = useCallback(

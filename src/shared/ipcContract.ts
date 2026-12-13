@@ -26,6 +26,7 @@ import type {
   GitCompareRefList,
   GitCompareSummary,
   GitCompareSummaryRequest,
+  GitDiffDocumentContents,
   GitDiffRequest,
   GitFileDiff,
   GitLogOptions,
@@ -276,6 +277,9 @@ export const WIKI_IPC_CONTRACT = {
     ),
     diff: invoke<[workspacePath: string, request: GitDiffRequest], GitFileDiff>()(
       GIT_IPC_CHANNELS.diff
+    ),
+    diffContents: invoke<[workspacePath: string, request: GitDiffRequest], GitDiffDocumentContents>()(
+      GIT_IPC_CHANNELS.diffContents
     ),
     readBlobSnapshot: invoke<[workspacePath: string, request: GitBlobSnapshotRequest], GitBlobSnapshot>()(
       GIT_IPC_CHANNELS.readBlobSnapshot

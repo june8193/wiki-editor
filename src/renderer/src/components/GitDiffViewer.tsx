@@ -7,8 +7,10 @@ import {
   useRef,
   useState
 } from 'react'
+import type { ThemeMode } from '@shared/config'
 import type { GitDiffRequest, GitFileDiff } from '@shared/git'
 import type { CompiledSearchMatcher } from '@shared/search'
+import { isMarkdownFileName } from '@shared/workspace'
 import {
   DEFAULT_SPLIT_RATIO,
   MAX_SPLIT_RATIO,
@@ -37,6 +39,8 @@ import { isSymbolModifierPressed } from '../editor/symbolNavigation'
 import { type PaneFindControl, usePaneFindSession } from '../hooks/usePaneFindSession'
 import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
 import type { GitDiffViewMode } from '../stores/PaneTabStore'
+import type { GitDiffContentsState } from '../stores/VirtualTabRuntime'
+import { MarkdownPreview } from './MarkdownPreview'
 import { ResizableSeparator } from './ResizableSeparator'
 import { useCodeLanguageParser } from '../hooks/useCodeLanguageParser'
 import {
@@ -83,6 +87,9 @@ interface GitDiffViewerProps {
   request: GitDiffRequest
   viewMode: GitDiffViewMode
   state: GitDiffContentState
+  contentsState?: GitDiffContentsState
+  theme?: ThemeMode
+  documentPath?: string
   splitRatio?: number
   onChangeSplitRatio?: (nextRatio: number) => void
   isActive?: boolean
@@ -258,6 +265,9 @@ function areGitDiffViewerPropsEqual(
     prev.request === next.request &&
     prev.viewMode === next.viewMode &&
     prev.state === next.state &&
+    prev.contentsState === next.contentsState &&
+    prev.theme === next.theme &&
+    prev.documentPath === next.documentPath &&
     prev.splitRatio === next.splitRatio &&
     prev.onChangeSplitRatio === next.onChangeSplitRatio &&
     prev.isActive === next.isActive &&
@@ -337,10 +347,51 @@ function getDiffSplitColumnWidths(
   }
 }
 
+function RenderedDiffPane({
+  side,
+  label,
+  content,
+  emptyMessage,
+  flexBasisPct,
+  theme,
+  documentPath
+}: {
+  side: 'old' | 'new'
+  label: string
+  content: string | null
+  emptyMessage: string
+  flexBasisPct: number
+  theme: ThemeMode
+  documentPath?: string
+}) {
+  return (
+    <div
+      className={`git-diff-rendered-pane is-${side}`}
+      style={{ flexBasis: `${flexBasisPct}%` }}
+    >
+      <div className="git-diff-rendered-pane-header">{label}</div>
+      {content === null ? (
+        <div className="git-diff-empty-state">{emptyMessage}</div>
+      ) : (
+        <MarkdownPreview
+          content={content}
+          scrollTop={0}
+          theme={theme}
+          documentPath={documentPath}
+          testId={`diff-rendered-${side}`}
+        />
+      )}
+    </div>
+  )
+}
+
 function GitDiffViewerInner({
   request,
   viewMode,
   state,
+  contentsState = { status: 'loading' },
+  theme = 'light',
+  documentPath,
   splitRatio,
   onChangeSplitRatio,
   isActive = true,
@@ -359,6 +410,7 @@ function GitDiffViewerInner({
   const [tableWidth, setTableWidth] = useState(0)
   const scrollElementRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
+  const renderedSplitRef = useRef<HTMLDivElement | null>(null)
 
   const activeSplitRatio = splitRatio ?? uncontrolledSplitRatio
   const handleChangeSplitRatio = useCallback(
@@ -378,6 +430,13 @@ function GitDiffViewerInner({
   const splitBounds = useMemo(() => getDiffSplitRatioBounds(tableWidth), [tableWidth])
   const loadedDiff = state.status === 'loaded' ? state.diff : null
   const displayFile = loadedDiff ?? request
+  const isMarkdown = isMarkdownFileName(displayFile.path)
+  const effectiveViewMode: GitDiffViewMode =
+    !isMarkdown && viewMode === 'rendered' ? 'side-by-side' : viewMode
+  const loadedContents =
+    effectiveViewMode === 'rendered' && contentsState.status === 'loaded'
+      ? contentsState.contents
+      : null
   const displayPath = formatGitFileLabel(displayFile)
   const contextLabel = getGitDiffContextLabel(request)
   const canOpenFile = loadedDiff?.existsInWorkspace === true && displayFile.status !== 'D'
@@ -633,20 +692,30 @@ function GitDiffViewerInner({
           <div className="git-diff-mode-toggle" role="group" aria-label="Diff 보기 방식">
             <button
               type="button"
-              className={`git-diff-toggle-btn${viewMode === 'side-by-side' ? ' is-active' : ''}`}
-              aria-pressed={viewMode === 'side-by-side'}
+              className={`git-diff-toggle-btn${effectiveViewMode === 'side-by-side' ? ' is-active' : ''}`}
+              aria-pressed={effectiveViewMode === 'side-by-side'}
               onClick={() => onChangeViewMode('side-by-side')}
             >
-              좌우 비교
+              {isMarkdown ? '원문 좌우' : '좌우 비교'}
             </button>
             <button
               type="button"
-              className={`git-diff-toggle-btn${viewMode === 'inline' ? ' is-active' : ''}`}
-              aria-pressed={viewMode === 'inline'}
+              className={`git-diff-toggle-btn${effectiveViewMode === 'inline' ? ' is-active' : ''}`}
+              aria-pressed={effectiveViewMode === 'inline'}
               onClick={() => onChangeViewMode('inline')}
             >
-              인라인
+              {isMarkdown ? '원문 인라인' : '인라인'}
             </button>
+            {isMarkdown && (
+              <button
+                type="button"
+                className={`git-diff-toggle-btn${effectiveViewMode === 'rendered' ? ' is-active' : ''}`}
+                aria-pressed={effectiveViewMode === 'rendered'}
+                onClick={() => onChangeViewMode('rendered')}
+              >
+                렌더링 비교
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -659,7 +728,9 @@ function GitDiffViewerInner({
         </div>
       </header>
 
-      {loadedDiff?.isTruncated && (
+      {(effectiveViewMode === 'rendered'
+        ? loadedContents?.isTruncated
+        : loadedDiff?.isTruncated) && (
         <div className="git-diff-warning-banner" role="status">
           1MB를 초과하는 대용량 Diff이므로 앞부분 1MB만 표시합니다.
         </div>
@@ -667,7 +738,57 @@ function GitDiffViewerInner({
 
       <div className="viewer-body-container">
         {findBarProps && <DocumentFindBar {...findBarProps} />}
-        {state.status === 'loading' ? (
+        {effectiveViewMode === 'rendered' ? (
+          contentsState.status === 'loading' ? (
+            <div className="git-diff-empty-state">Diff 불러오는 중...</div>
+          ) : contentsState.status === 'error' ? (
+            <div className="git-diff-empty-state is-error" role="alert">
+              {contentsState.errorMessage}
+            </div>
+          ) : loadedContents?.isBinary ? (
+            <div className="git-diff-empty-state">바이너리 파일은 Diff 미리보기를 지원하지 않습니다.</div>
+          ) : loadedContents ? (
+            <div
+              ref={renderedSplitRef}
+              className="git-diff-rendered-split"
+              data-testid="diff-rendered"
+            >
+              <RenderedDiffPane
+                side="old"
+                label={loadedContents.oldLabel}
+                content={loadedContents.oldContent}
+                emptyMessage="새 파일 — 이전 버전이 없습니다."
+                flexBasisPct={roundSplitRatio(effectiveRatio * 100)}
+                theme={theme}
+                documentPath={documentPath}
+              />
+              <ResizableSeparator
+                orientation="vertical"
+                mode="ratio"
+                value={effectiveRatio}
+                bounds={{
+                  min: MIN_SPLIT_RATIO,
+                  max: MAX_SPLIT_RATIO,
+                  defaultValue: DEFAULT_SPLIT_RATIO
+                }}
+                containerRef={renderedSplitRef}
+                ariaLabel="렌더링 비교 좌우 비율 조절"
+                bodyClassName="is-resizing-diff-split"
+                className="git-diff-rendered-resizer"
+                onChange={handleChangeSplitRatio}
+              />
+              <RenderedDiffPane
+                side="new"
+                label={loadedContents.newLabel}
+                content={loadedContents.newContent}
+                emptyMessage="삭제된 파일 — 이후 버전이 없습니다."
+                flexBasisPct={roundSplitRatio((1 - effectiveRatio) * 100)}
+                theme={theme}
+                documentPath={documentPath}
+              />
+            </div>
+          ) : null
+        ) : state.status === 'loading' ? (
           <div className="git-diff-empty-state">Diff 불러오는 중...</div>
         ) : state.status === 'error' ? (
           <div className="git-diff-empty-state is-error" role="alert">

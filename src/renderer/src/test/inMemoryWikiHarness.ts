@@ -1276,6 +1276,14 @@ export function createMultiWindowWikiHarness(
             existsInWorkspace: true,
             rawPatch: ''
           }),
+          diffContents: async () => ({
+            oldContent: null,
+            newContent: null,
+            oldLabel: 'HEAD',
+            newLabel: 'Working Tree',
+            isBinary: false,
+            isTruncated: false
+          }),
           readBlobSnapshot: async (_workspacePath, request) => ({
             path: request.path,
             scope: request.scope,

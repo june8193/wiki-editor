@@ -69,13 +69,14 @@ describe('GitDiffViewer', () => {
 
     expect(screen.getByText('docs/guide.md')).toBeTruthy()
     expect(screen.getByText('Staged')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '좌우 비교' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: '인라인' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '원문 좌우' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '원문 인라인' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '렌더링 비교' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByTestId('diff-side-by-side')).toBeTruthy()
     expect(screen.getByText(matchDiffLineText('old line'))).toBeTruthy()
     expect(screen.getByText(matchDiffLineText('new line'))).toBeTruthy()
 
-    await user.click(screen.getByRole('button', { name: '인라인' }))
+    await user.click(screen.getByRole('button', { name: '원문 인라인' }))
     expect(onChangeViewMode).toHaveBeenCalledWith('inline')
 
     const openBtn = screen.getByRole('button', { name: '파일 열기' })
@@ -1217,5 +1218,163 @@ describe('GitDiffViewer', () => {
     fireEvent.keyDown(findInput, { key: 'Escape' })
     expect(screen.queryByLabelText('문서 내 검색어 입력')).toBeNull()
     expect(container.querySelectorAll('.viewer-search-match').length).toBe(0)
+  })
+
+  it('renders markdown side-by-side preview in rendered mode, keeps non-markdown toggle, and handles loading/error/binary/truncated/new/deleted states and splitter', async () => {
+    const user = userEvent.setup()
+    const onChangeViewMode = vi.fn()
+    const onChangeSplitRatio = vi.fn()
+
+    // 1. Non-markdown keeps [좌우 비교 | 인라인]
+    const { rerender } = render(
+      <GitDiffViewer
+        request={{ kind: 'unstaged', path: 'src/app.ts', status: 'M' }}
+        viewMode="side-by-side"
+        state={{ status: 'loaded', diff: makeDiff({ path: 'src/app.ts' }) }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByRole('button', { name: '좌우 비교' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '인라인' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '렌더링 비교' })).toBeNull()
+
+    // 2. Markdown shows [원문 좌우 | 원문 인라인 | 렌더링 비교]
+    const mdRequest: GitDiffRequest = { kind: 'staged', path: 'docs/guide.md', status: 'M' }
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="side-by-side"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: '렌더링 비교' }))
+    expect(onChangeViewMode).toHaveBeenCalledWith('rendered')
+
+    // 3. Loading state
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{ status: 'loading' }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText('Diff 불러오는 중...')).toBeTruthy()
+
+    // 4. Error state
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{ status: 'error', errorMessage: '본문 로드 실패' }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByRole('alert').textContent).toContain('본문 로드 실패')
+
+    // 5. Binary state
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: null,
+            newContent: null,
+            oldLabel: 'HEAD',
+            newLabel: 'Staged',
+            isBinary: true,
+            isTruncated: false
+          }
+        }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText('바이너리 파일은 Diff 미리보기를 지원하지 않습니다.')).toBeTruthy()
+
+    // 6. Loaded & truncated state with markdown content & splitter
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff() }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: '# 이전 제목\n옛 문단',
+            newContent: '# 새 제목\n새 문단',
+            oldLabel: 'HEAD',
+            newLabel: 'Staged',
+            isBinary: false,
+            isTruncated: true
+          }
+        }}
+        splitRatio={0.65}
+        onChangeSplitRatio={onChangeSplitRatio}
+        onChangeViewMode={onChangeViewMode}
+        theme="dark"
+        documentPath="c:/wiki/docs/guide.md"
+      />
+    )
+    expect(screen.getByRole('status').textContent).toContain('1MB')
+    expect(screen.getByTestId('diff-rendered')).toBeTruthy()
+    expect(screen.getByText('HEAD')).toBeTruthy()
+    expect(screen.getAllByText('Staged').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('이전 제목')).toBeTruthy()
+    expect(screen.getByText('새 제목')).toBeTruthy()
+
+    const renderedResizer = screen.getByRole('separator', { name: '렌더링 비교 좌우 비율 조절' })
+    fireEvent.doubleClick(renderedResizer)
+    expect(onChangeSplitRatio).toHaveBeenCalledWith(0.5)
+
+    // 7. New file (oldContent: null) & Deleted file (newContent: null)
+    rerender(
+      <GitDiffViewer
+        request={{ kind: 'unstaged', path: 'docs/new.md', status: '?' }}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff({ path: 'docs/new.md', status: '?' }) }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: null,
+            newContent: '# 새 문서',
+            oldLabel: '없음',
+            newLabel: 'Working Tree',
+            isBinary: false,
+            isTruncated: false
+          }
+        }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText(/이전 버전이 없습니다/)).toBeTruthy()
+    expect(screen.getByText('새 문서')).toBeTruthy()
+
+    rerender(
+      <GitDiffViewer
+        request={{ kind: 'staged', path: 'docs/del.md', status: 'D' }}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff: makeDiff({ path: 'docs/del.md', status: 'D' }) }}
+        contentsState={{
+          status: 'loaded',
+          contents: {
+            oldContent: '# 삭제될 문서',
+            newContent: null,
+            oldLabel: 'HEAD',
+            newLabel: 'Staged',
+            isBinary: false,
+            isTruncated: false
+          }
+        }}
+        onChangeViewMode={onChangeViewMode}
+      />
+    )
+    expect(screen.getByText('삭제될 문서')).toBeTruthy()
+    expect(screen.getByText(/이후 버전이 없습니다/)).toBeTruthy()
   })
 })

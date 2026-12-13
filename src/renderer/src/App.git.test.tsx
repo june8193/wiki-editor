@@ -1772,7 +1772,7 @@ describe('Git Diff viewer tab and Changes section integration', () => {
     expect(within(primaryPane).getByText(matchDiffLineText('old guide.md r1'))).toBeInTheDocument()
 
     // Switch to inline view
-    await user.click(within(primaryPane).getByRole('button', { name: '인라인' }))
+    await user.click(within(primaryPane).getByRole('button', { name: '원문 인라인' }))
     expect(within(primaryPane).getByTestId('diff-inline')).toBeInTheDocument()
 
     // 3. Clicking another file in Changes reuses the existing Diff tab in primary pane
@@ -2136,7 +2136,7 @@ describe('Git Graph commit file diff integration', () => {
     expect(within(primaryPane).getByText(matchDiffLineText('commit after'))).toBeInTheDocument()
 
     // Toggle Side-by-Side -> Inline on commit Diff tab
-    await user.click(within(primaryPane).getByRole('button', { name: '인라인' }))
+    await user.click(within(primaryPane).getByRole('button', { name: '원문 인라인' }))
     expect(within(primaryPane).getByTestId('diff-inline')).toBeInTheDocument()
 
     const openFileBtn = within(primaryPane).getByRole('button', { name: '파일 열기' })
@@ -2410,5 +2410,93 @@ describe('Git Graph commit file diff integration', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('클립보드 복사 오류')
     })
+  })
+
+  it('loads markdown diffContents on-demand, renders side-by-side preview, remembers session mode for markdown, and falls back for non-markdown', async () => {
+    const user = userEvent.setup()
+    const diffContentsSpy = vi.fn(async (_wp: string, req: { path: string }) => ({
+      oldContent: `# Old ${req.path}\nold body`,
+      newContent: `# New ${req.path}\nnew body`,
+      oldLabel: 'Staged',
+      newLabel: 'Working Tree',
+      isBinary: false,
+      isTruncated: false
+    }))
+
+    const { api, emitMenuCommand } = createInMemoryWikiApi(
+      {},
+      {
+        selectedFolder: 'C:/wiki',
+        workspaces: {
+          'C:/wiki': {
+            'docs/a.md': '# New docs/a.md\nnew body',
+            'docs/b.md': '# New docs/b.md\nnew body',
+            'src/app.ts': 'export const x = 1\n'
+          }
+        },
+        git: {
+          status: async () => ({
+            ...createEmptyGitStatus(true, 'C:/wiki'),
+            branch: 'main',
+            unstaged: [
+              { path: 'docs/a.md', status: 'M' },
+              { path: 'docs/b.md', status: 'M' },
+              { path: 'src/app.ts', status: 'M' }
+            ]
+          }),
+          diff: async (_wp, req) => ({
+            path: req.path,
+            status: req.status,
+            isBinary: false,
+            isTruncated: false,
+            existsInWorkspace: true,
+            rawPatch: `@@ -1 +1 @@\n-old\n+new ${req.path}\n`
+          }),
+          diffContents: diffContentsSpy
+        }
+      }
+    )
+    window.wikiApi = api
+
+    render(<App />)
+    await triggerMenuCommand(emitMenuCommand, 'open-folder')
+    await clickActivityBarButton(user, 'Git')
+    const gitPanel = await screen.findByLabelText('Git 소스 제어')
+
+    // 1. Open docs/a.md -> opens in default 원문 좌우, diffContents not called yet
+    await user.click(within(gitPanel).getByTitle('docs/a.md'))
+    await screen.findByTestId('diff-side-by-side')
+    expect(diffContentsSpy).not.toHaveBeenCalled()
+
+    // 2. Switch to 렌더링 비교 -> calls diffContents and renders both panes
+    await user.click(screen.getByRole('button', { name: '렌더링 비교' }))
+    await screen.findByTestId('diff-rendered')
+    expect(diffContentsSpy).toHaveBeenCalledWith(
+      'C:/wiki',
+      expect.objectContaining({ path: 'docs/a.md' })
+    )
+    expect(screen.getByText('Old docs/a.md')).toBeInTheDocument()
+    expect(screen.getByText('New docs/a.md')).toBeInTheDocument()
+
+    // 3. Open docs/b.md -> inherits remembered 'rendered' mode automatically
+    await user.click(within(gitPanel).getByTitle('docs/b.md'))
+    await waitFor(() => {
+      expect(screen.getByText('Old docs/b.md')).toBeInTheDocument()
+      expect(screen.getByText('New docs/b.md')).toBeInTheDocument()
+    })
+    expect(diffContentsSpy).toHaveBeenCalledWith(
+      'C:/wiki',
+      expect.objectContaining({ path: 'docs/b.md' })
+    )
+
+    // 4. Open src/app.ts -> falls back to side-by-side ('좌우 비교' | '인라인') without calling diffContents
+    await user.click(within(gitPanel).getByTitle('src/app.ts'))
+    await screen.findByTestId('diff-side-by-side')
+    expect(screen.getByRole('button', { name: '좌우 비교' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '렌더링 비교' })).not.toBeInTheDocument()
+    expect(diffContentsSpy).not.toHaveBeenCalledWith(
+      'C:/wiki',
+      expect.objectContaining({ path: 'src/app.ts' })
+    )
   })
 })
