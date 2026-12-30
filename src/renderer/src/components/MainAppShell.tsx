@@ -90,18 +90,6 @@ function transitionWorkspaceSidebarToExplorer(prev: LeftSidebarState): LeftSideb
     : prev
 }
 
-async function writeTextToClipboard(wikiApi: WikiApi, text: string): Promise<void> {
-  if (wikiApi.clipboard?.writeText) {
-    await wikiApi.clipboard.writeText(text)
-    return
-  }
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  throw new Error('클립보드를 사용할 수 없습니다.')
-}
-
 /**
  * Main window shell owning workspace opening and watching, activity bar, left sidebar views,
  * Git panel integration, application menu bar commands, and settings panel alongside the pane workspace.
@@ -443,7 +431,7 @@ function MainAppShellContent() {
         )
         .join('\n')
 
-      void writeTextToClipboard(wikiApi, textToCopy).catch((error: unknown) => {
+      void wikiApi.clipboard.writeText(textToCopy).catch((error: unknown) => {
         reportErrorBanner(toErrorMessage(error, '경로를 클립보드에 복사하지 못했습니다.'), error)
       })
     },
@@ -459,7 +447,7 @@ function MainAppShellContent() {
         gitPanelState.status?.repoRoot ?? null,
         workspace?.rootPath ?? null
       )
-      void writeTextToClipboard(wikiApi, textToCopy).catch((error: unknown) => {
+      void wikiApi.clipboard.writeText(textToCopy).catch((error: unknown) => {
         reportErrorBanner(toErrorMessage(error, '경로를 클립보드에 복사하지 못했습니다.'), error)
       })
     },
@@ -607,7 +595,7 @@ function MainAppShellContent() {
 
   const runMenuAction = useCallback(
     (action: MainMenuAction): void => {
-      void wikiApi.menu.runAction?.(action)?.catch((error: unknown) => {
+      void wikiApi.menu.runAction(action).catch((error: unknown) => {
         reportErrorBanner(toErrorMessage(error, '메뉴 작업을 실행하지 못했습니다.'), error)
       })
     },
@@ -735,7 +723,7 @@ function MainAppShellContent() {
       onResizeSession={terminal.actions.resizeSession}
       subscribeSessionData={terminal.actions.subscribeSessionData}
       onOpenExternalUrl={(url) => {
-        void wikiApi.terminal?.openExternalUrl(url).catch(() => undefined)
+        void wikiApi.terminal.openExternalUrl(url).catch(() => undefined)
       }}
       onOpenWorkspaceFile={(filePath, lineNumber, column) => {
         void session.editorStores.navigation.openFileAtLine(filePath, lineNumber, column)

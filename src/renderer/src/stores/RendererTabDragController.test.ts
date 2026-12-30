@@ -99,6 +99,7 @@ function createMockWindowApi(overrides: Partial<WikiWindowApi> = {}): WikiWindow
     closeCurrent: async () => undefined,
     onCloseRequested: () => () => undefined,
     resolveCloseRequest: async () => undefined,
+    setCloseFlushEnabled: async () => undefined,
     ...overrides
   }
 }

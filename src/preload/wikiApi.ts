@@ -1,9 +1,9 @@
-import type { WikiApi } from '@shared/ipc'
 import {
   WIKI_IPC_CONTRACT,
   type IpcEndpoint,
   type IpcEventEndpoint,
-  type IpcNamespaceApi
+  type IpcNamespaceApi,
+  type WikiApi
 } from '@shared/ipcContract'
 import { resolveWindowRole, WINDOW_ROLE_QUERY_PARAM, type WindowRole } from '@shared/window'
 
@@ -64,7 +64,7 @@ export function createWikiApi(
   ipcRenderer: IpcRendererLike,
   optionsOrSearch: CreateWikiApiOptions | string = {},
   locationSearch?: string
-): Required<WikiApi> {
+): WikiApi {
   const options = typeof optionsOrSearch === 'string' ? {} : optionsOrSearch
   const effectiveSearch =
     typeof optionsOrSearch === 'string'

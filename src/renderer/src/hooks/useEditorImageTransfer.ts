@@ -272,15 +272,15 @@ export function useWorkspaceImageTransfer(
     }
   }, [])
 
-  const ingestImage = wikiApi?.workspace?.ingestImage
-  const getPathForFile = wikiApi?.workspace?.getPathForFile
+  const ingestImage = wikiApi.workspace.ingestImage
+  const getPathForFile = wikiApi.workspace.getPathForFile
   const imageTransferContextValue = useMemo<ImageTransferContextValue>(
     () => ({
       draggingWorkspaceImagePaths,
       clearDraggingWorkspaceImage,
       reportImageError,
-      ...(typeof ingestImage === 'function' ? { ingestImage } : {}),
-      ...(typeof getPathForFile === 'function' ? { getPathForFile } : {})
+      ingestImage,
+      getPathForFile
     }),
     [
       draggingWorkspaceImagePaths,

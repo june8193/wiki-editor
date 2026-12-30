@@ -672,9 +672,7 @@ export function EditorWindowFrame({
         <SymbolSearchPalette
           isOpen={isSymbolPaletteOpen}
           scopeInfo={navigation.resolveActivePaletteScope()}
-          searchSymbols={(request) =>
-            wikiApi.workspace.searchSymbols?.(request) ?? Promise.resolve([])
-          }
+          searchSymbols={(request) => wikiApi.workspace.searchSymbols(request)}
           onSelectMatch={(match, pinned) => {
             navigation.jumpToPaletteMatch(match, navigation.resolveActivePaletteScope(), pinned)
           }}

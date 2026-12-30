@@ -272,13 +272,22 @@ export function registerIpcHandlers(
   handlers: readonly IpcHandlerTuple[],
   options: RegisterIpcHandlersOptions = {}
 ): () => void {
-  for (const [channel, handler] of handlers) {
-    ipcMain.handle(channel, wrapIpcHandler(channel, handler, options.logService))
+  const registeredChannels: string[] = []
+  try {
+    for (const [channel, handler] of handlers) {
+      ipcMain.handle(channel, wrapIpcHandler(channel, handler, options.logService))
+      registeredChannels.push(channel)
+    }
+  } catch (error) {
+    while (registeredChannels.length > 0) {
+      ipcMain.removeHandler(registeredChannels.pop()!)
+    }
+    throw error
   }
 
   return () => {
-    for (const [channel] of handlers) {
-      ipcMain.removeHandler(channel)
+    while (registeredChannels.length > 0) {
+      ipcMain.removeHandler(registeredChannels.pop()!)
     }
   }
 }

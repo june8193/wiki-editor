@@ -119,6 +119,7 @@ function createMockWindowApi(
     closeCurrent: async () => undefined,
     onCloseRequested: () => () => undefined,
     resolveCloseRequest: async () => undefined,
+    setCloseFlushEnabled: async () => undefined,
     ...overrides
   }
 }

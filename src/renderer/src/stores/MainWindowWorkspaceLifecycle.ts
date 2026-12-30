@@ -326,11 +326,9 @@ export class MainWindowWorkspaceLifecycle {
     }
 
     const switchSeq = ++this.switchWorkspaceSeq
-    if (this.workspaceApi.focusIfOpen) {
-      const canProceed = await this.focusExistingAndCheckProceed(targetPath, switchSeq)
-      if (!canProceed || this.disposed || switchSeq !== this.switchWorkspaceSeq) {
-        return
-      }
+    const canProceed = await this.focusExistingAndCheckProceed(targetPath, switchSeq)
+    if (!canProceed || this.disposed || switchSeq !== this.switchWorkspaceSeq) {
+      return
     }
 
     if (this.confirm.isDialogOpen()) {
@@ -401,14 +399,9 @@ export class MainWindowWorkspaceLifecycle {
   }
 
   openInNewWindow = async (targetPath: string): Promise<void> => {
-    const openInNewWindow = this.workspaceApi.openInNewWindow
-    if (!openInNewWindow) {
-      this.ui.reportError('새 창에서 워크스페이스를 열 수 없습니다.')
-      return
-    }
     this.ui.reportError(null)
     try {
-      await openInNewWindow(targetPath)
+      await this.workspaceApi.openInNewWindow(targetPath)
     } catch (error: unknown) {
       if (!this.disposed) {
         this.ui.reportError(toErrorMessage(error, '새 창에서 워크스페이스를 열지 못했습니다.'), error)
@@ -446,13 +439,9 @@ export class MainWindowWorkspaceLifecycle {
   }
 
   private async focusExistingAndCheckProceed(targetPath: string, switchSeq: number): Promise<boolean> {
-    const focusIfOpen = this.workspaceApi.focusIfOpen
-    if (!focusIfOpen) {
-      return true
-    }
     let focused = false
     try {
-      focused = (await focusIfOpen(targetPath)).focused
+      focused = (await this.workspaceApi.focusIfOpen(targetPath)).focused
     } catch {
       focused = false
     }

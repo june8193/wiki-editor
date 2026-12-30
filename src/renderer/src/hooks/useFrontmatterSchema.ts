@@ -21,7 +21,7 @@ export function useFrontmatterSchema({
 }: UseFrontmatterSchemaOptions) {
   const wikiApi = useWikiApi()
   const frontmatterApi = wikiApi.frontmatter
-  const isAuxiliary = wikiApi.window?.role === 'auxiliary'
+  const isAuxiliary = wikiApi.window.role === 'auxiliary'
 
   const [schemaResult, setSchemaResult] = useState<FrontmatterSchemaLoadResult | null>(null)
   const [isSchemaLoading, setIsSchemaLoading] = useState<boolean>(false)
@@ -49,7 +49,7 @@ export function useFrontmatterSchema({
   }, [])
 
   useEffect(() => {
-    if (!frontmatterApi || (!isAuxiliary && !workspaceRootPath)) {
+    if (!isAuxiliary && !workspaceRootPath) {
       commitSchemaResult(null)
       return
     }
@@ -78,7 +78,6 @@ export function useFrontmatterSchema({
   }, [commitSchemaResult, frontmatterApi, isAuxiliary, workspaceRootPath])
 
   useEffect(() => {
-    if (!frontmatterApi) return
     return frontmatterApi.onSchemaChanged((nextResult) => {
       if (!isMountedRef.current) return
       if (!isAuxiliary && !workspaceRootRef.current) return
@@ -98,7 +97,6 @@ export function useFrontmatterSchema({
   )
 
   const createDefaultSchema = useCallback((): void => {
-    if (!frontmatterApi) return
     const capturedRoot = workspaceRootRef.current
     if (!hasOpenSessionWorkspace(capturedRoot)) return
 
@@ -119,9 +117,6 @@ export function useFrontmatterSchema({
   }, [commitSchemaResult, frontmatterApi, hasOpenSessionWorkspace, isSessionRootActive])
 
   const requireSchemaContext = useCallback(() => {
-    if (!frontmatterApi) {
-      throw new Error('프론트매터 스키마 API를 사용할 수 없습니다.')
-    }
     const capturedRoot = workspaceRootRef.current
     if (!hasOpenSessionWorkspace(capturedRoot)) {
       throw new Error('열린 워크스페이스가 없습니다.')

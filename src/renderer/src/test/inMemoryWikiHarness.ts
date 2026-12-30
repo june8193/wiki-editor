@@ -52,11 +52,9 @@ import type {
   WikiLogApi,
   WikiWorkspaceApi
 } from '@shared/ipc'
-import {
-  adaptWikiContractApi,
-  type IpcNamespaceApi,
-  type WIKI_IPC_CONTRACT,
-  type WikiContractApi
+import type {
+  IpcNamespaceApi,
+  WIKI_IPC_CONTRACT
 } from '@shared/ipcContract'
 import {
   applyWorkspaceStateUpdate,
@@ -215,7 +213,7 @@ export interface InMemoryWindowHandle {
   windowId: number
   sessionId: number
   role: WindowRole
-  api: WikiContractApi & Required<WikiApi>
+  api: WikiApi
   hub: SharedDocumentBufferHub
   emitMenuCommand: (command: AppMenuCommand) => void
   emitBeforeInput: (input: BeforeInputKeyEventLike) => void
@@ -859,7 +857,7 @@ export function createMultiWindowWikiHarness(
         callbacks.onClosed()
       }
 
-      const api = adaptWikiContractApi({
+      const api: WikiApi = {
         config: {
           async get() {
             return cloneAppConfig(state)
@@ -1476,7 +1474,7 @@ export function createMultiWindowWikiHarness(
             }
           }
         }
-      })
+      }
 
       if (!session.primaryApi) {
         session.primaryApi = api
@@ -1678,7 +1676,7 @@ export function createInMemoryWikiApi(
   initialOverrides: Partial<AppConfig> = {},
   fsOptions: VirtualFsOptions = {}
 ): {
-  api: WikiContractApi & Required<WikiApi>
+  api: WikiApi
   emitExternalChange: (patch: Partial<AppConfig>) => void
   emitWorkspaceChange: (event: WorkspaceChangeEvent) => void
   emitMenuCommand: (command: AppMenuCommand) => void

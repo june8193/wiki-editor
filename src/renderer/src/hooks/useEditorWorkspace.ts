@@ -58,7 +58,7 @@ export function useEditorWorkspace({
     activeTab?.kind === 'document' ? buffers[activeTab.bufferKey] : undefined
   const activeFilePath = activeBuffer?.kind === 'workspace' ? activeBuffer.path : null
   const totalTabCount = countLayoutTabs(layout)
-  const canDetachToNewWindow = canDetachTabFromWindow(wikiApi.window?.role, totalTabCount)
+  const canDetachToNewWindow = canDetachTabFromWindow(wikiApi.window.role, totalTabCount)
 
   const paneActions = useMemo<PaneInteractionActions>(
     () => ({

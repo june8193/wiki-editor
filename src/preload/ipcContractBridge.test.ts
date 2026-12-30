@@ -15,6 +15,8 @@ import {
   SHELL_IPC_CHANNELS,
   TERMINAL_IPC_CHANNELS,
   UPDATE_IPC_CHANNELS,
+  type WikiApi,
+  type WikiApiPartialStub,
   WINDOW_IPC_CHANNELS,
   WORKSPACE_IPC_CHANNELS,
   WORKSPACE_STATE_IPC_CHANNELS
@@ -140,8 +142,8 @@ describe('Declarative IPC contract & generic preload bridge', () => {
       key: 'c:/wiki/a.md',
       options: null
     })
-    expect(await api.frontmatter.getFieldValues?.()).toEqual({ fieldKeys: [] })
-    expect(await api.frontmatter.getFieldValues?.(['labels'])).toEqual({ fieldKeys: ['labels'] })
+    expect(await api.frontmatter.getFieldValues()).toEqual({ fieldKeys: [] })
+    expect(await api.frontmatter.getFieldValues(['labels'])).toEqual({ fieldKeys: ['labels'] })
     expect(await api.shell.openExternalUrl('https://example.com')).toBe(true)
 
     expect(bus.invocations).toEqual([
@@ -270,6 +272,62 @@ describe('Declarative IPC contract & generic preload bridge', () => {
     expect(createWikiApi(bus.ipcRenderer, {}, '?windowRole=auxiliary').window.role).toBe(
       'auxiliary'
     )
+  })
+
+  it('derives all WikiApi namespaces and methods as required and exposes WikiApiPartialStub for unit test doubles', () => {
+    const bus = createFakeIpcBus()
+    const api: WikiApi = createWikiApi(bus.ipcRenderer)
+
+    type AssertNonOptional<T> = undefined extends T ? never : true
+    const assertions: [
+      AssertNonOptional<WikiApi['workspaceState']>,
+      AssertNonOptional<WikiApi['frontmatter']>,
+      AssertNonOptional<WikiApi['log']>,
+      AssertNonOptional<WikiApi['clipboard']>,
+      AssertNonOptional<WikiApi['shell']>,
+      AssertNonOptional<WikiApi['window']>,
+      AssertNonOptional<WikiApi['diagram']>,
+      AssertNonOptional<WikiApi['terminal']>,
+      AssertNonOptional<WikiApi['update']>,
+      AssertNonOptional<WikiApi['workspace']['openInNewWindow']>,
+      AssertNonOptional<WikiApi['workspace']['focusIfOpen']>,
+      AssertNonOptional<WikiApi['workspace']['search']>,
+      AssertNonOptional<WikiApi['workspace']['searchSymbols']>,
+      AssertNonOptional<WikiApi['frontmatter']['getFieldValues']>,
+      AssertNonOptional<WikiApi['menu']['runAction']>,
+      AssertNonOptional<WikiApi['window']['setCloseFlushEnabled']>
+    ] = [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+    expect(assertions).toHaveLength(16)
+
+    const partialStub: WikiApiPartialStub = {
+      shell: { openExternalUrl: async () => true },
+      frontmatter: { getFieldValues: async () => ({ valuesByField: {} }) }
+    }
+    expect(partialStub.shell?.openExternalUrl).toBeDefined()
+    expect(typeof api.window.setCloseFlushEnabled).toBe('function')
+    expect(typeof api.menu.runAction).toBe('function')
+    expect(typeof api.workspace.openInNewWindow).toBe('function')
+    expect(typeof api.workspace.focusIfOpen).toBe('function')
+    expect(typeof api.workspace.search).toBe('function')
+    expect(typeof api.workspace.searchSymbols).toBe('function')
+    expect(typeof api.frontmatter.getFieldValues).toBe('function')
   })
 
   it('guards workspace.getPathForFile when resolver is omitted or throws', () => {

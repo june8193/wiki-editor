@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WikiApi } from '@shared/ipc'
+import type { WikiApi, WikiApiPartialStub } from '@shared/ipc'
 import type { WorkspaceEntry } from '@shared/workspace'
 import { createMermaidRenderer, type MermaidDriver } from '../editor/mermaidRenderer'
 import { buildWikiAssetUrl } from '@shared/assets'
@@ -1058,7 +1058,7 @@ describe('DocumentEditor Mermaid export title propagation', () => {
           copyImage: vi.fn(async () => {}),
           saveFile
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),

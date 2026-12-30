@@ -64,9 +64,8 @@ export function useFrontmatterFieldValues({
   activeDocumentKey = null
 }: UseFrontmatterFieldValuesOptions) {
   const wikiApi = useWikiApi()
-  const frontmatterApi = wikiApi.frontmatter
-  const getFieldValues = frontmatterApi?.getFieldValues
-  const isAuxiliary = wikiApi.window?.role === 'auxiliary'
+  const getFieldValues = wikiApi.frontmatter.getFieldValues
+  const isAuxiliary = wikiApi.window.role === 'auxiliary'
 
   const [valuesByField, setValuesByField] =
     useState<Readonly<Record<string, readonly string[]>>>(EMPTY_FIELD_VALUES)
@@ -100,7 +99,7 @@ export function useFrontmatterFieldValues({
   }, [])
 
   const refreshFieldValues = useCallback((): void => {
-    if (!getFieldValues || !hasAllowCustomRef.current) {
+    if (!hasAllowCustomRef.current) {
       clearFieldValues()
       return
     }

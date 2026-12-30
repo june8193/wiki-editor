@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WikiApi } from '@shared/ipc'
+import type { WikiApi, WikiApiPartialStub } from '@shared/ipc'
 import type { RendererLogPayload } from '@shared/logging'
 import { createMermaidRenderer, type MermaidDriver } from '../editor/mermaidRenderer'
 import themeCss from '../styles/theme.css?raw'
@@ -158,7 +158,7 @@ describe('MermaidDiagram', () => {
           entries.push(payload)
         })
       }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     const driver: MermaidDriver = {
       initialize: vi.fn(),
@@ -453,7 +453,7 @@ describe('MermaidDiagram', () => {
     )
     window.wikiApi = {
       diagram: { copyText }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     const driver: MermaidDriver = {
       initialize: vi.fn(),
@@ -631,7 +631,7 @@ describe('MermaidDiagram', () => {
     const copyText = vi.fn(async () => {})
     window.wikiApi = {
       diagram: { copyText }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     let resolvePendingRender!: (result: { svg: string }) => void
     const driver: MermaidDriver = {
@@ -722,7 +722,7 @@ describe('MermaidDiagram', () => {
           entries.push(payload)
         })
       }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     const driver: MermaidDriver = {
       initialize: vi.fn(),
@@ -811,7 +811,7 @@ describe('MermaidDiagram', () => {
       const copyText = vi.fn(async () => {})
       window.wikiApi = {
         diagram: { copyText, copyImage }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -952,7 +952,7 @@ describe('MermaidDiagram', () => {
       const copyImage = vi.fn(async () => {})
       window.wikiApi = {
         diagram: { copyText, copyImage }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       let resolvePending!: (res: { svg: string }) => void
       const driver: MermaidDriver = {
@@ -1102,7 +1102,7 @@ describe('MermaidDiagram', () => {
             entries.push(payload)
           })
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -1233,7 +1233,7 @@ describe('MermaidDiagram', () => {
           copyImage: vi.fn(async () => {}),
           saveFile
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -1412,7 +1412,7 @@ describe('MermaidDiagram', () => {
             entries.push(payload)
           })
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       let resolvePending!: (res: { svg: string }) => void
       const driver: MermaidDriver = {
@@ -1795,7 +1795,7 @@ describe('MermaidDiagram', () => {
       )
       window.wikiApi = {
         diagram: { copyText: vi.fn(async () => {}), copyImage: vi.fn(async () => {}), saveFile }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -2194,7 +2194,7 @@ describe('MermaidDiagram', () => {
       )
       window.wikiApi = {
         diagram: { copyText: vi.fn(async () => {}), copyImage: vi.fn(async () => {}), saveFile }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       let resolvePending!: (res: { svg: string }) => void
       const driver: MermaidDriver = {

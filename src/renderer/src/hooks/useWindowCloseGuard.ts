@@ -42,10 +42,8 @@ export function useWindowCloseGuard({
 
   useEffect(() => {
     const windowApi = wikiApi.window
-    if (!windowApi) return
-
     if (hasCloseFlush) {
-      void windowApi.setCloseFlushEnabled?.(true).catch(() => undefined)
+      void windowApi.setCloseFlushEnabled(true).catch(() => undefined)
     }
 
     const resolveApprovedClose = (): void => {
@@ -86,7 +84,7 @@ export function useWindowCloseGuard({
       activeCancelRef.current?.()
       unsubscribe()
       if (hasCloseFlush) {
-        void windowApi.setCloseFlushEnabled?.(false).catch(() => undefined)
+        void windowApi.setCloseFlushEnabled(false).catch(() => undefined)
       }
     }
   }, [confirmUnsavedChanges, hasCloseFlush, wikiApi])

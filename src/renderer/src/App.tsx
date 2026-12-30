@@ -22,5 +22,5 @@ function RoleAwareAppShell() {
   useEffect(() => {
     return registerRendererGlobalErrorLogging()
   }, [])
-  return wikiApi.window?.role === 'auxiliary' ? <AuxiliaryAppShell /> : <MainAppShell />
+  return wikiApi.window.role === 'auxiliary' ? <AuxiliaryAppShell /> : <MainAppShell />
 }

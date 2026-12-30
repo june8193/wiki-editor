@@ -37,29 +37,6 @@ import type {
   GitStatus,
   GitSyncResult
 } from './git'
-import {
-  type AppMenuCommand,
-  BUFFER_IPC_CHANNELS,
-  CLIPBOARD_IPC_CHANNELS,
-  CONFIG_IPC_CHANNELS,
-  DIAGRAM_IPC_CHANNELS,
-  type DiagramSaveRequest,
-  type DiagramSaveResult,
-  FRONTMATTER_IPC_CHANNELS,
-  type FocusOpenWorkspaceResult,
-  GIT_IPC_CHANNELS,
-  LOG_IPC_CHANNELS,
-  type MainMenuAction,
-  MENU_IPC_CHANNELS,
-  type OpenWorkspaceInNewWindowResult,
-  SHELL_IPC_CHANNELS,
-  TERMINAL_IPC_CHANNELS,
-  UPDATE_IPC_CHANNELS,
-  type WikiApi,
-  WINDOW_IPC_CHANNELS,
-  WORKSPACE_IPC_CHANNELS,
-  WORKSPACE_STATE_IPC_CHANNELS
-} from './ipc'
 import type { RendererLogPayload } from './logging'
 import type { WorkspaceSearchRequest, WorkspaceSearchResponse } from './search'
 import type {
@@ -90,6 +67,8 @@ import type {
   WindowRole
 } from './window'
 import type {
+  FocusOpenWorkspaceResult,
+  OpenWorkspaceInNewWindowResult,
   WorkspaceChangeEvent,
   WorkspaceEntry,
   WorkspaceEntryKind,
@@ -100,6 +79,34 @@ import type {
   PersistedWorkspaceState,
   WorkspaceStateUpdate
 } from './workspaceState'
+
+export type AppMenuCommand =
+  | 'open-folder'
+  | 'toggle-theme'
+  | 'toggle-settings'
+  | 'open-manual'
+  | 'toggle-terminal'
+  | 'new-terminal'
+
+export type MainMenuAction =
+  | 'quit'
+  | 'copy-bug-report'
+  | 'open-log-folder'
+  | 'show-version'
+  | 'check-for-updates'
+
+export type DiagramExportFormat = 'png' | 'svg'
+
+export interface DiagramSaveRequest {
+  format: DiagramExportFormat
+  suggestedName: string
+  data: Uint8Array | string
+}
+
+export interface DiagramSaveResult {
+  canceled: boolean
+  filePath?: string
+}
 
 export interface IpcInvokeEndpoint<
   TChannel extends string = string,
@@ -164,7 +171,7 @@ export type IpcMethodFromEndpoint<TEndpoint> =
       : never
 
 export type IpcNamespaceApi<TNamespace extends Record<string, IpcEndpoint>> = {
-  [K in keyof TNamespace]: IpcMethodFromEndpoint<TNamespace[K]>
+  -readonly [K in keyof TNamespace]: IpcMethodFromEndpoint<TNamespace[K]>
 }
 
 /**
@@ -173,271 +180,255 @@ export type IpcNamespaceApi<TNamespace extends Record<string, IpcEndpoint>> = {
  */
 export const WIKI_IPC_CONTRACT = {
   config: {
-    get: invoke<[], AppConfig>()(CONFIG_IPC_CHANNELS.get),
-    update: invoke<[patch: Partial<AppConfig>], AppConfig>()(CONFIG_IPC_CHANNELS.update),
-    getConfigPath: invoke<[], string>()(CONFIG_IPC_CHANNELS.getPath),
-    readRaw: invoke<[], string>()(CONFIG_IPC_CHANNELS.readRaw),
-    saveRaw: invoke<[raw: string], AppConfig>()(CONFIG_IPC_CHANNELS.saveRaw),
+    get: invoke<[], AppConfig>()('config:get'),
+    update: invoke<[patch: Partial<AppConfig>], AppConfig>()('config:update'),
+    getConfigPath: invoke<[], string>()('config:get-path'),
+    readRaw: invoke<[], string>()('config:read-raw'),
+    saveRaw: invoke<[raw: string], AppConfig>()('config:save-raw'),
     toggleFavoriteWorkspace: invoke<[workspacePath: string, name?: string], AppConfig>()(
-      CONFIG_IPC_CHANNELS.toggleFavoriteWorkspace
+      'config:toggle-favorite-workspace'
     ),
     removeFavoriteWorkspace: invoke<[workspacePath: string], AppConfig>()(
-      CONFIG_IPC_CHANNELS.removeFavoriteWorkspace
+      'config:remove-favorite-workspace'
     ),
-    onChanged: event<AppConfig>()(CONFIG_IPC_CHANNELS.changed)
+    onChanged: event<AppConfig>()('config:changed')
   },
   workspace: {
-    selectFolder: invoke<[], string | null>()(WORKSPACE_IPC_CHANNELS.selectFolder),
-    open: invoke<[rootPath: string], WorkspaceInfo>()(WORKSPACE_IPC_CHANNELS.open),
+    selectFolder: invoke<[], string | null>()('workspace:select-folder'),
+    open: invoke<[rootPath: string], WorkspaceInfo>()('workspace:open'),
     openInNewWindow: invoke<[rootPath: string], OpenWorkspaceInNewWindowResult>()(
-      WORKSPACE_IPC_CHANNELS.openInNewWindow
+      'workspace:open-in-new-window'
     ),
-    focusIfOpen: invoke<[rootPath: string], FocusOpenWorkspaceResult>()(
-      WORKSPACE_IPC_CHANNELS.focusIfOpen
-    ),
-    readDir: invoke<[dirPath?: string], WorkspaceEntry[]>()(WORKSPACE_IPC_CHANNELS.readDir),
-    listMarkdownFiles: invoke<[], WorkspaceEntry[]>()(WORKSPACE_IPC_CHANNELS.listMarkdownFiles),
+    focusIfOpen: invoke<[rootPath: string], FocusOpenWorkspaceResult>()('workspace:focus-if-open'),
+    readDir: invoke<[dirPath?: string], WorkspaceEntry[]>()('workspace:read-dir'),
+    listMarkdownFiles: invoke<[], WorkspaceEntry[]>()('workspace:list-markdown-files'),
     search: invoke<[request: WorkspaceSearchRequest], WorkspaceSearchResponse>()(
-      WORKSPACE_IPC_CHANNELS.search
+      'workspace:search'
     ),
     searchSymbols: invoke<[request: SymbolQueryRequest], SymbolCandidateMatch[]>()(
-      WORKSPACE_IPC_CHANNELS.searchSymbols
+      'workspace:search-symbols'
     ),
-    readFile: invoke<[filePath: string], string>()(WORKSPACE_IPC_CHANNELS.readFile),
-    writeFile: invoke<[filePath: string, content: string], void>()(
-      WORKSPACE_IPC_CHANNELS.writeFile
-    ),
+    readFile: invoke<[filePath: string], string>()('workspace:read-file'),
+    writeFile: invoke<[filePath: string, content: string], void>()('workspace:write-file'),
     createEntry: invoke<
       [parentDirPath: string, name: string, kind: WorkspaceEntryKind, initialContent?: string],
       WorkspaceEntry
-    >()(WORKSPACE_IPC_CHANNELS.createEntry),
+    >()('workspace:create-entry'),
     renameEntry: invoke<[targetPath: string, newName: string], WorkspaceEntry>()(
-      WORKSPACE_IPC_CHANNELS.renameEntry
+      'workspace:rename-entry'
     ),
     moveEntries: invoke<[sourcePaths: string[], targetDirPath: string], WorkspaceMovedEntry[]>()(
-      WORKSPACE_IPC_CHANNELS.moveEntries
+      'workspace:move-entries'
     ),
-    deleteEntry: invoke<[targetPath: string], void>()(WORKSPACE_IPC_CHANNELS.deleteEntry),
+    deleteEntry: invoke<[targetPath: string], void>()('workspace:delete-entry'),
     ingestImage: invoke<[input: WorkspaceImageIngestInput], WorkspaceImageIngestResult>()(
-      WORKSPACE_IPC_CHANNELS.ingestImage
+      'workspace:ingest-image'
     ),
-    watch: invoke<[], void>()(WORKSPACE_IPC_CHANNELS.watch),
-    unwatch: invoke<[], void>()(WORKSPACE_IPC_CHANNELS.unwatch),
-    onChanged: event<WorkspaceChangeEvent>()(WORKSPACE_IPC_CHANNELS.changed)
+    watch: invoke<[], void>()('workspace:watch'),
+    unwatch: invoke<[], void>()('workspace:unwatch'),
+    onChanged: event<WorkspaceChangeEvent>()('workspace:changed')
   },
   workspaceState: {
-    get: invoke<[rootPath: string], PersistedWorkspaceState | null>()(
-      WORKSPACE_STATE_IPC_CHANNELS.get
-    ),
+    get: invoke<[rootPath: string], PersistedWorkspaceState | null>()('workspace-state:get'),
     save: invoke<[rootPath: string, update: WorkspaceStateUpdate], PersistedWorkspaceState>()(
-      WORKSPACE_STATE_IPC_CHANNELS.save
+      'workspace-state:save'
     )
   },
   frontmatter: {
-    getSchema: invoke<[], FrontmatterSchemaLoadResult>()(FRONTMATTER_IPC_CHANNELS.getSchema),
+    getSchema: invoke<[], FrontmatterSchemaLoadResult>()('frontmatter:get-schema'),
     createDefaultSchema: invoke<[], FrontmatterSchemaLoadResult>()(
-      FRONTMATTER_IPC_CHANNELS.createDefaultSchema
+      'frontmatter:create-default-schema'
     ),
     saveSchema: invoke<[schema: WorkspaceFrontmatterSchema], FrontmatterSchemaLoadResult>()(
-      FRONTMATTER_IPC_CHANNELS.saveSchema
+      'frontmatter:save-schema'
     ),
     getFieldValues: invoke<[fieldKeys?: string[]], WorkspaceFrontmatterFieldValuesResponse>()(
-      FRONTMATTER_IPC_CHANNELS.getFieldValues
+      'frontmatter:get-field-values'
     ),
-    onSchemaChanged: event<FrontmatterSchemaLoadResult>()(FRONTMATTER_IPC_CHANNELS.schemaChanged)
+    onSchemaChanged: event<FrontmatterSchemaLoadResult>()('frontmatter:schema-changed')
   },
   git: {
-    status: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.status),
-    init: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.init),
-    stage: invoke<[workspacePath: string, paths: string[]], GitStatus>()(GIT_IPC_CHANNELS.stage),
-    stageAll: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.stageAll),
-    unstage: invoke<[workspacePath: string, paths: string[]], GitStatus>()(
-      GIT_IPC_CHANNELS.unstage
-    ),
-    unstageAll: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.unstageAll),
-    discard: invoke<[workspacePath: string, paths: string[]], GitStatus>()(
-      GIT_IPC_CHANNELS.discard
-    ),
-    discardAll: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.discardAll),
-    commit: invoke<[workspacePath: string, message: string], GitStatus>()(GIT_IPC_CHANNELS.commit),
-    branches: invoke<[workspacePath: string], GitBranchList>()(GIT_IPC_CHANNELS.branches),
-    checkout: invoke<[workspacePath: string, branchName: string], GitStatus>()(
-      GIT_IPC_CHANNELS.checkout
-    ),
-    pull: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.pull),
-    push: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.push),
-    fetch: invoke<[workspacePath: string], GitStatus>()(GIT_IPC_CHANNELS.fetch),
-    autoFetch: invoke<[workspacePath: string], GitAutoFetchResult>()(GIT_IPC_CHANNELS.autoFetch),
-    sync: invoke<[workspacePath: string], GitSyncResult>()(GIT_IPC_CHANNELS.sync),
-    log: invoke<[workspacePath: string, options?: GitLogOptions], GitLogResult>()(
-      GIT_IPC_CHANNELS.log
-    ),
+    status: invoke<[workspacePath: string], GitStatus>()('git:status'),
+    init: invoke<[workspacePath: string], GitStatus>()('git:init'),
+    stage: invoke<[workspacePath: string, paths: string[]], GitStatus>()('git:stage'),
+    stageAll: invoke<[workspacePath: string], GitStatus>()('git:stage-all'),
+    unstage: invoke<[workspacePath: string, paths: string[]], GitStatus>()('git:unstage'),
+    unstageAll: invoke<[workspacePath: string], GitStatus>()('git:unstage-all'),
+    discard: invoke<[workspacePath: string, paths: string[]], GitStatus>()('git:discard'),
+    discardAll: invoke<[workspacePath: string], GitStatus>()('git:discard-all'),
+    commit: invoke<[workspacePath: string, message: string], GitStatus>()('git:commit'),
+    branches: invoke<[workspacePath: string], GitBranchList>()('git:branches'),
+    checkout: invoke<[workspacePath: string, branchName: string], GitStatus>()('git:checkout'),
+    pull: invoke<[workspacePath: string], GitStatus>()('git:pull'),
+    push: invoke<[workspacePath: string], GitStatus>()('git:push'),
+    fetch: invoke<[workspacePath: string], GitStatus>()('git:fetch'),
+    autoFetch: invoke<[workspacePath: string], GitAutoFetchResult>()('git:auto-fetch'),
+    sync: invoke<[workspacePath: string], GitSyncResult>()('git:sync'),
+    log: invoke<[workspacePath: string, options?: GitLogOptions], GitLogResult>()('git:log'),
     commitDetail: invoke<[workspacePath: string, commitHash: string], GitCommitDetail>()(
-      GIT_IPC_CHANNELS.commitDetail
+      'git:commit-detail'
     ),
-    diff: invoke<[workspacePath: string, request: GitDiffRequest], GitFileDiff>()(
-      GIT_IPC_CHANNELS.diff
-    ),
+    diff: invoke<[workspacePath: string, request: GitDiffRequest], GitFileDiff>()('git:diff'),
     diffContents: invoke<[workspacePath: string, request: GitDiffRequest], GitDiffDocumentContents>()(
-      GIT_IPC_CHANNELS.diffContents
+      'git:diff-contents'
     ),
-    readBlobSnapshot: invoke<[workspacePath: string, request: GitBlobSnapshotRequest], GitBlobSnapshot>()(
-      GIT_IPC_CHANNELS.readBlobSnapshot
-    ),
-    compareRefs: invoke<[workspacePath: string], GitCompareRefList>()(GIT_IPC_CHANNELS.compareRefs),
-    compareSummary: invoke<[workspacePath: string, request: GitCompareSummaryRequest], GitCompareSummary>()(
-      GIT_IPC_CHANNELS.compareSummary
-    ),
-    stashList: invoke<[workspacePath: string], GitStashEntry[]>()(GIT_IPC_CHANNELS.stashList),
+    readBlobSnapshot: invoke<
+      [workspacePath: string, request: GitBlobSnapshotRequest],
+      GitBlobSnapshot
+    >()('git:read-blob-snapshot'),
+    compareRefs: invoke<[workspacePath: string], GitCompareRefList>()('git:compare-refs'),
+    compareSummary: invoke<
+      [workspacePath: string, request: GitCompareSummaryRequest],
+      GitCompareSummary
+    >()('git:compare-summary'),
+    stashList: invoke<[workspacePath: string], GitStashEntry[]>()('git:stash-list'),
     stashDetail: invoke<[workspacePath: string, stashRef: string], GitStashDetail>()(
-      GIT_IPC_CHANNELS.stashDetail
+      'git:stash-detail'
     ),
     stashCreate: invoke<[workspacePath: string, options: GitStashCreateOptions], GitStatus>()(
-      GIT_IPC_CHANNELS.stashCreate
+      'git:stash-create'
     ),
-    stashApply: invoke<[workspacePath: string, stashRef: string], GitStatus>()(
-      GIT_IPC_CHANNELS.stashApply
-    ),
-    stashPop: invoke<[workspacePath: string, stashRef: string], GitStatus>()(
-      GIT_IPC_CHANNELS.stashPop
-    ),
+    stashApply: invoke<[workspacePath: string, stashRef: string], GitStatus>()('git:stash-apply'),
+    stashPop: invoke<[workspacePath: string, stashRef: string], GitStatus>()('git:stash-pop'),
     stashDrop: invoke<[workspacePath: string, stashRef: string], GitStashEntry[]>()(
-      GIT_IPC_CHANNELS.stashDrop
+      'git:stash-drop'
     ),
-    stashClear: invoke<[workspacePath: string], GitStashEntry[]>()(GIT_IPC_CHANNELS.stashClear)
+    stashClear: invoke<[workspacePath: string], GitStashEntry[]>()('git:stash-clear')
   },
   menu: {
-    onCommand: event<AppMenuCommand>()(MENU_IPC_CHANNELS.command),
-    runAction: invoke<[action: MainMenuAction], void>()(MENU_IPC_CHANNELS.runAction)
+    onCommand: event<AppMenuCommand>()('menu:command'),
+    runAction: invoke<[action: MainMenuAction], void>()('menu:run-action')
   },
   buffer: {
-    getSnapshot: invoke<[], SharedBufferStateSnapshot>()(BUFFER_IPC_CHANNELS.getSnapshot),
+    getSnapshot: invoke<[], SharedBufferStateSnapshot>()('buffer:get-snapshot'),
     openWorkspaceFile: invoke<
       [filePath: string, name?: string, initialContent?: string],
       DocumentBuffer
-    >()(BUFFER_IPC_CHANNELS.openWorkspaceFile),
-    openConfigDocument: invoke<[], DocumentBuffer>()(BUFFER_IPC_CHANNELS.openConfigDocument),
-    refreshCleanConfig: invoke<[], DocumentBuffer | null>()(
-      BUFFER_IPC_CHANNELS.refreshCleanConfig
-    ),
+    >()('buffer:open-workspace-file'),
+    openConfigDocument: invoke<[], DocumentBuffer>()('buffer:open-config-document'),
+    refreshCleanConfig: invoke<[], DocumentBuffer | null>()('buffer:refresh-clean-config'),
     updateContent: invoke<[key: string, nextContent: string], DocumentBuffer | null>()(
-      BUFFER_IPC_CHANNELS.updateContent
+      'buffer:update-content'
     ),
     setEncoding: invoke<[key: string, encoding: TextEncoding], DocumentBuffer | null>()(
-      BUFFER_IPC_CHANNELS.setEncoding
+      'buffer:set-encoding'
     ),
     reopenWithEncoding: invoke<[key: string, encoding: TextEncoding], DocumentBuffer | null>()(
-      BUFFER_IPC_CHANNELS.reopenWithEncoding
+      'buffer:reopen-with-encoding'
     ),
     saveBuffer: invoke<[key: string, options?: SaveBufferOptions], SaveBufferResult>()(
-      BUFFER_IPC_CHANNELS.saveBuffer
+      'buffer:save-buffer'
     ),
     syncWindowTabs: invoke<
       [bufferKeys: string[], options?: SyncWindowTabsOptions],
       SharedBufferStateSnapshot
-    >()(BUFFER_IPC_CHANNELS.syncWindowTabs),
-    setAutoSavePaused: invoke<[paused: boolean], void>()(BUFFER_IPC_CHANNELS.setAutoSavePaused),
+    >()('buffer:sync-window-tabs'),
+    setAutoSavePaused: invoke<[paused: boolean], void>()('buffer:set-auto-save-paused'),
     syncRenamedPath: invoke<[oldPath: string, newPath: string], BufferKeyRemap[]>()(
-      BUFFER_IPC_CHANNELS.syncRenamedPath
+      'buffer:sync-renamed-path'
     ),
-    syncDeletedPath: invoke<[targetPath: string], string[]>()(
-      BUFFER_IPC_CHANNELS.syncDeletedPath
-    ),
+    syncDeletedPath: invoke<[targetPath: string], string[]>()('buffer:sync-deleted-path'),
     reconcileWorkspaceBuffersWithDisk: invoke<
       [changeEvent?: WorkspaceChangeEvent],
       ReconcileBuffersResult
-    >()(BUFFER_IPC_CHANNELS.reconcileWorkspaceBuffersWithDisk),
+    >()('buffer:reconcile-workspace-buffers-with-disk'),
     prepareDiscardPaths: invoke<[targetPaths: readonly string[]], void>()(
-      BUFFER_IPC_CHANNELS.prepareDiscardPaths
+      'buffer:prepare-discard-paths'
     ),
     finishDiscardPaths: invoke<[targetPaths: readonly string[], forceSync: boolean], string[]>()(
-      BUFFER_IPC_CHANNELS.finishDiscardPaths
+      'buffer:finish-discard-paths'
     ),
-    clearWorkspaceBuffers: invoke<[], string[]>()(BUFFER_IPC_CHANNELS.clearWorkspaceBuffers),
-    onEvent: event<SharedBufferHubEvent>()(BUFFER_IPC_CHANNELS.event)
+    clearWorkspaceBuffers: invoke<[], string[]>()('buffer:clear-workspace-buffers'),
+    onEvent: event<SharedBufferHubEvent>()('buffer:event')
   },
   log: {
-    write: invoke<[payload: RendererLogPayload], void>()(LOG_IPC_CHANNELS.write)
+    write: invoke<[payload: RendererLogPayload], void>()('log:write')
   },
   clipboard: {
-    writeText: invoke<[text: string], void>()(CLIPBOARD_IPC_CHANNELS.writeText)
+    writeText: invoke<[text: string], void>()('clipboard:write-text')
   },
   shell: {
-    openExternalUrl: invoke<[url: string], boolean>()(SHELL_IPC_CHANNELS.openExternalUrl)
+    openExternalUrl: invoke<[url: string], boolean>()('shell:open-external-url')
   },
   diagram: {
-    copyText: invoke<[text: string], void>()(DIAGRAM_IPC_CHANNELS.copyText),
-    copyImage: invoke<[pngBytes: Uint8Array], void>()(DIAGRAM_IPC_CHANNELS.copyImage),
-    saveFile: invoke<[request: DiagramSaveRequest], DiagramSaveResult>()(
-      DIAGRAM_IPC_CHANNELS.saveFile
-    )
+    copyText: invoke<[text: string], void>()('diagram:copy-text'),
+    copyImage: invoke<[pngBytes: Uint8Array], void>()('diagram:copy-image'),
+    saveFile: invoke<[request: DiagramSaveRequest], DiagramSaveResult>()('diagram:save-file')
   },
   window: {
-    getInitContext: invoke<[], WindowInitContext>()(WINDOW_IPC_CHANNELS.getInitContext),
+    getInitContext: invoke<[], WindowInitContext>()('window:get-init-context'),
     detachTabToNewWindow: invoke<[payload: TabTransferPayload], DetachTabToNewWindowResult>()(
-      WINDOW_IPC_CHANNELS.detachTabToNewWindow
+      'window:detach-tab-to-new-window'
     ),
     startTabDrag: invoke<[input: TabDragStartInput], ActiveTabDragSession>()(
-      WINDOW_IPC_CHANNELS.startTabDrag
+      'window:start-tab-drag'
     ),
     updateTabDragOutcome: invoke<
       [dragSessionId: string, outcome: TabDragResolution],
       ActiveTabDragSession | null
-    >()(WINDOW_IPC_CHANNELS.updateTabDragOutcome),
+    >()('window:update-tab-drag-outcome'),
     acceptTabDragDrop: invoke<[input?: AcceptTabDragDropInput], AcceptTabDragDropResult>()(
-      WINDOW_IPC_CHANNELS.acceptTabDragDrop
+      'window:accept-tab-drag-drop'
     ),
-    endTabDrag: invoke<[input: TabDragEndInput], TabDragEndResult>()(
-      WINDOW_IPC_CHANNELS.endTabDrag
-    ),
-    onTabDragStateChanged: event<ActiveTabDragSession | null>()(
-      WINDOW_IPC_CHANNELS.dragStateChanged
-    ),
-    closeCurrent: invoke<[], void>()(WINDOW_IPC_CHANNELS.closeCurrent),
-    onCloseRequested: voidEvent()(WINDOW_IPC_CHANNELS.closeRequested),
-    resolveCloseRequest: invoke<[approved: boolean], void>()(
-      WINDOW_IPC_CHANNELS.resolveCloseRequest
-    ),
-    setCloseFlushEnabled: invoke<[enabled: boolean], void>()(
-      WINDOW_IPC_CHANNELS.setCloseFlushEnabled
-    )
+    endTabDrag: invoke<[input: TabDragEndInput], TabDragEndResult>()('window:end-tab-drag'),
+    onTabDragStateChanged: event<ActiveTabDragSession | null>()('window:drag-state-changed'),
+    closeCurrent: invoke<[], void>()('window:close-current'),
+    onCloseRequested: voidEvent()('window:close-requested'),
+    resolveCloseRequest: invoke<[approved: boolean], void>()('window:resolve-close-request'),
+    setCloseFlushEnabled: invoke<[enabled: boolean], void>()('window:set-close-flush-enabled')
   },
   terminal: {
-    listProfiles: invoke<[], TerminalShellProfile[]>()(TERMINAL_IPC_CHANNELS.listProfiles),
+    listProfiles: invoke<[], TerminalShellProfile[]>()('terminal:list-profiles'),
     createSession: invoke<[request: TerminalCreateRequest], TerminalSessionInfo>()(
-      TERMINAL_IPC_CHANNELS.createSession
+      'terminal:create-session'
     ),
-    write: invoke<[sessionId: string, data: string], void>()(TERMINAL_IPC_CHANNELS.write),
-    resize: invoke<[sessionId: string, cols: number, rows: number], void>()(
-      TERMINAL_IPC_CHANNELS.resize
-    ),
-    closeSession: invoke<[sessionId: string], void>()(TERMINAL_IPC_CHANNELS.closeSession),
-    openExternalUrl: invoke<[url: string], boolean>()(TERMINAL_IPC_CHANNELS.openExternalUrl),
-    onData: event<TerminalDataEvent>()(TERMINAL_IPC_CHANNELS.data),
-    onExit: event<TerminalExitEvent>()(TERMINAL_IPC_CHANNELS.exit)
+    write: invoke<[sessionId: string, data: string], void>()('terminal:write'),
+    resize: invoke<[sessionId: string, cols: number, rows: number], void>()('terminal:resize'),
+    closeSession: invoke<[sessionId: string], void>()('terminal:close-session'),
+    openExternalUrl: invoke<[url: string], boolean>()('terminal:open-external-url'),
+    onData: event<TerminalDataEvent>()('terminal:data'),
+    onExit: event<TerminalExitEvent>()('terminal:exit')
   },
   update: {
-    checkForUpdates: invoke<[], AppUpdateStatus>()(UPDATE_IPC_CHANNELS.checkForUpdates),
-    getStatus: invoke<[], AppUpdateStatus>()(UPDATE_IPC_CHANNELS.getStatus),
-    quitAndInstall: invoke<[], boolean>()(UPDATE_IPC_CHANNELS.quitAndInstall),
-    onStatusChanged: event<AppUpdateStatus>()(UPDATE_IPC_CHANNELS.statusChanged)
+    checkForUpdates: invoke<[], AppUpdateStatus>()('update:check-for-updates'),
+    getStatus: invoke<[], AppUpdateStatus>()('update:get-status'),
+    quitAndInstall: invoke<[], boolean>()('update:quit-and-install'),
+    onStatusChanged: event<AppUpdateStatus>()('update:status-changed')
   }
 } as const
 
 export type WikiIpcContract = typeof WIKI_IPC_CONTRACT
 
-export type WikiContractApi = {
+export type WikiConfigApi = IpcNamespaceApi<WikiIpcContract['config']>
+export type WikiWorkspaceApi = IpcNamespaceApi<WikiIpcContract['workspace']> & {
+  getPathForFile(file: File): string
+}
+export type WikiWorkspaceStateApi = IpcNamespaceApi<WikiIpcContract['workspaceState']>
+export type WikiFrontmatterApi = IpcNamespaceApi<WikiIpcContract['frontmatter']>
+export type WikiGitApi = IpcNamespaceApi<WikiIpcContract['git']>
+export type WikiMenuApi = IpcNamespaceApi<WikiIpcContract['menu']>
+export type WikiBufferApi = IpcNamespaceApi<WikiIpcContract['buffer']>
+export type WikiLogApi = IpcNamespaceApi<WikiIpcContract['log']>
+export type WikiClipboardApi = IpcNamespaceApi<WikiIpcContract['clipboard']>
+export type WikiShellApi = IpcNamespaceApi<WikiIpcContract['shell']>
+export type WikiDiagramApi = IpcNamespaceApi<WikiIpcContract['diagram']>
+export type WikiWindowApi = { readonly role: WindowRole } & IpcNamespaceApi<
+  WikiIpcContract['window']
+>
+export type WikiTerminalApi = IpcNamespaceApi<WikiIpcContract['terminal']>
+export type WikiUpdateApi = IpcNamespaceApi<WikiIpcContract['update']>
+
+export type WikiApi = {
   [K in keyof WikiIpcContract]: K extends 'workspace'
-    ? IpcNamespaceApi<WikiIpcContract[K]> & { getPathForFile(file: File): string }
+    ? WikiWorkspaceApi
     : K extends 'window'
-      ? { role: WindowRole } & IpcNamespaceApi<WikiIpcContract[K]>
+      ? WikiWindowApi
       : IpcNamespaceApi<WikiIpcContract[K]>
 }
 
 /**
- * Compile-time contract adapter verifying that an API implementation satisfies both
- * the declarative WIKI_IPC_CONTRACT and Required<WikiApi>.
+ * Helper type exclusively for unit tests that stub only a subset of WikiApi namespaces/methods.
  */
-export function adaptWikiContractApi<T extends WikiContractApi & Required<WikiApi>>(api: T): T {
-  return api
+export type WikiApiPartialStub = {
+  [K in keyof WikiApi]?: Partial<WikiApi[K]>
 }

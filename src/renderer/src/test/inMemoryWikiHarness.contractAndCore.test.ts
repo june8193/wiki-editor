@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WikiApi } from '@shared/ipc'
-import { WIKI_IPC_CONTRACT, type WikiContractApi } from '@shared/ipcContract'
+import { WIKI_IPC_CONTRACT } from '@shared/ipcContract'
 import {
   WORKSPACE_OUTSIDE_ERROR_MESSAGE,
   hasBlockedPathSegment,
@@ -98,9 +98,8 @@ describe('inMemoryWikiHarness shared core & IPC contract alignment', () => {
     const harness = createMultiWindowWikiHarness()
     const win = harness.createWindow()
 
-    const contractApi: WikiContractApi = win.api
-    const requiredApi: Required<WikiApi> = win.api
-    expect(contractApi).toBe(requiredApi)
+    const api: WikiApi = win.api
+    expect(api).toBe(win.api)
 
     for (const [namespace, endpoints] of Object.entries(WIKI_IPC_CONTRACT)) {
       const apiNamespace = (win.api as unknown as Record<string, Record<string, unknown>>)[namespace]

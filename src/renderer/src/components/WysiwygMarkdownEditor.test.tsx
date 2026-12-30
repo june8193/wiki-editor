@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { WikiApi } from '@shared/ipc'
+import type { WikiApi, WikiApiPartialStub } from '@shared/ipc'
 import type { RendererLogPayload } from '@shared/logging'
 import type { WorkspaceEntry } from '@shared/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -766,7 +766,7 @@ describe('WysiwygMarkdownEditor', () => {
           entries.push(payload)
         })
       }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     const driver: MermaidDriver = {
       initialize: vi.fn(),
@@ -898,7 +898,7 @@ describe('WysiwygMarkdownEditor', () => {
             entries.push(payload)
           })
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -1072,7 +1072,7 @@ describe('WysiwygMarkdownEditor', () => {
             entries.push(payload)
           })
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -1797,7 +1797,7 @@ describe('WysiwygMarkdownEditor code block language selector and highlighting', 
         copyImage: vi.fn(async () => {}),
         saveFile: vi.fn(async () => ({ canceled: true }))
       }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     const driver: MermaidDriver = {
       initialize: vi.fn(),
@@ -2123,7 +2123,7 @@ describe('WysiwygMarkdownEditor code block language selector and highlighting', 
     const writeText = vi.fn(async () => {})
     window.wikiApi = {
       clipboard: { writeText }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     render(
       <WysiwygMarkdownEditor

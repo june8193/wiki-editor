@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WikiApi } from '@shared/ipc'
+import type { WikiApi, WikiApiPartialStub } from '@shared/ipc'
 import { MarkdownPreview } from '../components/MarkdownPreview'
 import { installSvgCanvasStub } from '../test/svgCanvasStub'
 import { createMermaidRenderer, type MermaidDriver } from './mermaidRenderer'
@@ -390,7 +390,7 @@ describe('markdownPreview pipeline and XSS sanitization', () => {
           copyImage: vi.fn(async () => {}),
           saveFile
         }
-      } as unknown as WikiApi
+      } satisfies WikiApiPartialStub as unknown as WikiApi
 
       const driver: MermaidDriver = {
         initialize: vi.fn(),
@@ -454,7 +454,7 @@ describe('markdownPreview pipeline and XSS sanitization', () => {
         copyImage: vi.fn(async () => {}),
         saveFile: vi.fn(async () => ({ canceled: true }))
       }
-    } as unknown as WikiApi
+    } satisfies WikiApiPartialStub as unknown as WikiApi
 
     const md = [
       'Inline `const notHighlighted = 1` remains inline.',

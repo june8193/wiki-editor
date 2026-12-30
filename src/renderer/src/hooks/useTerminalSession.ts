@@ -67,8 +67,6 @@ export function useTerminalSession({
 
   useEffect(() => {
     const terminalApi = wikiApi.terminal
-    if (!terminalApi) return
-
     let active = true
     void terminalApi
       .listProfiles()
@@ -109,7 +107,7 @@ export function useTerminalSession({
 
     const previousTabs = tabsRef.current
     for (const tab of previousTabs) {
-      void wikiApi.terminal?.closeSession(tab.id).catch(() => undefined)
+      void wikiApi.terminal.closeSession(tab.id).catch(() => undefined)
     }
     setTabs([])
     setActiveTabId(null)
@@ -123,11 +121,6 @@ export function useTerminalSession({
       setErrorMessage(null)
 
       const terminalApi = wikiApi.terminal
-      if (!terminalApi) {
-        setErrorMessage('터미널 API를 사용할 수 없습니다.')
-        return
-      }
-
       const startedRoot = workspaceRootRef.current
       try {
         let resolvedProfileId = profileId
@@ -188,7 +181,7 @@ export function useTerminalSession({
 
   const closeTab = useCallback(
     (tabId: string): void => {
-      void wikiApi.terminal?.closeSession(tabId).catch(() => undefined)
+      void wikiApi.terminal.closeSession(tabId).catch(() => undefined)
       setTabs((prev) => {
         const index = prev.findIndex((tab) => tab.id === tabId)
         if (index < 0) return prev
@@ -221,14 +214,14 @@ export function useTerminalSession({
 
   const writeSession = useCallback(
     (sessionId: string, data: string): void => {
-      void wikiApi.terminal?.write(sessionId, data).catch(() => undefined)
+      void wikiApi.terminal.write(sessionId, data).catch(() => undefined)
     },
     [wikiApi]
   )
 
   const resizeSession = useCallback(
     (sessionId: string, cols: number, rows: number): void => {
-      void wikiApi.terminal?.resize(sessionId, cols, rows).catch(() => undefined)
+      void wikiApi.terminal.resize(sessionId, cols, rows).catch(() => undefined)
     },
     [wikiApi]
   )

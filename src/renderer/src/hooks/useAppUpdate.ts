@@ -30,8 +30,6 @@ export function useAppUpdate({ wikiApi, onError }: UseAppUpdateOptions): AppUpda
 
   useEffect(() => {
     const updateApi = wikiApi.update
-    if (!updateApi) return
-
     let active = true
     let receivedEvent = false
     const unsubscribe = updateApi.onStatusChanged((nextStatus) => {
@@ -57,29 +55,21 @@ export function useAppUpdate({ wikiApi, onError }: UseAppUpdateOptions): AppUpda
 
   const checkForUpdates = useCallback((): void => {
     setIsDismissed(false)
-    if (wikiApi.update) {
-      void wikiApi.update
-        .checkForUpdates()
-        .then((nextStatus) => {
-          setStatus(nextStatus)
-        })
-        .catch((error: unknown) => {
-          onError(toErrorMessage(error, '업데이트를 확인하지 못했습니다.'), error)
-        })
-      return
-    }
-
-    void wikiApi.menu.runAction?.('check-for-updates')?.catch((error: unknown) => {
-      onError(toErrorMessage(error, '업데이트를 확인하지 못했습니다.'), error)
-    })
+    void wikiApi.update
+      .checkForUpdates()
+      .then((nextStatus) => {
+        setStatus(nextStatus)
+      })
+      .catch((error: unknown) => {
+        onError(toErrorMessage(error, '업데이트를 확인하지 못했습니다.'), error)
+      })
   }, [onError, wikiApi])
 
   const installUpdate = useCallback((): void => {
-    const updateApi = wikiApi.update
-    if (!updateApi || isInstalling) return
+    if (isInstalling) return
 
     setIsInstalling(true)
-    void updateApi
+    void wikiApi.update
       .quitAndInstall()
       .then((approved) => {
         if (!approved) {

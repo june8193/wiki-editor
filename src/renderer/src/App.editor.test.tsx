@@ -3193,7 +3193,7 @@ describe('Markdown link navigation and missing target banner', () => {
       }
     )
     const readFileSpy = vi.spyOn(api.workspace, 'readFile')
-    const openExternalUrlSpy = vi.spyOn(api.shell!, 'openExternalUrl')
+    const openExternalUrlSpy = vi.spyOn(api.shell, 'openExternalUrl')
     const { mock: scrollIntoViewMock, restore } = mockPrototypeScrollIntoView()
     const getHeadingScrollTargets = (): HTMLElement[] =>
       scrollIntoViewMock.mock.calls.flatMap((args, idx) =>
@@ -3383,7 +3383,7 @@ describe('Markdown link navigation and missing target banner', () => {
     }
   }, 15_000)
 
-  it('shows error banner for malformed http(s) links, openExternalUrl failures, or missing shell bridge while keeping mailto silent', async () => {
+  it('shows error banner for malformed http(s) links or openExternalUrl failures while keeping mailto silent', async () => {
     const user = userEvent.setup()
     const { api, emitMenuCommand } = createInMemoryWikiApi(
       { theme: 'light', autoSave: false },
@@ -3402,7 +3402,7 @@ describe('Markdown link navigation and missing target banner', () => {
         }
       }
     )
-    const openExternalUrlSpy = vi.spyOn(api.shell!, 'openExternalUrl')
+    const openExternalUrlSpy = vi.spyOn(api.shell, 'openExternalUrl')
     window.wikiApi = api
 
     render(<App />)
@@ -3433,11 +3433,6 @@ describe('Markdown link navigation and missing target banner', () => {
     openExternalUrlSpy.mockRejectedValueOnce(new Error('Shell failed'))
     fireEvent.click(within(primaryPane).getByRole('link', { name: '유효 웹' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/외부 링크를 열 수 없습니다/)
-
-    // 5) Missing shell bridge shows error banner
-    Reflect.deleteProperty(api, 'shell')
-    fireEvent.click(within(primaryPane).getByRole('link', { name: '유효 웹' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/외부 링크를 열 수 없습니다/)
   })
 
   it('converts typed [텍스트](URL) in WYSIWYG mode to clickable external link and opens Raw <https://...> and bare URLs on Ctrl+click', async () => {
@@ -3465,7 +3460,7 @@ describe('Markdown link navigation and missing target banner', () => {
         }
       }
     )
-    const openExternalUrlSpy = vi.spyOn(api.shell!, 'openExternalUrl')
+    const openExternalUrlSpy = vi.spyOn(api.shell, 'openExternalUrl')
     window.wikiApi = api
 
     render(<App />)

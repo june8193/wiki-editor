@@ -207,14 +207,10 @@ export function createEditorWorkspaceStores({
     tabStore,
     bufferStore,
     openWorkspaceFile: syncClient.openWorkspaceFile,
-    searchSymbols: (request) =>
-      wikiApi.workspace.searchSymbols?.(request) ?? Promise.resolve([]),
+    searchSymbols: (request) => wikiApi.workspace.searchSymbols(request),
     readWorkspaceFile: (absPath) => wikiApi.workspace.readFile(absPath),
     readGitBlobSnapshot: (rootPath, request) => wikiApi.git.readBlobSnapshot(rootPath, request),
-    openExternalUrl: (url) =>
-      wikiApi.shell?.openExternalUrl
-        ? wikiApi.shell.openExternalUrl(url)
-        : Promise.resolve(false),
+    openExternalUrl: (url) => wikiApi.shell.openExternalUrl(url),
     reportErrorBanner: onError,
     runtime: navigationRuntime
   })

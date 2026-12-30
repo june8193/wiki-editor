@@ -24,20 +24,7 @@ import {
 import { autoUpdater } from 'electron-updater'
 import { ConfigService } from './config/ConfigService'
 import { GitService } from './git/GitService'
-import { registerBufferIpc } from './ipc/registerBufferIpc'
-import { registerClipboardIpc } from './ipc/registerClipboardIpc'
-import { registerConfigIpc } from './ipc/registerConfigIpc'
-import { registerDiagramIpc } from './ipc/registerDiagramIpc'
-import { registerFrontmatterIpc } from './ipc/registerFrontmatterIpc'
-import { registerGitIpc } from './ipc/registerGitIpc'
-import { registerLogIpc } from './ipc/registerLogIpc'
-import { registerMenuIpc } from './ipc/registerMenuIpc'
-import { registerShellIpc } from './ipc/registerShellIpc'
-import { registerTerminalIpc } from './ipc/registerTerminalIpc'
-import { registerUpdateIpc } from './ipc/registerUpdateIpc'
-import { registerWindowIpc } from './ipc/registerWindowIpc'
-import { registerWorkspaceIpc } from './ipc/registerWorkspaceIpc'
-import { registerWorkspaceStateIpc } from './ipc/registerWorkspaceStateIpc'
+import { registerMainIpc } from './ipc/registerMainIpc'
 import type { AppEnvironmentInfo } from './logging/formatBugReport'
 import { createHelpMenuActions } from './logging/helpMenuActions'
 import { LogService } from './logging/LogService'
@@ -65,20 +52,7 @@ const logService = new LogService(join(app.getPath('userData'), 'logs'))
 
 protocol.registerSchemesAsPrivileged([WIKI_ASSET_PRIVILEGED_SCHEME])
 
-let disposeBufferIpc: (() => void) | undefined
-let disposeConfigIpc: (() => void) | undefined
-let disposeDiagramIpc: (() => void) | undefined
-let disposeWorkspaceIpc: (() => void) | undefined
-let disposeFrontmatterIpc: (() => void) | undefined
-let disposeWorkspaceStateIpc: (() => void) | undefined
-let disposeGitIpc: (() => void) | undefined
-let disposeTerminalIpc: (() => void) | undefined
-let disposeWindowIpc: (() => void) | undefined
-let disposeLogIpc: (() => void) | undefined
-let disposeClipboardIpc: (() => void) | undefined
-let disposeShellIpc: (() => void) | undefined
-let disposeMenuIpc: (() => void) | undefined
-let disposeUpdateIpc: (() => void) | undefined
+let disposeMainIpc: (() => void) | undefined
 let disposeWikiAssetProtocol: (() => void) | undefined
 let autoUpdateService: AutoUpdateService | undefined
 let isInstallingUpdate = false
@@ -90,36 +64,10 @@ function disposeMainResources(): Promise<void> | undefined {
   workspaceStateService = undefined
   disposeWikiAssetProtocol?.()
   disposeWikiAssetProtocol = undefined
-  disposeWindowIpc?.()
-  disposeWindowIpc = undefined
-  disposeMenuIpc?.()
-  disposeMenuIpc = undefined
-  disposeUpdateIpc?.()
-  disposeUpdateIpc = undefined
+  disposeMainIpc?.()
+  disposeMainIpc = undefined
   autoUpdateService?.dispose()
   autoUpdateService = undefined
-  disposeTerminalIpc?.()
-  disposeTerminalIpc = undefined
-  disposeClipboardIpc?.()
-  disposeClipboardIpc = undefined
-  disposeShellIpc?.()
-  disposeShellIpc = undefined
-  disposeLogIpc?.()
-  disposeLogIpc = undefined
-  disposeDiagramIpc?.()
-  disposeDiagramIpc = undefined
-  disposeBufferIpc?.()
-  disposeBufferIpc = undefined
-  disposeGitIpc?.()
-  disposeGitIpc = undefined
-  disposeWorkspaceStateIpc?.()
-  disposeWorkspaceStateIpc = undefined
-  disposeFrontmatterIpc?.()
-  disposeFrontmatterIpc = undefined
-  disposeWorkspaceIpc?.()
-  disposeWorkspaceIpc = undefined
-  disposeConfigIpc?.()
-  disposeConfigIpc = undefined
   windowManager?.dispose()
   windowManager = undefined
   return flushWorkspaceState
@@ -183,92 +131,7 @@ void app.whenReady().then(async () => {
     getFocusedWindow: () => BrowserWindow.getFocusedWindow() ?? undefined
   })
 
-  const getTargets = () => windowManager?.getWebContentsTargets() ?? []
-
-  disposeLogIpc = registerLogIpc(ipcMain, logService)
-  disposeClipboardIpc = registerClipboardIpc({
-    ipcMain,
-    writeClipboardText: (text) => clipboard.writeText(text),
-    logService
-  })
-  disposeShellIpc = registerShellIpc({
-    ipcMain,
-    openExternal: (url) => shell.openExternal(url),
-    logService
-  })
-  disposeConfigIpc = registerConfigIpc(ipcMain, configService, getTargets, logService)
-  disposeDiagramIpc = registerDiagramIpc({
-    ipcMain,
-    writeClipboardText: (text) => clipboard.writeText(text),
-    createImageFromBuffer: (buffer) => nativeImage.createFromBuffer(buffer),
-    writeClipboardImage: (image) =>
-      clipboard.write([
-        new ClipboardItem({
-          'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' })
-        })
-      ]),
-    showSaveDialog: (options) => {
-      const targetWindow = getActiveWindow()
-      return targetWindow
-        ? dialog.showSaveDialog(targetWindow, options)
-        : dialog.showSaveDialog(options)
-    },
-    writeFile: (filePath, data) =>
-      typeof data === 'string' ? writeFile(filePath, data, 'utf8') : writeFile(filePath, data),
-    logService
-  })
-  disposeBufferIpc = registerBufferIpc({
-    ipcMain,
-    configService,
-    sessionSource: windowManager,
-    logService
-  })
-  disposeWindowIpc = registerWindowIpc({
-    ipcMain,
-    windowManager,
-    logService
-  })
-  disposeGitIpc = registerGitIpc({
-    ipcMain,
-    gitService,
-    resolveWorkspaceService: (sender) => windowManager?.getWorkspaceServiceForSender(sender),
-    logService
-  })
-  disposeWorkspaceIpc = registerWorkspaceIpc({
-    ipcMain,
-    configService,
-    coordinator: windowManager,
-    logService,
-    selectDirectory: async (sender) => {
-      const senderWindow = windowManager?.getWindowForSender(sender)
-      const targetWindow =
-        (senderWindow && senderWindow instanceof BrowserWindow ? senderWindow : undefined) ??
-        getActiveWindow()
-      const options = { properties: ['openDirectory'] as Array<'openDirectory'> }
-      const result = targetWindow
-        ? await dialog.showOpenDialog(targetWindow, options)
-        : await dialog.showOpenDialog(options)
-      return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
-    }
-  })
-  disposeWorkspaceStateIpc = registerWorkspaceStateIpc({
-    ipcMain,
-    workspaceStateService: activeWorkspaceStateService,
-    isMainWindowSender: (sender) => windowManager?.isMainWebContents(sender) ?? false,
-    logService
-  })
-  disposeFrontmatterIpc = registerFrontmatterIpc({
-    ipcMain,
-    sessionSource: windowManager,
-    logService
-  })
-  disposeTerminalIpc = registerTerminalIpc({
-    ipcMain,
-    sessionSource: windowManager,
-    openExternal: (url) => shell.openExternal(url),
-    logService
-  })
-
+  const activeWindowManager = windowManager
   const environment: AppEnvironmentInfo = {
     appVersion: app.getVersion(),
     versions: process.versions,
@@ -309,32 +172,68 @@ void app.whenReady().then(async () => {
   })
   autoUpdateService = activeUpdateService
 
-  disposeUpdateIpc = registerUpdateIpc({
+  disposeMainIpc = registerMainIpc({
     ipcMain,
+    logService,
+    configService,
+    workspaceStateService: activeWorkspaceStateService,
+    gitService,
+    windowManager: activeWindowManager,
     updateService: activeUpdateService,
-    getTargets: () => windowManager?.getMainWebContentsTargets() ?? [],
-    logService
-  })
-
-  disposeMenuIpc = registerMenuIpc({
-    ipcMain,
-    onQuit: () => {
-      app.quit()
+    clipboard: {
+      writeText: (text) => clipboard.writeText(text),
+      writeImage: (image: Electron.NativeImage) =>
+        clipboard.write([
+          new ClipboardItem({
+            'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' })
+          })
+        ])
     },
-    onCopyBugReport: () => {
-      void onCopyBugReport()
+    shell: {
+      openExternal: (url) => shell.openExternal(url)
     },
-    onOpenLogFolder: () => {
-      void onOpenLogFolder()
+    diagram: {
+      createImageFromBuffer: (buffer) => nativeImage.createFromBuffer(buffer),
+      showSaveDialog: (options) => {
+        const targetWindow = getActiveWindow()
+        return targetWindow
+          ? dialog.showSaveDialog(targetWindow, options)
+          : dialog.showSaveDialog(options)
+      },
+      writeFile: (filePath, data) =>
+        typeof data === 'string' ? writeFile(filePath, data, 'utf8') : writeFile(filePath, data)
     },
-    onShowVersion: () => {
-      const options = createVersionMessageBoxOptions(environment)
-      void showMessageBox(options)
+    workspace: {
+      selectDirectory: async (sender) => {
+        const senderWindow = activeWindowManager.getWindowForSender(sender)
+        const targetWindow =
+          (senderWindow && senderWindow instanceof BrowserWindow ? senderWindow : undefined) ??
+          getActiveWindow()
+        const options = { properties: ['openDirectory'] as Array<'openDirectory'> }
+        const result = targetWindow
+          ? await dialog.showOpenDialog(targetWindow, options)
+          : await dialog.showOpenDialog(options)
+        return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
+      }
     },
-    onCheckForUpdates: () => {
-      void activeUpdateService.checkForUpdates('manual')
-    },
-    logService
+    menu: {
+      onQuit: () => {
+        app.quit()
+      },
+      onCopyBugReport: () => {
+        void onCopyBugReport()
+      },
+      onOpenLogFolder: () => {
+        void onOpenLogFolder()
+      },
+      onShowVersion: () => {
+        const options = createVersionMessageBoxOptions(environment)
+        void showMessageBox(options)
+      },
+      onCheckForUpdates: () => {
+        void activeUpdateService.checkForUpdates('manual')
+      }
+    }
   })
   Menu.setApplicationMenu(null)
 
