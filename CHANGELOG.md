@@ -5,6 +5,20 @@
 
 ---
 
+## [1.18.0] - 2026-12-30
+
+### Added
+- 모던 웹 UI·접근성 현대화 및 프로덕션 렌더러 CSP 추가: Electron 45 단일 Chromium 런타임 정책을 `GEMINI.md`에 명문화하고 jsdom 테스트 셋업에 경량 `<dialog>`/`popover` 스텁을 추가, 프로덕션 렌더러에 실용적 엄격 CSP(`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' wiki-asset: data: blob:`, `font-src 'self' data:`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`)를 개발 모드(Vite HMR)와 분리 적용, 6개 모달·**확인 다이얼로그**(확인 다이얼로그·전역 설정 패널·스키마 관리 모달·심볼 검색 팔레트·Stash 입력·매뉴얼)를 네이티브 `<dialog>` Top Layer(`closedby`, `overscroll-behavior: contain`)로 통합하고 위험(`danger`) 확인 다이얼로그(파일/폴더 삭제 포함)의 기본 포커스를 `취소` 버튼으로 이동, **애플리케이션 메뉴 바** Roving Tabindex 단일 `Tab` 스톱·방향키/`Home`/`End`/`Esc`/`Tab` 이탈 닫기 및 호버 즉시 전환을 도입하고 컨텍스트 메뉴·팝오버를 네이티브 Popover API + CSS Anchor Positioning(`AnchoredPopover`)으로 전환(수동 `z-index`·좌표 클램핑 제거), Git 커밋 입력 `field-sizing: content` 전환, 업데이트 배너 네이티브 `<progress max={100}>` 및 `prefers-reduced-motion` 대응, `<meta name="color-scheme" content="light dark">`·`light-dark()` 토큰 통합·`accent-color`·`scrollbar-color` 적용 및 `docs/manual.md` 갱신 ([상세 스펙](.backlog/done/modern-web-ui-and-csp/spec.md), [티켓 01](.backlog/done/modern-web-ui-and-csp/issues/01-runtime-policy-csp-and-css-form-motion.md), [티켓 02](.backlog/done/modern-web-ui-and-csp/issues/02-native-dialog-modal-unification.md), [티켓 03](.backlog/done/modern-web-ui-and-csp/issues/03-app-menus-and-popover-context-menus.md))
+
+### Changed
+- **Diff 탭 런타임 통합 및 뷰어 모드 심 분리**: `VirtualTabRuntime` 내부의 패치·렌더링 본문·스냅샷 캐시/하이드레이션 파이프라인을 단일 리소스 엔진으로 통합해 해결된 `diffTabsByKey` 상태를 제공하고, Git 백엔드 내부의 Diff·스냅샷 블롭 읽기를 단일 공통 상한 블롭 디코더(`decodeCappedGitBlob`/`readCatFileBlobDecoded`)로 통합했으며, `GitDiffViewer`를 `effectiveViewMode` 1회 정규화 셸 아래 원문(`GitDiffSourceViewer`)과 렌더링(`GitDiffRenderedViewer`) 뷰어 및 분리된 검색 어댑터로 분할 ([상세 스펙](.backlog/done/deepen-diff-runtime-and-viewer/spec.md), [티켓 01](.backlog/done/deepen-diff-runtime-and-viewer/issues/01-unified-diff-tab-runtime-and-blob-decoder.md), [티켓 02](.backlog/done/deepen-diff-runtime-and-viewer/issues/02-split-diff-viewer-mode-seam-and-fallback-fix.md))
+- **메인 창·보조 창 세션 조립 및 전역 설정 스토어 심화**: 비-React `ConfigStore`(낙관적 패치 갱신·동시 변경 순서 보장·롤백·외부 브로드캐스트 재조정)를 도입하고 `SettingsPanel` 인터페이스를 스냅샷 + 통합 갱신으로 축소했으며, 공유 `CoreWindowSession`·`AuxiliaryWindowSession` 대칭 도입 및 인코딩 재열기/손실 저장 확인 오케스트레이션 통합으로 `EditorWindowFrame`의 `setRuntimeContext` 순환 `useEffect`를 제거하고, `MainWindowSession`에 `CompareSession`·Diff 파일 순회/캐시·활성 변경 파일 조회·외부 입력 동기화를 흡수하며 단일 호출자 얕은 훅(`useCompareSession`, `useVirtualTabRuntime` 래퍼)을 삭제하고 `useEditorWorkspace` 통과 계층을 슬림화 ([상세 스펙](.backlog/done/deepen-window-session-and-config/spec.md), [티켓 01](.backlog/done/deepen-window-session-and-config/issues/01-config-store-and-settings-panel-deepening.md), [티켓 02](.backlog/done/deepen-window-session-and-config/issues/02-shared-window-session-and-auxiliary-session.md), [티켓 03](.backlog/done/deepen-window-session-and-config/issues/03-main-window-session-compare-and-shell-cleanup.md))
+- **단일 IPC 계약 통합 및 인메모리 루프백 하네스 심화**: `WIKI_IPC_CONTRACT` 단일 소스에서 채널 맵과 모든 `Wiki*Api`/`WikiApi` 타입을 파생해 레거시 optional 및 불필요한 `?.` 분기를 제거(`WikiApiPartialStub` 분리)하고 14개 메인 IPC 등록·해제를 `registerMainIpc` 단일 레지스트리(원자적 롤백·멱등 해제)로 통합했으며, 인메모리 `IpcMain`/`IpcRenderer` 루프백 어댑터를 도입해 `inMemoryWikiHarness`가 실제 `createWikiApi → 루프백 → registerMainIpc` 경로와 보안 가드(`requireMainSession`, `assertActiveWorkspaceRoot` 등)를 통과하도록 전환 ([상세 스펙](.backlog/done/deepen-ipc-contract-and-loopback-harness/spec.md), [티켓 01](.backlog/done/deepen-ipc-contract-and-loopback-harness/issues/01-single-source-ipc-contract-and-main-registry.md), [티켓 02](.backlog/done/deepen-ipc-contract-and-loopback-harness/issues/02-in-memory-ipc-loopback-harness-migration.md))
+
+### Fixed
+- 비마크다운 **Diff 탭**에 `viewMode: 'rendered'`가 전달될 때 빈 화면이 렌더링되던 폴백 결함을 수정해 `좌우 비교` 원문 패치·가상 스크롤·분할선·찾기 바가 정상 표시되도록 개선
+- 메인 IPC `syncWindowTabs` 핸들러(`registerBufferIpc`)가 `nonBufferTabCount`를 누락해 Diff/스냅샷 탭 재병합 시 보조 창 자동 닫기가 동작하지 않던 버그 수정
+
 ## [1.17.0] - 2026-12-13
 
 ### Added
