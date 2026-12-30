@@ -238,7 +238,12 @@ describe('App shell, theme persistence, and settings panel', () => {
     const view = render(<App />)
 
     await triggerMenuCommand(emitMenuCommand, 'toggle-settings')
-    expect(screen.getByRole('dialog', { name: '전역 설정 패널' })).toHaveAttribute('aria-modal', 'true')
+    const settingsModal = screen.getByRole('dialog', { name: '전역 설정 패널' })
+    expect(settingsModal.tagName).toBe('DIALOG')
+    expect((settingsModal as HTMLDialogElement).open).toBe(true)
+    expect(settingsModal).not.toHaveAttribute('role')
+    expect(settingsModal).not.toHaveAttribute('aria-modal')
+    expect(settingsModal).toHaveAttribute('closedby', 'any')
 
     await user.click(screen.getByRole('button', { name: /닫기/i }))
     expect(screen.queryByRole('dialog', { name: '전역 설정 패널' })).not.toBeInTheDocument()
@@ -1762,7 +1767,11 @@ describe('Settings Panel centered modal', () => {
     await triggerMenuCommand(emitMenuCommand, 'toggle-settings')
 
     const dialog = screen.getByRole('dialog', { name: '전역 설정 패널' })
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog.tagName).toBe('DIALOG')
+    expect((dialog as HTMLDialogElement).open).toBe(true)
+    expect(dialog).not.toHaveAttribute('role')
+    expect(dialog).not.toHaveAttribute('aria-modal')
+    expect(dialog).toHaveAttribute('closedby', 'any')
     expect(screen.getByLabelText('전역 설정 패널')).toBe(dialog)
 
     // Modal is rendered outside <main> layout so it does not consume workspace/sidebar width
@@ -1803,8 +1812,7 @@ describe('Settings Panel centered modal', () => {
     await user.click(dialog)
     expect(screen.getByRole('dialog', { name: '전역 설정 패널' })).toBeInTheDocument()
 
-    const backdrop = dialog.parentElement!
-    await user.click(backdrop)
+    fireEvent.click(dialog, { clientX: -10, clientY: -10 })
     expect(screen.queryByRole('dialog', { name: '전역 설정 패널' })).not.toBeInTheDocument()
 
     // Esc via user keyboard closes modal

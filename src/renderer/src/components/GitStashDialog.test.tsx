@@ -32,7 +32,11 @@ describe('GitStashDialog', () => {
     )
 
     const dialog = screen.getByRole('dialog', { name: 'Stash 생성' })
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog.tagName).toBe('DIALOG')
+    expect((dialog as HTMLDialogElement).open).toBe(true)
+    expect(dialog).not.toHaveAttribute('role')
+    expect(dialog).not.toHaveAttribute('aria-modal')
+    expect(dialog).toHaveAttribute('closedby', 'any')
 
     const messageInput = screen.getByLabelText('메시지 (선택)')
     const unstagedRadio = screen.getByRole('radio', { name: 'Changes만 보관 (Staged 유지)' })
@@ -68,9 +72,8 @@ describe('GitStashDialog', () => {
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    // Backdrop click also closes the dialog
-    const backdrop = dialog.parentElement as HTMLElement
-    fireEvent.click(backdrop)
+    // Backdrop click (outside dialog bounds) also closes the dialog
+    fireEvent.click(dialog, { clientX: -10, clientY: -10 })
     expect(onClose).toHaveBeenCalledTimes(2)
     unmount()
   })

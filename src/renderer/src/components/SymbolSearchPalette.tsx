@@ -5,6 +5,7 @@ import type { SymbolCandidateMatch, SymbolQueryRequest } from '@shared/symbol'
 import { normalizeRepoPath, rankDeclarationCandidates } from '../editor/symbolNavigation'
 import type { SymbolPaletteScopeInfo } from '../stores/PaneNavigationCoordinator'
 import { isKeyboardEventComposing } from '../utils/workspaceSearch'
+import { ModalDialog } from './ModalDialog'
 
 export interface SymbolSearchPaletteProps {
   isOpen: boolean
@@ -119,29 +120,11 @@ export function SymbolSearchPalette({
       lastSearchedQueryRef.current = ''
       return
     }
-    const frame = window.requestAnimationFrame(() => {
-      inputRef.current?.focus()
-    })
+    inputRef.current?.focus()
     return () => {
-      window.cancelAnimationFrame(frame)
       clearDebounce()
     }
   }, [clearDebounce, isOpen])
-
-  useEffect(() => {
-    if (!isOpen) return
-    const handleWindowKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !isKeyboardEventComposing(event) && !isComposingRef.current) {
-        event.preventDefault()
-        event.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', handleWindowKeyDown, true)
-    return () => {
-      window.removeEventListener('keydown', handleWindowKeyDown, true)
-    }
-  }, [isOpen, onClose])
 
   if (!isOpen) {
     return null
@@ -174,6 +157,9 @@ export function SymbolSearchPalette({
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
     if (isKeyboardEventComposing(event) || isComposingRef.current) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+      }
       return
     }
     if (event.key === 'ArrowDown') {
@@ -209,22 +195,14 @@ export function SymbolSearchPalette({
     scopeInfo.scope.kind === 'working-tree' ? '워킹트리' : `🔒 ${scopeInfo.scopeLabel}`
 
   return (
-    <div
-      className="symbol-palette-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose()
-        }
-      }}
+    <ModalDialog
+      dialogClassName="symbol-palette-dialog"
+      ariaLabel="심볼 검색 팔레트"
+      autoFocusDialog={false}
+      testId="symbol-search-palette"
+      onClose={onClose}
     >
-      <div
-        className="symbol-palette-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="심볼 검색 팔레트"
-        data-testid="symbol-search-palette"
-      >
-        <div className="symbol-palette-input-row">
+      <div className="symbol-palette-input-row">
           <Search size={15} strokeWidth={1.75} className="symbol-palette-icon" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -297,8 +275,7 @@ export function SymbolSearchPalette({
               )
             })
           )}
-        </div>
       </div>
-    </div>
+    </ModalDialog>
   )
 }

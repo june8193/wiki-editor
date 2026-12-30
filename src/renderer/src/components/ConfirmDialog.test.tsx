@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import themeCss from '../styles/theme.css?raw'
@@ -83,5 +83,54 @@ describe('ConfirmDialog', () => {
     } finally {
       styleEl.remove()
     }
+  })
+
+  it('uses native <dialog> with closedby="closerequest" and focuses 취소 for danger tone while keeping confirm focus for primary tone', () => {
+    const onConfirm = vi.fn()
+    const onCancel = vi.fn()
+
+    const { unmount } = render(
+      <ConfirmDialog
+        title="저장 확인"
+        message="저장할까요?"
+        confirmLabel="저장"
+        confirmTone="primary"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    )
+
+    const primaryDialog = screen.getByRole('alertdialog')
+    expect(primaryDialog.tagName).toBe('DIALOG')
+    expect((primaryDialog as HTMLDialogElement).open).toBe(true)
+    expect(primaryDialog).not.toHaveAttribute('aria-modal')
+    expect(primaryDialog).toHaveAttribute('closedby', 'closerequest')
+    expect(screen.getByRole('button', { name: '저장' })).toHaveFocus()
+
+    // Outside click does not dismiss closerequest confirm dialog
+    fireEvent.click(primaryDialog, { clientX: -10, clientY: -10 })
+    expect(onCancel).not.toHaveBeenCalled()
+
+    // Escape invokes onCancel
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    unmount()
+
+    render(
+      <ConfirmDialog
+        title="파일 삭제"
+        message="영구적으로 삭제할까요?"
+        confirmLabel="삭제"
+        confirmTone="danger"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    )
+
+    const dangerDialog = screen.getByRole('alertdialog')
+    expect(dangerDialog.tagName).toBe('DIALOG')
+    expect(dangerDialog).toHaveAttribute('closedby', 'closerequest')
+    expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: '삭제' })).not.toHaveFocus()
   })
 })

@@ -1852,23 +1852,26 @@ body.is-resizing-sidebar .pane-workspace {
   color: var(--text-secondary);
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background-color: rgba(0, 0, 0, 0.45);
 }
 
 .modal-dialog {
   width: 380px;
-  max-width: calc(100% - 32px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  margin: auto;
   padding: 16px 20px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
   background-color: var(--bg-surface);
+  color: var(--text-primary);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
@@ -1889,15 +1892,13 @@ body.is-resizing-sidebar .pane-workspace {
   gap: 8px;
 }
 
-/* Layered below ConfirmDialog (.modal-backdrop z-index: 80) */
-.settings-modal-backdrop {
-  z-index: 70;
-}
-
 .settings-modal {
   width: 560px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 48px);
+}
+
+.settings-modal[open] {
   display: flex;
   flex-direction: column;
 }
@@ -1980,19 +1981,18 @@ body.is-resizing-sidebar .pane-workspace {
   word-break: break-all;
 }
 
-.manual-modal-backdrop {
-  z-index: 70;
-}
-
 .manual-modal {
   width: min(1040px, calc(100vw - 48px));
   height: min(760px, calc(100vh - 48px));
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
-  display: flex;
-  flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+
+.manual-modal[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 .manual-modal:focus {
@@ -5832,14 +5832,13 @@ body.is-resizing-right-sections * {
 }
 
 /* Frontmatter Schema Management Modal */
-.schema-modal-backdrop {
-  z-index: 70;
-}
-
 .schema-modal {
   width: 720px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 48px);
+}
+
+.schema-modal[open] {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -7227,27 +7226,22 @@ body.is-resizing-terminal .pane-workspace {
   white-space: nowrap;
 }
 
-.symbol-palette-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1300;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding-top: 56px;
-  background-color: rgba(0, 0, 0, 0.25);
-}
-
 .symbol-palette-dialog {
   width: min(640px, calc(100vw - 32px));
   max-height: min(460px, calc(100vh - 96px));
+  margin: 56px auto auto;
+  padding: 0;
+  background-color: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.symbol-palette-dialog[open] {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background-color: var(--bg-elevated);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-  overflow: hidden;
+}
+
+dialog.symbol-palette-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.25);
 }
 
 .symbol-palette-input-row {

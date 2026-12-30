@@ -487,6 +487,7 @@ function MainAppShellContent() {
         title: '항목 삭제',
         message,
         confirmLabel: '삭제 확인',
+        confirmTone: 'danger',
         onConfirm: async () => {
           setPendingDialog(null)
           await deleteEntries(targets)

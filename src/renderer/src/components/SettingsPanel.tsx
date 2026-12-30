@@ -62,7 +62,6 @@ export function SettingsPanel({
 
   return (
     <ModalDialog
-      backdropClassName="settings-modal-backdrop"
       dialogClassName="settings-modal"
       ariaLabel="전역 설정 패널"
       autoFocusDialog

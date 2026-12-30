@@ -24,6 +24,73 @@ describe('jsdom native dialog and popover stubs', () => {
     dialog.remove()
   })
 
+  it('dispatches cancel on Escape only for the topmost modal dialog and respects closedby', () => {
+    const lower = document.createElement('dialog')
+    const upper = document.createElement('dialog')
+    lower.setAttribute('closedby', 'any')
+    upper.setAttribute('closedby', 'closerequest')
+    document.body.append(lower, upper)
+
+    const lowerCancel = vi.fn()
+    const upperCancel = vi.fn()
+    lower.addEventListener('cancel', lowerCancel)
+    upper.addEventListener('cancel', upperCancel)
+
+    lower.showModal()
+    upper.showModal()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(upperCancel).toHaveBeenCalledTimes(1)
+    expect(upper.open).toBe(false)
+    expect(lowerCancel).not.toHaveBeenCalled()
+    expect(lower.open).toBe(true)
+
+    // Preventing cancel keeps dialog open
+    const preventClose = (event: Event): void => event.preventDefault()
+    lower.addEventListener('cancel', preventClose)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(lowerCancel).toHaveBeenCalledTimes(1)
+    expect(lower.open).toBe(true)
+    lower.removeEventListener('cancel', preventClose)
+
+    // closedby="none" blocks Escape completely
+    lower.setAttribute('closedby', 'none')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(lowerCancel).toHaveBeenCalledTimes(1)
+    expect(lower.open).toBe(true)
+
+    lower.close()
+    lower.remove()
+    upper.remove()
+  })
+
+  it('supports light dismiss on outside click only when closedby="any"', () => {
+    const anyDialog = document.createElement('dialog')
+    anyDialog.setAttribute('closedby', 'any')
+    const reqDialog = document.createElement('dialog')
+    reqDialog.setAttribute('closedby', 'closerequest')
+    const rect = { x: 100, y: 100, top: 100, left: 100, right: 300, bottom: 200, width: 200, height: 100, toJSON: () => ({}) }
+    anyDialog.getBoundingClientRect = () => rect
+    reqDialog.getBoundingClientRect = () => rect
+    document.body.append(anyDialog, reqDialog)
+
+    reqDialog.showModal()
+    reqDialog.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }))
+    expect(reqDialog.open).toBe(true)
+    reqDialog.close()
+
+    anyDialog.showModal()
+    // Inside rect does not close
+    anyDialog.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 150, clientY: 150 }))
+    expect(anyDialog.open).toBe(true)
+    // Outside rect fires cancel and closes
+    anyDialog.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }))
+    expect(anyDialog.open).toBe(false)
+
+    anyDialog.remove()
+    reqDialog.remove()
+  })
+
   it('supports HTMLElement.showPopover() and hidePopover() with state and toggle events', () => {
     const el = document.createElement('div')
     el.setAttribute('popover', 'auto')

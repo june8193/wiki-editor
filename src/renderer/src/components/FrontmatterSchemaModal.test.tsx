@@ -341,8 +341,10 @@ describe('FrontmatterSchemaModal', () => {
     expect(screen.getByRole('button', { name: '닫기' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '+ 필드 추가' })).toBeDisabled()
 
+    const schemaDialog = screen.getByRole('dialog', { name: '프론트매터 스키마 관리' })
+    expect(schemaDialog).toHaveAttribute('closedby', 'none')
     await user.keyboard('{Escape}')
-    fireEvent.click(screen.getByRole('presentation'))
+    fireEvent.click(schemaDialog, { clientX: -10, clientY: -10 })
     expect(onClose).not.toHaveBeenCalled()
 
     resolveRawJson()

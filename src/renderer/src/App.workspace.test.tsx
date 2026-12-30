@@ -1029,6 +1029,8 @@ describe('Folder tree multi-select and drag-and-drop move', () => {
 
     const deleteDialog = await screen.findByRole('alertdialog')
     expect(deleteDialog).toHaveTextContent('선택한 2개 항목을 삭제하시겠습니까?')
+    expect(within(deleteDialog).getByRole('button', { name: '취소' })).toHaveFocus()
+    expect(within(deleteDialog).getByRole('button', { name: /삭제 확인/i })).toHaveClass('btn-danger')
     await user.click(within(deleteDialog).getByRole('button', { name: /삭제 확인/i }))
 
     await waitFor(() => {

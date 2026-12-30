@@ -436,7 +436,11 @@ describe('App frontmatter properties & right sidebar 2-tier accordion integratio
     await user.click(noticeManageBtn)
 
     const modal1 = screen.getByRole('dialog', { name: '프론트매터 스키마 관리' })
-    expect(modal1).toHaveAttribute('aria-modal', 'true')
+    expect(modal1.tagName).toBe('DIALOG')
+    expect((modal1 as HTMLDialogElement).open).toBe(true)
+    expect(modal1).not.toHaveAttribute('role')
+    expect(modal1).not.toHaveAttribute('aria-modal')
+    expect(modal1).toHaveAttribute('closedby', 'any')
     await user.click(within(modal1).getByRole('button', { name: '닫기' }))
     expect(screen.queryByRole('dialog', { name: '프론트매터 스키마 관리' })).not.toBeInTheDocument()
 

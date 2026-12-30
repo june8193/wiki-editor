@@ -1,83 +1,105 @@
-import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
-import { isEventOutsideShell } from '../utils/workspaceSearch'
+import { type ReactNode, type SyntheticEvent, useLayoutEffect, useRef } from 'react'
+
+export type ModalDialogClosedBy = 'any' | 'closerequest' | 'none'
 
 export interface ModalDialogProps {
-  backdropClassName?: string
   dialogClassName?: string
+  role?: 'alertdialog'
   ariaLabel?: string
   ariaLabelledBy?: string
+  ariaDescribedBy?: string
   autoFocusDialog?: boolean
+  closedBy?: ModalDialogClosedBy
   isDismissDisabled?: boolean
-  shellRef?: RefObject<HTMLDivElement | null>
+  testId?: string
   onClose: () => void
   children: ReactNode
 }
 
 /**
- * Shared modal backdrop and accessible dialog container with Escape and backdrop dismissal.
+ * Shared native `<dialog>` modal container opened via `showModal()` in the Top Layer
+ * with declarative `closedby` dismissal policy.
  */
 export function ModalDialog({
-  backdropClassName,
   dialogClassName,
+  role,
   ariaLabel,
   ariaLabelledBy,
+  ariaDescribedBy,
   autoFocusDialog = true,
+  closedBy = 'any',
   isDismissDisabled = false,
-  shellRef,
+  testId,
   onClose,
   children
 }: ModalDialogProps) {
-  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
   const onCloseRef = useRef(onClose)
   const isDismissDisabledRef = useRef(isDismissDisabled)
+  const isUnmountingRef = useRef(false)
   onCloseRef.current = onClose
   isDismissDisabledRef.current = isDismissDisabled
 
-  useEffect(() => {
+  const effectiveClosedBy: ModalDialogClosedBy = isDismissDisabled ? 'none' : closedBy
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    isUnmountingRef.current = false
+    if (!dialog.open) {
+      dialog.showModal()
+    }
+    return () => {
+      isUnmountingRef.current = true
+      if (dialog.open) {
+        dialog.close()
+      }
+    }
+  }, [])
+
+  useLayoutEffect(() => {
     if (autoFocusDialog) {
       dialogRef.current?.focus()
     }
   }, [autoFocusDialog])
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.key !== 'Escape' || isDismissDisabledRef.current) {
-        return
-      }
-      if (isEventOutsideShell(event.target, shellRef?.current ?? null)) {
-        return
-      }
-      event.preventDefault()
-      onCloseRef.current()
+  const handleCancel = (event: SyntheticEvent<HTMLDialogElement>): void => {
+    event.preventDefault()
+    if (isDismissDisabledRef.current) {
+      return
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
+    onCloseRef.current()
+  }
+
+  const handleNativeClose = (): void => {
+    if (isUnmountingRef.current) {
+      return
     }
-  }, [shellRef])
+    if (isDismissDisabledRef.current) {
+      const dialog = dialogRef.current
+      if (dialog && !dialog.open) {
+        dialog.showModal()
+      }
+      return
+    }
+    onCloseRef.current()
+  }
 
   return (
-    <div
-      className={['modal-backdrop', backdropClassName].filter(Boolean).join(' ')}
-      role="presentation"
-      onClick={(event) => {
-        if (!isDismissDisabled && event.target === event.currentTarget) {
-          onClose()
-        }
-      }}
+    <dialog
+      ref={dialogRef}
+      className={['modal-dialog', dialogClassName].filter(Boolean).join(' ')}
+      role={role}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      aria-describedby={ariaDescribedBy}
+      data-testid={testId}
+      tabIndex={autoFocusDialog ? -1 : undefined}
+      {...({ closedby: effectiveClosedBy } as Record<string, string>)}
+      onCancel={handleCancel}
+      onClose={handleNativeClose}
     >
-      <div
-        ref={dialogRef}
-        className={['modal-dialog', dialogClassName].filter(Boolean).join(' ')}
-        role="dialog"
-        aria-modal="true"
-        aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledBy}
-        tabIndex={-1}
-        onClick={(event) => event.stopPropagation()}
-      >
-        {children}
-      </div>
-    </div>
+      {children}
+    </dialog>
   )
 }

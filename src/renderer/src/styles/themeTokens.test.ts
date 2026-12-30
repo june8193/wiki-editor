@@ -71,3 +71,27 @@ describe('theme color-scheme, light-dark() tokens, and browser UI theming', () =
     expect(getContrastRatio(darkThumb, darkBgSurface)).toBeGreaterThanOrEqual(3)
   })
 })
+
+describe('native <dialog> modal styles', () => {
+  it('applies overscroll-behavior: contain to dialog:modal and dialog::backdrop with overflow: hidden', () => {
+    const dialogModalBlock = themeCss.match(/dialog:modal\s*\{[^}]*\}/)?.[0] ?? ''
+    const dialogBackdropBlock = themeCss.match(/dialog::backdrop\s*\{[^}]*\}/)?.[0] ?? ''
+
+    expect(dialogModalBlock).toContain('overscroll-behavior: contain;')
+    expect(dialogBackdropBlock).toContain('overflow: hidden;')
+    expect(dialogBackdropBlock).toContain('overscroll-behavior: contain;')
+  })
+
+  it('removes manual modal backdrop z-index stacking rules and scopes flex display to [open]', () => {
+    expect(themeCss).not.toMatch(/\.modal-backdrop\b/)
+    expect(themeCss).not.toMatch(/\.settings-modal-backdrop\b/)
+    expect(themeCss).not.toMatch(/\.manual-modal-backdrop\b/)
+    expect(themeCss).not.toMatch(/\.schema-modal-backdrop\b/)
+    expect(themeCss).not.toMatch(/\.symbol-palette-backdrop\b/)
+
+    expect(themeCss).toMatch(/\.settings-modal\[open\]\s*\{[^}]*display:\s*flex;/)
+    expect(themeCss).toMatch(/\.manual-modal\[open\]\s*\{[^}]*display:\s*flex;/)
+    expect(themeCss).toMatch(/\.schema-modal\[open\]\s*\{[^}]*display:\s*flex;/)
+    expect(themeCss).toMatch(/\.symbol-palette-dialog\[open\]\s*\{[^}]*display:\s*flex;/)
+  })
+})

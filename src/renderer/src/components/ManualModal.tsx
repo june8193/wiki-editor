@@ -80,7 +80,6 @@ export function ManualModal({
 
   return (
     <ModalDialog
-      backdropClassName="manual-modal-backdrop"
       dialogClassName="manual-modal"
       ariaLabel="사용자 매뉴얼"
       autoFocusDialog

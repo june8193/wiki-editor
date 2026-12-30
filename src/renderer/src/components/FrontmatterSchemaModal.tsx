@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import {
   createDefaultFrontmatterSchema,
@@ -26,7 +26,6 @@ import { ModalDialog } from './ModalDialog'
 export interface FrontmatterSchemaModalProps {
   schemaResult: FrontmatterSchemaLoadResult | null
   isDismissDisabled?: boolean
-  shellRef?: RefObject<HTMLDivElement | null>
   onSaveSchema: (schema: WorkspaceFrontmatterSchema) => Promise<FrontmatterSchemaLoadResult>
   onOpenRawJson: () => Promise<void> | void
   onClose: () => void
@@ -357,7 +356,6 @@ function SchemaFieldCard({
 export function FrontmatterSchemaModal({
   schemaResult,
   isDismissDisabled = false,
-  shellRef,
   onSaveSchema,
   onOpenRawJson,
   onClose
@@ -468,10 +466,8 @@ export function FrontmatterSchemaModal({
   return (
     <ModalDialog
       ariaLabel="프론트매터 스키마 관리"
-      backdropClassName="schema-modal-backdrop"
       dialogClassName="schema-modal"
       isDismissDisabled={isDismissDisabled || isBusy}
-      shellRef={shellRef}
       onClose={onClose}
     >
       <div className="schema-modal-header">

@@ -47,16 +47,67 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   }
 }
 
+const openModalDialogs: HTMLDialogElement[] = []
+
+function removeOpenModalDialog(dialog: HTMLDialogElement): void {
+  const existingIndex = openModalDialogs.indexOf(dialog)
+  if (existingIndex !== -1) {
+    openModalDialogs.splice(existingIndex, 1)
+  }
+}
+
+function pruneDisconnectedModalDialogs(): void {
+  for (let i = openModalDialogs.length - 1; i >= 0; i -= 1) {
+    const dialog = openModalDialogs[i]
+    if (!dialog.isConnected || !dialog.open) {
+      openModalDialogs.splice(i, 1)
+    }
+  }
+}
+
+function requestCloseModalDialog(dialog: HTMLDialogElement): void {
+  const cancelEvent = new Event('cancel', { cancelable: true })
+  const notCanceled = dialog.dispatchEvent(cancelEvent)
+  if (notCanceled && dialog.open) {
+    dialog.close()
+  }
+}
+
+function isClickOutsideDialogRect(dialog: HTMLDialogElement, event: MouseEvent): boolean {
+  const rect = dialog.getBoundingClientRect()
+  return (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  )
+}
+
 if (typeof HTMLDialogElement !== 'undefined') {
+  const boundDialogLightDismiss = new WeakSet<HTMLDialogElement>()
+
   if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
     HTMLDialogElement.prototype.showModal = function showModal(): void {
       if (!this.open) {
         this.setAttribute('open', '')
       }
+      removeOpenModalDialog(this)
+      openModalDialogs.push(this)
+
+      if (!boundDialogLightDismiss.has(this)) {
+        boundDialogLightDismiss.add(this)
+        this.addEventListener('click', (event) => {
+          if (event.target !== this || !openModalDialogs.includes(this)) return
+          if (this.getAttribute('closedby')?.toLowerCase() !== 'any') return
+          if (!isClickOutsideDialogRect(this, event)) return
+          requestCloseModalDialog(this)
+        })
+      }
     }
   }
   if (typeof HTMLDialogElement.prototype.close !== 'function') {
     HTMLDialogElement.prototype.close = function close(returnValue?: string): void {
+      removeOpenModalDialog(this)
       if (!this.open) return
       if (returnValue !== undefined) {
         this.returnValue = returnValue
@@ -64,6 +115,18 @@ if (typeof HTMLDialogElement !== 'undefined') {
       this.removeAttribute('open')
       this.dispatchEvent(new Event('close'))
     }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing) return
+      pruneDisconnectedModalDialogs()
+      const topDialog = openModalDialogs[openModalDialogs.length - 1]
+      if (!topDialog) return
+      if (topDialog.getAttribute('closedby')?.toLowerCase() === 'none') return
+      event.preventDefault()
+      requestCloseModalDialog(topDialog)
+    })
   }
 }
 
@@ -96,4 +159,5 @@ if (typeof HTMLElement !== 'undefined') {
 
 afterEach(() => {
   cleanup()
+  openModalDialogs.length = 0
 })

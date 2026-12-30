@@ -646,7 +646,6 @@ export function EditorWindowFrame({
         <FrontmatterSchemaModal
           schemaResult={schemaResult}
           isDismissDisabled={pendingDialog !== null || isSchemaModalDismissDisabled}
-          shellRef={shellRef}
           onSaveSchema={saveSchema}
           onOpenRawJson={async () => {
             const startedRoot = workspaceRootRef.current

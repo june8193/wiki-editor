@@ -25,6 +25,11 @@ describe('ManualModal', () => {
 
     const dialog = screen.getByRole('dialog', { name: '사용자 매뉴얼' })
     expect(dialog).toBeInTheDocument()
+    expect(dialog.tagName).toBe('DIALOG')
+    expect((dialog as HTMLDialogElement).open).toBe(true)
+    expect(dialog).not.toHaveAttribute('role')
+    expect(dialog).not.toHaveAttribute('aria-modal')
+    expect(dialog).toHaveAttribute('closedby', 'any')
 
     const tocNav = screen.getByRole('navigation', { name: '매뉴얼 목차' })
     expect(tocNav).toHaveTextContent('단축키 모음')
@@ -89,6 +94,7 @@ describe('ManualModal', () => {
     rerender(
       <ManualModal content={SAMPLE_MANUAL} theme="light" isDismissDisabled onClose={onClose} />
     )
+    expect(screen.getByRole('dialog', { name: '사용자 매뉴얼' })).toHaveAttribute('closedby', 'none')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(2)
   })
