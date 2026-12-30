@@ -399,7 +399,7 @@ export function EditorWindowFrame({
   useEffect(() => {
     navigation.setRuntimeContext({
       workspaceRootPath,
-      diffsByKey: virtualTabs.diffsByKey,
+      diffTabsByKey: virtualTabs.diffTabsByKey,
       snapshotsByKey: virtualTabs.snapshotsByKey,
       openSnapshotTab: paneWorkspaceProps.actions.onOpenSnapshotTab,
       getActiveDiffChangedFiles,
@@ -410,7 +410,7 @@ export function EditorWindowFrame({
     handleEnsureReferencesVisible,
     navigation,
     paneWorkspaceProps.actions.onOpenSnapshotTab,
-    virtualTabs.diffsByKey,
+    virtualTabs.diffTabsByKey,
     virtualTabs.snapshotsByKey,
     workspaceRootPath
   ])
@@ -511,7 +511,7 @@ export function EditorWindowFrame({
   const activeTab = getPaneActiveTab(activePane)
   const activeTabContext = resolveActiveTabContext(activeTab, {
     buffers: paneWorkspaceProps.buffers,
-    diffsByKey: virtualTabs.diffsByKey,
+    diffTabsByKey: virtualTabs.diffTabsByKey,
     snapshotsByKey: virtualTabs.snapshotsByKey
   })
   const activeBufferKey = activeTabContext.descriptor?.documentBufferKey ?? null

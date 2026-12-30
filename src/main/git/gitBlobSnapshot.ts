@@ -3,12 +3,11 @@ import {
   type GitBlobSnapshot,
   type GitBlobSnapshotRequest
 } from '@shared/symbol'
-import { decodeTextAuto, truncateBufferAtCharBoundary } from '../encoding/textEncoding'
 import { assertValidGitCompareRef } from './gitCompare'
 import {
-  execGitStdoutCapped,
   inspectTargetFileState,
-  type GitBufferResult,
+  readCatFileBlobDecoded,
+  type DecodedGitBlobResult,
   type GitDiffExecOptions
 } from './gitDiff'
 import { assertValidGitHash } from './gitObjectParsing'
@@ -69,19 +68,6 @@ export function validateBlobSnapshotRequest(request: GitBlobSnapshotRequest): {
   throw new Error('유효하지 않은 스냅샷 요청 형식입니다.')
 }
 
-async function readCatFileBlob(
-  repoRoot: string,
-  objectSpec: string,
-  execOptions: GitDiffExecOptions
-): Promise<GitBufferResult> {
-  return execGitStdoutCapped({
-    cwd: repoRoot,
-    args: ['cat-file', '-p', objectSpec],
-    execOptions,
-    maxBytes: GIT_BLOB_SNAPSHOT_MAX_BYTES
-  })
-}
-
 export interface ReadGitBlobSnapshotOptions {
   repoRoot: string
   workspaceRealRoot: string
@@ -97,20 +83,31 @@ export async function readGitBlobSnapshot({
   scope,
   execOptions
 }: ReadGitBlobSnapshotOptions): Promise<GitBlobSnapshot> {
-  const [{ existsInWorkspace }, blobResult] = await Promise.all([
+  const [{ existsInWorkspace }, decoded] = await Promise.all([
     inspectTargetFileState(repoRoot, workspaceRealRoot, safePath),
-    (async (): Promise<GitBufferResult> => {
+    (async (): Promise<DecodedGitBlobResult> => {
       if (scope.kind === 'git-index') {
-        return readCatFileBlob(repoRoot, `:${safePath}`, execOptions)
+        return readCatFileBlobDecoded(
+          repoRoot,
+          `:${safePath}`,
+          execOptions,
+          GIT_BLOB_SNAPSHOT_MAX_BYTES
+        )
       }
       try {
-        return await readCatFileBlob(repoRoot, `${scope.ref}:${safePath}`, execOptions)
+        return await readCatFileBlobDecoded(
+          repoRoot,
+          `${scope.ref}:${safePath}`,
+          execOptions,
+          GIT_BLOB_SNAPSHOT_MAX_BYTES
+        )
       } catch (primaryError) {
         if (scope.untrackedParentRef) {
-          return readCatFileBlob(
+          return readCatFileBlobDecoded(
             repoRoot,
             `${scope.untrackedParentRef}:${safePath}`,
-            execOptions
+            execOptions,
+            GIT_BLOB_SNAPSHOT_MAX_BYTES
           )
         }
         throw primaryError
@@ -118,34 +115,13 @@ export async function readGitBlobSnapshot({
     })()
   ])
 
-  if (blobResult.hasNullByte || blobResult.buffer.includes(0)) {
-    return {
-      path: safePath,
-      scope,
-      isBinary: true,
-      isTruncated: false,
-      existsInWorkspace,
-      encoding: 'utf-8',
-      content: ''
-    }
-  }
-
-  const isTruncated =
-    blobResult.truncated || blobResult.buffer.byteLength > GIT_BLOB_SNAPSHOT_MAX_BYTES
-  const boundedBuffer = truncateBufferAtCharBoundary(
-    blobResult.buffer,
-    GIT_BLOB_SNAPSHOT_MAX_BYTES,
-    'auto'
-  )
-  const { content, encoding } = decodeTextAuto(boundedBuffer)
-
   return {
     path: safePath,
     scope,
-    isBinary: false,
-    isTruncated,
+    isBinary: decoded.isBinary,
+    isTruncated: decoded.isTruncated,
     existsInWorkspace,
-    encoding,
-    content
+    encoding: decoded.encoding,
+    content: decoded.content
   }
 }

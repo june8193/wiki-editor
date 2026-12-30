@@ -9,7 +9,11 @@ import type { GitBlobSnapshot, GitBlobSnapshotRequest } from '@shared/symbol'
 import { isMarkdownFileName, resolveRepoFileInWorkspace } from '@shared/workspace'
 import type { GitDiffContentState } from '../components/GitDiffViewer'
 import type { SnapshotContentState } from '../components/SnapshotViewer'
-import { formatGitDiffTabKey, getGitFileBaseName, toGitDiffRequest } from '../utils/gitFilePresentation'
+import {
+  formatGitDiffTabKey,
+  getGitFileBaseName,
+  toGitDiffRequest
+} from '../utils/gitFilePresentation'
 import { formatGitSnapshotTabKey, type PaneId, type PaneLayoutState } from './PaneTabStore'
 
 export const VIRTUAL_TAB_CACHE_MAX_ENTRIES = 40
@@ -20,9 +24,22 @@ export type GitDiffContentsState =
   | { status: 'loaded'; contents: GitDiffDocumentContents }
   | { status: 'error'; errorMessage: string }
 
+/**
+ * Resolved runtime state for a single open Diff tab, combining its patch state,
+ * optional on-demand rendered comparison contents state, and workspace document path.
+ */
+export interface ResolvedDiffTabState {
+  patch: GitDiffContentState
+  contents?: GitDiffContentsState
+  documentPath?: string
+}
+
 export interface VirtualTabGitAdapter {
   diff(workspaceRootPath: string, request: GitDiffRequest): Promise<GitFileDiff>
-  diffContents?: (workspaceRootPath: string, request: GitDiffRequest) => Promise<GitDiffDocumentContents>
+  diffContents?: (
+    workspaceRootPath: string,
+    request: GitDiffRequest
+  ) => Promise<GitDiffDocumentContents>
   readBlobSnapshot(
     workspaceRootPath: string,
     request: GitBlobSnapshotRequest
@@ -53,27 +70,109 @@ export interface VirtualTabRuntimeOptions {
 }
 
 export interface VirtualTabRuntimeSnapshot {
-  diffsByKey: Readonly<Record<string, GitDiffContentState>>
-  diffContentsByKey: Readonly<Record<string, GitDiffContentsState>>
+  diffTabsByKey: Readonly<Record<string, ResolvedDiffTabState>>
   snapshotsByKey: Readonly<Record<string, SnapshotContentState>>
 }
 
-type CachedVirtualTabValue =
-  | { kind: 'diff'; diff: GitFileDiff }
-  | { kind: 'diff-contents'; contents: GitDiffDocumentContents }
-  | { kind: 'snapshot'; snapshot: GitBlobSnapshot }
+type ResourceKind = 'diff' | 'diff-contents' | 'snapshot'
 
-interface CachedVirtualTabEntry {
-  value: CachedVirtualTabValue
+const RESOURCE_KINDS: readonly ResourceKind[] = ['diff', 'diff-contents', 'snapshot']
+
+interface ResourceTypeMap {
+  diff: {
+    request: GitDiffRequest
+    value: GitFileDiff
+    state: GitDiffContentState
+  }
+  'diff-contents': {
+    request: GitDiffRequest
+    value: GitDiffDocumentContents
+    state: GitDiffContentsState
+  }
+  snapshot: {
+    request: GitBlobSnapshotRequest
+    value: GitBlobSnapshot
+    state: SnapshotContentState
+  }
+}
+
+type ResourceRequest<K extends ResourceKind> = ResourceTypeMap[K]['request']
+type ResourceValue<K extends ResourceKind> = ResourceTypeMap[K]['value']
+type ResourceState<K extends ResourceKind> = ResourceTypeMap[K]['state']
+
+interface ResourceDescriptor<K extends ResourceKind> {
+  cacheKeyPrefix: string
+  errorFallback: string
+  isImmutable: (request: ResourceRequest<K>) => boolean
+  getStashHash: (request: ResourceRequest<K>) => string | undefined
+  getByteSize: (value: ResourceValue<K>) => number
+  toLoadedState: (value: ResourceValue<K>) => ResourceState<K>
+  canFetch: (git: VirtualTabGitAdapter) => boolean
+  fetch: (
+    git: VirtualTabGitAdapter,
+    rootPath: string,
+    request: ResourceRequest<K>
+  ) => Promise<ResourceValue<K>>
+}
+
+const DIFF_RESOURCE_METADATA = {
+  isImmutable: (request: GitDiffRequest): boolean => isImmutableDiffKind(request.kind),
+  getStashHash: (request: GitDiffRequest): string | undefined =>
+    request.kind === 'stash' ? request.stashHash : undefined
+}
+
+const RESOURCE_DESCRIPTORS: { [K in ResourceKind]: ResourceDescriptor<K> } = {
+  diff: {
+    cacheKeyPrefix: 'diff:',
+    errorFallback: 'Diff를 불러오지 못했습니다.',
+    ...DIFF_RESOURCE_METADATA,
+    getByteSize: (diff) => diff.rawPatch.length,
+    toLoadedState: (diff) => ({ status: 'loaded', diff }),
+    canFetch: () => true,
+    fetch: (git, rootPath, request) => git.diff(rootPath, request)
+  },
+  'diff-contents': {
+    cacheKeyPrefix: 'diff-contents:',
+    errorFallback: '렌더링 비교 본문을 불러오지 못했습니다.',
+    ...DIFF_RESOURCE_METADATA,
+    getByteSize: (contents) =>
+      (contents.oldContent?.length ?? 0) + (contents.newContent?.length ?? 0),
+    toLoadedState: (contents) => ({ status: 'loaded', contents }),
+    canFetch: (git) => Boolean(git.diffContents),
+    fetch: (git, rootPath, request) => git.diffContents!(rootPath, request)
+  },
+  snapshot: {
+    cacheKeyPrefix: 'snapshot:',
+    errorFallback: '스냅샷을 불러오지 못했습니다.',
+    isImmutable: (request) => isImmutableSnapshotScope(request.scope),
+    getStashHash: (request) => request.stashHash,
+    getByteSize: (snapshot) => snapshot.content.length,
+    toLoadedState: (snapshot) => ({ status: 'loaded', snapshot }),
+    canFetch: () => true,
+    fetch: (git, rootPath, request) => git.readBlobSnapshot(rootPath, request)
+  }
+}
+
+interface CachedResourceEntry {
+  kind: ResourceKind
+  value: unknown
   byteSize: number
   stashHash?: string
 }
 
-interface OpenVirtualTabEntry<TRequest> {
+interface OpenResourceEntry<TRequest> {
   tabKey: string
   cacheKey: string
   request: TRequest
   workspaceRootPath?: string
+}
+
+type OpenResourceEntriesByKind = {
+  [K in ResourceKind]: OpenResourceEntry<ResourceRequest<K>>[]
+}
+
+type ResourceStateMaps = {
+  [K in ResourceKind]: Readonly<Record<string, ResourceState<K>>>
 }
 
 /**
@@ -130,7 +229,7 @@ function resolveEffectiveDiffRequest(
 }
 
 class ImmutableVirtualTabCache {
-  private readonly entries = new Map<string, CachedVirtualTabEntry>()
+  private readonly entries = new Map<string, CachedResourceEntry>()
   private totalBytesCount = 0
 
   constructor(
@@ -138,19 +237,12 @@ class ImmutableVirtualTabCache {
     private readonly maxBytes: number
   ) {}
 
-  getDiff(cacheKey: string): GitFileDiff | undefined {
-    const entry = this.get(cacheKey)
-    return entry?.kind === 'diff' ? entry.diff : undefined
-  }
-
-  getDiffContents(cacheKey: string): GitDiffDocumentContents | undefined {
-    const entry = this.get(cacheKey)
-    return entry?.kind === 'diff-contents' ? entry.contents : undefined
-  }
-
-  getSnapshot(cacheKey: string): GitBlobSnapshot | undefined {
-    const entry = this.get(cacheKey)
-    return entry?.kind === 'snapshot' ? entry.snapshot : undefined
+  get<K extends ResourceKind>(kind: K, cacheKey: string): ResourceValue<K> | undefined {
+    const existing = this.entries.get(cacheKey)
+    if (!existing || existing.kind !== kind) return undefined
+    this.entries.delete(cacheKey)
+    this.entries.set(cacheKey, existing)
+    return existing.value as ResourceValue<K>
   }
 
   touch(cacheKey: string): void {
@@ -160,9 +252,11 @@ class ImmutableVirtualTabCache {
     this.entries.set(cacheKey, existing)
   }
 
-  set(
+  set<K extends ResourceKind>(
+    kind: K,
     cacheKey: string,
-    value: CachedVirtualTabValue,
+    value: ResourceValue<K>,
+    byteSize: number,
     options: { openCacheKeys?: ReadonlySet<string>; stashHash?: string } = {}
   ): void {
     const previous = this.entries.get(cacheKey)
@@ -171,13 +265,8 @@ class ImmutableVirtualTabCache {
       this.totalBytesCount -= previous.byteSize
     }
 
-    const byteSize =
-      value.kind === 'diff'
-        ? value.diff.rawPatch.length
-        : value.kind === 'diff-contents'
-          ? (value.contents.oldContent?.length ?? 0) + (value.contents.newContent?.length ?? 0)
-          : value.snapshot.content.length
     this.entries.set(cacheKey, {
+      kind,
       value,
       byteSize,
       ...(options.stashHash ? { stashHash: options.stashHash } : {})
@@ -200,14 +289,6 @@ class ImmutableVirtualTabCache {
     this.totalBytesCount = 0
   }
 
-  private get(cacheKey: string): CachedVirtualTabValue | undefined {
-    const existing = this.entries.get(cacheKey)
-    if (!existing) return undefined
-    this.entries.delete(cacheKey)
-    this.entries.set(cacheKey, existing)
-    return existing.value
-  }
-
   private evictIfNeeded(protectedKey: string, openCacheKeys?: ReadonlySet<string>): void {
     while (this.entries.size > this.maxEntries || this.totalBytesCount > this.maxBytes) {
       let evicted = false
@@ -227,22 +308,42 @@ class ImmutableVirtualTabCache {
   }
 }
 
-function diffCacheKey(tabKey: string): string {
-  return `diff:${tabKey}`
+function makeCacheKey(kind: ResourceKind, tabKey: string): string {
+  return `${RESOURCE_DESCRIPTORS[kind].cacheKeyPrefix}${tabKey}`
 }
 
-function diffContentsCacheKey(tabKey: string): string {
-  return `diff-contents:${tabKey}`
+function createEmptyResourceStateMaps(): ResourceStateMaps {
+  return {
+    diff: {},
+    'diff-contents': {},
+    snapshot: {}
+  }
 }
 
-function snapshotCacheKey(tabKey: string): string {
-  return `snapshot:${tabKey}`
+function createEmptyOpenKeysByKind(): Record<ResourceKind, Set<string>> {
+  return {
+    diff: new Set(),
+    'diff-contents': new Set(),
+    snapshot: new Set()
+  }
+}
+
+function areResolvedDiffTabStatesEqual(
+  prev: ResolvedDiffTabState | undefined,
+  next: ResolvedDiffTabState
+): boolean {
+  return (
+    prev !== undefined &&
+    prev.patch === next.patch &&
+    prev.contents === next.contents &&
+    prev.documentPath === next.documentPath
+  )
 }
 
 /**
  * Shared runtime for virtual tabs (`Diff` and `Snapshot`) across main and auxiliary windows:
- * handles async hydration, unified bounded immutable LRU caching, working-tree invalidation,
- * stash pruning, and opening the target workspace file.
+ * handles async hydration through a single resource engine, bounded immutable LRU caching,
+ * working-tree invalidation, stash pruning, and opening the target workspace file.
  */
 export class VirtualTabRuntime {
   private readonly git: VirtualTabGitAdapter
@@ -251,9 +352,10 @@ export class VirtualTabRuntime {
   private readonly cache: ImmutableVirtualTabCache
 
   private readonly listeners = new Set<() => void>()
+  private statesByKind: ResourceStateMaps = createEmptyResourceStateMaps()
+  private openDiffEntries: OpenResourceEntry<GitDiffRequest>[] = []
   private snapshot: VirtualTabRuntimeSnapshot = {
-    diffsByKey: {},
-    diffContentsByKey: {},
+    diffTabsByKey: {},
     snapshotsByKey: {}
   }
 
@@ -265,9 +367,7 @@ export class VirtualTabRuntime {
 
   private readonly inFlightSeq = new Map<string, number>()
   private readonly pendingCacheKeys = new Set<string>()
-  private openDiffKeys = new Set<string>()
-  private openDiffContentsKeys = new Set<string>()
-  private openSnapshotKeys = new Set<string>()
+  private openKeysByKind: Record<ResourceKind, Set<string>> = createEmptyOpenKeysByKind()
   private openCacheKeys = new Set<string>()
 
   constructor(options: VirtualTabRuntimeOptions) {
@@ -309,42 +409,46 @@ export class VirtualTabRuntime {
     this.workspaceEpoch += 1
     this.inFlightSeq.clear()
     this.pendingCacheKeys.clear()
-    this.openDiffKeys.clear()
-    this.openDiffContentsKeys.clear()
-    this.openSnapshotKeys.clear()
+    this.openKeysByKind = createEmptyOpenKeysByKind()
     this.openCacheKeys.clear()
     this.cache.clear()
 
-    const nextDiffs = stripLoadingEntries(this.snapshot.diffsByKey)
-    const nextDiffContents = stripLoadingEntries(this.snapshot.diffContentsByKey)
-    const nextSnapshots = stripLoadingEntries(this.snapshot.snapshotsByKey)
-    if (
-      nextDiffs !== this.snapshot.diffsByKey ||
-      nextDiffContents !== this.snapshot.diffContentsByKey ||
-      nextSnapshots !== this.snapshot.snapshotsByKey
-    ) {
-      this.commitSnapshot({
-        diffsByKey: nextDiffs,
-        diffContentsByKey: nextDiffContents,
-        snapshotsByKey: nextSnapshots
-      })
+    let changed = false
+    const stripKind = <K extends ResourceKind>(kind: K): void => {
+      const stripped = stripLoadingEntries(this.statesByKind[kind])
+      if (stripped !== this.statesByKind[kind]) {
+        this.setStateMap(kind, stripped)
+        changed = true
+      }
     }
+    for (const kind of RESOURCE_KINDS) {
+      stripKind(kind)
+    }
+    if (changed) {
+      this.commitDerivedSnapshot()
+    }
+    this.openDiffEntries = []
   }
 
   setWorkspaceContext = (workspaceRootPath: string | null, repoRoot: string | null = null): void => {
     const rootChanged = this.workspaceRootPath !== workspaceRootPath
+    const repoRootChanged = this.repoRoot !== repoRoot
     this.workspaceRootPath = workspaceRootPath
     this.repoRoot = repoRoot
     if (!rootChanged) {
+      if (repoRootChanged && this.active) {
+        this.commitDerivedSnapshot()
+      }
       return
     }
     this.workspaceEpoch += 1
     this.inFlightSeq.clear()
     this.pendingCacheKeys.clear()
     this.cache.clear()
+    this.statesByKind = createEmptyResourceStateMaps()
+    this.openDiffEntries = []
     this.commitSnapshot({
-      diffsByKey: {},
-      diffContentsByKey: {},
+      diffTabsByKey: {},
       snapshotsByKey: {}
     })
     if (this.active) {
@@ -357,39 +461,36 @@ export class VirtualTabRuntime {
     targetDiffRequest?: GitDiffRequest
   ): void => {
     if (!this.active) return
-    const { diffEntries, diffContentsEntries, snapshotEntries } = this.collectOpenEntries(
-      this.tabs.getLayout()
-    )
+    const openEntries = this.collectOpenEntries(this.tabs.getLayout())
     const targetDiffKey = targetDiffRequest ? formatGitDiffTabKey(targetDiffRequest) : null
-    for (const entry of diffEntries) {
-      if (targetDiffKey && entry.tabKey !== targetDiffKey) {
-        continue
-      }
-      if ((entry.request.kind === 'staged' || entry.request.kind === 'unstaged') && entry.workspaceRootPath) {
-        if (
-          targetDiffKey &&
-          this.pendingCacheKeys.has(entry.cacheKey) &&
-          this.snapshot.diffsByKey[entry.tabKey]?.status === 'loading'
-        ) {
+
+    for (const kind of ['diff', 'diff-contents'] as const) {
+      for (const entry of openEntries[kind]) {
+        if (targetDiffKey && entry.tabKey !== targetDiffKey) {
           continue
         }
-        const effectiveRequest = resolveEffectiveDiffRequest(entry.request, status)
-        this.fetchDiff(entry, effectiveRequest)
+        if (
+          (entry.request.kind === 'staged' || entry.request.kind === 'unstaged') &&
+          entry.workspaceRootPath
+        ) {
+          if (
+            kind === 'diff' &&
+            targetDiffKey &&
+            this.pendingCacheKeys.has(entry.cacheKey) &&
+            this.statesByKind.diff[entry.tabKey]?.status === 'loading'
+          ) {
+            continue
+          }
+          const effectiveRequest = resolveEffectiveDiffRequest(entry.request, status)
+          this.fetchResource(kind, entry, effectiveRequest)
+        }
       }
     }
-    for (const entry of diffContentsEntries) {
-      if (targetDiffKey && entry.tabKey !== targetDiffKey) {
-        continue
-      }
-      if ((entry.request.kind === 'staged' || entry.request.kind === 'unstaged') && entry.workspaceRootPath) {
-        const effectiveRequest = resolveEffectiveDiffRequest(entry.request, status)
-        this.fetchDiffContents(entry, effectiveRequest)
-      }
-    }
+
     if (targetDiffKey) return
-    for (const entry of snapshotEntries) {
+    for (const entry of openEntries.snapshot) {
       if (entry.request.scope.kind === 'git-index' && entry.workspaceRootPath) {
-        this.fetchSnapshot(entry)
+        this.fetchResource('snapshot', entry, entry.request)
       }
     }
   }
@@ -404,17 +505,9 @@ export class VirtualTabRuntime {
     const activeTab = activePane.tabs.find((t) => t.id === activePane.activeTabId)
     const tabRoot =
       (activeTab?.kind === 'diff' ? activeTab.diff.workspaceRootPath : undefined) ??
-      this.collectOpenEntries(layout).diffEntries.find((entry) => Boolean(entry.workspaceRootPath))
+      this.collectOpenEntries(layout).diff.find((entry) => Boolean(entry.workspaceRootPath))
         ?.workspaceRootPath
-    const targetWorkspaceRoot = this.workspaceRootPath ?? tabRoot
-    if (!targetWorkspaceRoot) return undefined
-
-    const resolved = resolveRepoFileInWorkspace(
-      this.repoRoot ?? targetWorkspaceRoot,
-      targetWorkspaceRoot,
-      repoRelativePath
-    )
-    return resolved?.path
+    return this.resolveDocumentPathForRoot(repoRelativePath, tabRoot)
   }
 
   openDiffTargetFile = (repoRelativePath: string): void => {
@@ -431,7 +524,7 @@ export class VirtualTabRuntime {
 
   openSnapshotTargetFile = (repoRelativePath: string): void => {
     const layout = this.tabs.getLayout()
-    const { snapshotEntries } = this.collectOpenEntries(layout)
+    const snapshotEntries = this.collectOpenEntries(layout).snapshot
     const matchedEntryRoot =
       snapshotEntries.find((entry) => entry.request.path === repoRelativePath)?.workspaceRootPath ??
       snapshotEntries[0]?.workspaceRootPath
@@ -447,6 +540,20 @@ export class VirtualTabRuntime {
     void this.workspace.openWorkspaceFile(filePath, undefined, getGitFileBaseName(repoRelativePath))
   }
 
+  private resolveDocumentPathForRoot(
+    repoRelativePath: string,
+    workspaceRootPath: string | undefined
+  ): string | undefined {
+    const targetWorkspaceRoot = this.workspaceRootPath ?? workspaceRootPath
+    if (!targetWorkspaceRoot) return undefined
+    const resolved = resolveRepoFileInWorkspace(
+      this.repoRoot ?? targetWorkspaceRoot,
+      targetWorkspaceRoot,
+      repoRelativePath
+    )
+    return resolved?.path
+  }
+
   private commitSnapshot(next: VirtualTabRuntimeSnapshot): void {
     this.snapshot = next
     for (const listener of this.listeners) {
@@ -454,78 +561,116 @@ export class VirtualTabRuntime {
     }
   }
 
-  private collectOpenEntries(layout: PaneLayoutState): {
-    diffEntries: OpenVirtualTabEntry<GitDiffRequest>[]
-    diffContentsEntries: OpenVirtualTabEntry<GitDiffRequest>[]
-    snapshotEntries: OpenVirtualTabEntry<GitBlobSnapshotRequest>[]
-  } {
-    const seenDiffs = new Set<string>()
-    const seenDiffContents = new Set<string>()
-    const seenSnapshots = new Set<string>()
-    const diffEntries: OpenVirtualTabEntry<GitDiffRequest>[] = []
-    const diffContentsEntries: OpenVirtualTabEntry<GitDiffRequest>[] = []
-    const snapshotEntries: OpenVirtualTabEntry<GitBlobSnapshotRequest>[] = []
+  private buildNextDiffTabsMap(): Readonly<Record<string, ResolvedDiffTabState>> {
+    const prevMap = this.snapshot.diffTabsByKey
+    const nextMap: Record<string, ResolvedDiffTabState> = {}
+    let changed = false
+
+    for (const entry of this.openDiffEntries) {
+      const patch = this.statesByKind.diff[entry.tabKey]
+      if (!patch) {
+        continue
+      }
+      const contents = this.statesByKind['diff-contents'][entry.tabKey]
+      const documentPath = this.resolveDocumentPathForRoot(
+        entry.request.path,
+        entry.workspaceRootPath
+      )
+      const prevEntry = prevMap[entry.tabKey]
+      const nextEntry: ResolvedDiffTabState = {
+        patch,
+        ...(contents !== undefined ? { contents } : {}),
+        ...(documentPath !== undefined ? { documentPath } : {})
+      }
+      if (areResolvedDiffTabStatesEqual(prevEntry, nextEntry)) {
+        nextMap[entry.tabKey] = prevEntry
+      } else {
+        nextMap[entry.tabKey] = nextEntry
+        changed = true
+      }
+    }
+
+    if (!changed && Object.keys(prevMap).length !== Object.keys(nextMap).length) {
+      changed = true
+    }
+
+    return changed ? nextMap : prevMap
+  }
+
+  private commitDerivedSnapshot(): void {
+    const nextDiffTabs = this.buildNextDiffTabsMap()
+    const nextSnapshots = this.statesByKind.snapshot
+    if (
+      nextDiffTabs === this.snapshot.diffTabsByKey &&
+      nextSnapshots === this.snapshot.snapshotsByKey
+    ) {
+      return
+    }
+    this.commitSnapshot({
+      diffTabsByKey: nextDiffTabs,
+      snapshotsByKey: nextSnapshots
+    })
+  }
+
+  private collectOpenEntries(layout: PaneLayoutState): OpenResourceEntriesByKind {
+    const seen = createEmptyOpenKeysByKind()
+    const entries: OpenResourceEntriesByKind = {
+      diff: [],
+      'diff-contents': [],
+      snapshot: []
+    }
+
+    const pushUnique = <K extends ResourceKind>(
+      kind: K,
+      tabKey: string,
+      request: ResourceRequest<K>,
+      workspaceRootPath: string | undefined
+    ): void => {
+      if (seen[kind].has(tabKey)) return
+      seen[kind].add(tabKey)
+      entries[kind].push({
+        tabKey,
+        cacheKey: makeCacheKey(kind, tabKey),
+        request,
+        workspaceRootPath
+      })
+    }
 
     for (const pane of [layout.panes.primary, layout.panes.secondary]) {
       for (const tab of pane.tabs) {
         if (tab.kind === 'diff') {
           const tabKey = formatGitDiffTabKey(tab.diff.request)
           const workspaceRootPath = tab.diff.workspaceRootPath ?? this.workspaceRootPath ?? undefined
-          if (!seenDiffs.has(tabKey)) {
-            seenDiffs.add(tabKey)
-            diffEntries.push({
-              tabKey,
-              cacheKey: diffCacheKey(tabKey),
-              request: tab.diff.request,
-              workspaceRootPath
-            })
-          }
-          if (
-            tab.diff.viewMode === 'rendered' &&
-            isMarkdownFileName(tab.diff.request.path) &&
-            !seenDiffContents.has(tabKey)
-          ) {
-            seenDiffContents.add(tabKey)
-            diffContentsEntries.push({
-              tabKey,
-              cacheKey: diffContentsCacheKey(tabKey),
-              request: tab.diff.request,
-              workspaceRootPath
-            })
+          pushUnique('diff', tabKey, tab.diff.request, workspaceRootPath)
+          if (tab.diff.viewMode === 'rendered' && isMarkdownFileName(tab.diff.request.path)) {
+            pushUnique('diff-contents', tabKey, tab.diff.request, workspaceRootPath)
           }
         } else if (tab.kind === 'snapshot') {
           const tabKey = formatGitSnapshotTabKey(tab.snapshot.request)
-          if (seenSnapshots.has(tabKey)) continue
-          seenSnapshots.add(tabKey)
-          snapshotEntries.push({
-            tabKey,
-            cacheKey: snapshotCacheKey(tabKey),
-            request: tab.snapshot.request,
-            workspaceRootPath: tab.snapshot.workspaceRootPath ?? this.workspaceRootPath ?? undefined
-          })
+          const workspaceRootPath =
+            tab.snapshot.workspaceRootPath ?? this.workspaceRootPath ?? undefined
+          pushUnique('snapshot', tabKey, tab.snapshot.request, workspaceRootPath)
         }
       }
     }
 
-    return { diffEntries, diffContentsEntries, snapshotEntries }
+    return entries
   }
 
   private syncOpenTabs(): void {
-    const { diffEntries, diffContentsEntries, snapshotEntries } = this.collectOpenEntries(
-      this.tabs.getLayout()
-    )
-    const nextOpenDiffKeys = new Set(diffEntries.map((entry) => entry.tabKey))
-    const nextOpenDiffContentsKeys = new Set(diffContentsEntries.map((entry) => entry.tabKey))
-    const nextOpenSnapshotKeys = new Set(snapshotEntries.map((entry) => entry.tabKey))
-    const nextOpenCacheKeys = new Set<string>([
-      ...diffEntries.map((entry) => entry.cacheKey),
-      ...diffContentsEntries.map((entry) => entry.cacheKey),
-      ...snapshotEntries.map((entry) => entry.cacheKey)
-    ])
+    const openEntries = this.collectOpenEntries(this.tabs.getLayout())
+    this.openDiffEntries = openEntries.diff
 
-    this.openDiffKeys = nextOpenDiffKeys
-    this.openDiffContentsKeys = nextOpenDiffContentsKeys
-    this.openSnapshotKeys = nextOpenSnapshotKeys
+    const nextOpenKeysByKind = createEmptyOpenKeysByKind()
+    const nextOpenCacheKeys = new Set<string>()
+    for (const kind of RESOURCE_KINDS) {
+      for (const entry of openEntries[kind]) {
+        nextOpenKeysByKind[kind].add(entry.tabKey)
+        nextOpenCacheKeys.add(entry.cacheKey)
+      }
+    }
+
+    this.openKeysByKind = nextOpenKeysByKind
     this.openCacheKeys = nextOpenCacheKeys
 
     for (const key of this.pendingCacheKeys) {
@@ -534,141 +679,80 @@ export class VirtualTabRuntime {
       }
     }
 
-    const diffReconcile = reconcileEntries({
-      prevMap: this.snapshot.diffsByKey,
-      entries: diffEntries,
-      openKeys: nextOpenDiffKeys,
-      isImmutable: (entry) => isImmutableDiffKind(entry.request.kind),
-      getCached: (entry) => {
-        const diff = this.cache.getDiff(entry.cacheKey)
-        return diff ? ({ status: 'loaded', diff } as const) : undefined
-      },
-      touchCache: (entry) => this.cache.touch(entry.cacheKey),
-      canFetch: (entry) => Boolean(entry.workspaceRootPath) && !this.pendingCacheKeys.has(entry.cacheKey)
-    })
+    const toFetchCallbacks: Array<() => void> = []
 
-    const diffContentsReconcile = reconcileEntries({
-      prevMap: this.snapshot.diffContentsByKey,
-      entries: diffContentsEntries,
-      openKeys: nextOpenDiffContentsKeys,
-      isImmutable: (entry) => isImmutableDiffKind(entry.request.kind),
+    const reconcileAndQueue = <K extends ResourceKind>(kind: K): void => {
+      const reconciled = this.reconcileKind(kind, openEntries[kind], nextOpenKeysByKind[kind])
+      if (reconciled.changed) {
+        this.setStateMap(kind, reconciled.nextMap)
+      }
+      if (reconciled.toFetch.length > 0) {
+        toFetchCallbacks.push(() => {
+          for (const entry of reconciled.toFetch) {
+            this.fetchResource(kind, entry, entry.request)
+          }
+        })
+      }
+    }
+
+    for (const kind of RESOURCE_KINDS) {
+      reconcileAndQueue(kind)
+    }
+
+    this.commitDerivedSnapshot()
+
+    for (const runFetch of toFetchCallbacks) {
+      runFetch()
+    }
+  }
+
+  private setStateMap<K extends ResourceKind>(
+    kind: K,
+    nextMap: Readonly<Record<string, ResourceState<K>>>
+  ): void {
+    this.statesByKind = {
+      ...this.statesByKind,
+      [kind]: nextMap
+    }
+  }
+
+  private reconcileKind<K extends ResourceKind>(
+    kind: K,
+    entries: readonly OpenResourceEntry<ResourceRequest<K>>[],
+    openKeys: ReadonlySet<string>
+  ): {
+    nextMap: Readonly<Record<string, ResourceState<K>>>
+    changed: boolean
+    toFetch: OpenResourceEntry<ResourceRequest<K>>[]
+  } {
+    const descriptor = RESOURCE_DESCRIPTORS[kind]
+    return reconcileEntries({
+      prevMap: this.statesByKind[kind],
+      entries,
+      openKeys,
+      isImmutable: (entry) => descriptor.isImmutable(entry.request),
       getCached: (entry) => {
-        const contents = this.cache.getDiffContents(entry.cacheKey)
-        return contents ? ({ status: 'loaded', contents } as const) : undefined
+        const cached = this.cache.get(kind, entry.cacheKey)
+        return cached !== undefined ? descriptor.toLoadedState(cached) : undefined
       },
       touchCache: (entry) => this.cache.touch(entry.cacheKey),
       canFetch: (entry) =>
-        Boolean(this.git.diffContents) &&
+        descriptor.canFetch(this.git) &&
         Boolean(entry.workspaceRootPath) &&
         !this.pendingCacheKeys.has(entry.cacheKey)
     })
-
-    const snapReconcile = reconcileEntries({
-      prevMap: this.snapshot.snapshotsByKey,
-      entries: snapshotEntries,
-      openKeys: nextOpenSnapshotKeys,
-      isImmutable: (entry) => isImmutableSnapshotScope(entry.request.scope),
-      getCached: (entry) => {
-        const snapshot = this.cache.getSnapshot(entry.cacheKey)
-        return snapshot ? ({ status: 'loaded', snapshot } as const) : undefined
-      },
-      touchCache: (entry) => this.cache.touch(entry.cacheKey),
-      canFetch: (entry) => Boolean(entry.workspaceRootPath) && !this.pendingCacheKeys.has(entry.cacheKey)
-    })
-
-    if (diffReconcile.changed || diffContentsReconcile.changed || snapReconcile.changed) {
-      this.commitSnapshot({
-        diffsByKey: diffReconcile.nextMap,
-        diffContentsByKey: diffContentsReconcile.nextMap,
-        snapshotsByKey: snapReconcile.nextMap
-      })
-    }
-
-    for (const entry of diffReconcile.toFetch) {
-      this.fetchDiff(entry, entry.request)
-    }
-    for (const entry of diffContentsReconcile.toFetch) {
-      this.fetchDiffContents(entry, entry.request)
-    }
-    for (const entry of snapReconcile.toFetch) {
-      this.fetchSnapshot(entry)
-    }
   }
 
-  private fetchDiff(
-    entry: OpenVirtualTabEntry<GitDiffRequest>,
-    effectiveRequest: GitDiffRequest
+  private fetchResource<K extends ResourceKind>(
+    kind: K,
+    entry: OpenResourceEntry<ResourceRequest<K>>,
+    effectiveRequest: ResourceRequest<K>
   ): void {
-    this.fetchVirtualEntry({
-      entry,
-      isOpenKey: (tabKey) => this.openDiffKeys.has(tabKey),
-      fetchValue: (rootPath) => this.git.diff(rootPath, effectiveRequest),
-      isImmutable: isImmutableDiffKind(entry.request.kind),
-      stashHash: entry.request.kind === 'stash' ? entry.request.stashHash : undefined,
-      toCacheValue: (diff) => ({ kind: 'diff', diff }),
-      toLoadedState: (diff): GitDiffContentState => ({ status: 'loaded', diff }),
-      errorFallback: 'Diff를 불러오지 못했습니다.',
-      setState: (tabKey, state) => this.setDiffEntry(tabKey, state)
-    })
-  }
-
-  private fetchDiffContents(
-    entry: OpenVirtualTabEntry<GitDiffRequest>,
-    effectiveRequest: GitDiffRequest
-  ): void {
-    const diffContentsFn = this.git.diffContents
-    if (!diffContentsFn) return
-    this.fetchVirtualEntry({
-      entry,
-      isOpenKey: (tabKey) => this.openDiffContentsKeys.has(tabKey),
-      fetchValue: (rootPath) => diffContentsFn(rootPath, effectiveRequest),
-      isImmutable: isImmutableDiffKind(entry.request.kind),
-      stashHash: entry.request.kind === 'stash' ? entry.request.stashHash : undefined,
-      toCacheValue: (contents) => ({ kind: 'diff-contents', contents }),
-      toLoadedState: (contents): GitDiffContentsState => ({ status: 'loaded', contents }),
-      errorFallback: '렌더링 비교 본문을 불러오지 못했습니다.',
-      setState: (tabKey, state) => this.setDiffContentsEntry(tabKey, state)
-    })
-  }
-
-  private fetchSnapshot(entry: OpenVirtualTabEntry<GitBlobSnapshotRequest>): void {
-    this.fetchVirtualEntry({
-      entry,
-      isOpenKey: (tabKey) => this.openSnapshotKeys.has(tabKey),
-      fetchValue: (rootPath) => this.git.readBlobSnapshot(rootPath, entry.request),
-      isImmutable: isImmutableSnapshotScope(entry.request.scope),
-      stashHash: entry.request.stashHash,
-      toCacheValue: (snapshot) => ({ kind: 'snapshot', snapshot }),
-      toLoadedState: (snapshot): SnapshotContentState => ({ status: 'loaded', snapshot }),
-      errorFallback: '스냅샷을 불러오지 못했습니다.',
-      setState: (tabKey, state) => this.setSnapshotEntry(tabKey, state)
-    })
-  }
-
-  private fetchVirtualEntry<TRequest, TValue, TState>(params: {
-    entry: OpenVirtualTabEntry<TRequest>
-    isOpenKey: (tabKey: string) => boolean
-    fetchValue: (rootPath: string) => Promise<TValue>
-    isImmutable: boolean
-    stashHash?: string
-    toCacheValue: (value: TValue) => CachedVirtualTabValue
-    toLoadedState: (value: TValue) => TState
-    errorFallback: string
-    setState: (tabKey: string, state: TState) => void
-  }): void {
-    const {
-      entry,
-      isOpenKey,
-      fetchValue,
-      isImmutable,
-      stashHash,
-      toCacheValue,
-      toLoadedState,
-      errorFallback,
-      setState
-    } = params
+    const descriptor = RESOURCE_DESCRIPTORS[kind]
+    if (!descriptor.canFetch(this.git)) return
     const rootPath = entry.workspaceRootPath
     if (!rootPath) return
+
     const epoch = this.workspaceEpoch
     const nextSeq = (this.inFlightSeq.get(entry.cacheKey) ?? 0) + 1
     this.inFlightSeq.set(entry.cacheKey, nextSeq)
@@ -677,26 +761,30 @@ export class VirtualTabRuntime {
     const isCurrent = (): boolean =>
       this.active &&
       this.workspaceEpoch === epoch &&
-      isOpenKey(entry.tabKey) &&
+      this.openKeysByKind[kind].has(entry.tabKey) &&
       this.inFlightSeq.get(entry.cacheKey) === nextSeq
 
-    void fetchValue(rootPath)
+    const isImmutable = descriptor.isImmutable(entry.request)
+    const stashHash = descriptor.getStashHash(entry.request)
+
+    void descriptor
+      .fetch(this.git, rootPath, effectiveRequest)
       .then((value) => {
         if (!isCurrent()) return
         if (isImmutable) {
-          this.cache.set(entry.cacheKey, toCacheValue(value), {
+          this.cache.set(kind, entry.cacheKey, value, descriptor.getByteSize(value), {
             openCacheKeys: this.openCacheKeys,
             stashHash
           })
         }
-        setState(entry.tabKey, toLoadedState(value))
+        this.setResourceState(kind, entry.tabKey, descriptor.toLoadedState(value))
       })
       .catch((error: unknown) => {
         if (!isCurrent()) return
-        setState(entry.tabKey, {
+        this.setResourceState(kind, entry.tabKey, {
           status: 'error',
-          errorMessage: toErrorMessage(error, errorFallback)
-        } as unknown as TState)
+          errorMessage: toErrorMessage(error, descriptor.errorFallback)
+        } as ResourceState<K>)
       })
       .finally(() => {
         if (this.inFlightSeq.get(entry.cacheKey) === nextSeq) {
@@ -705,34 +793,17 @@ export class VirtualTabRuntime {
       })
   }
 
-  private setDiffEntry(tabKey: string, state: GitDiffContentState): void {
-    this.commitSnapshot({
-      ...this.snapshot,
-      diffsByKey: {
-        ...this.snapshot.diffsByKey,
-        [tabKey]: state
-      }
-    })
-  }
-
-  private setDiffContentsEntry(tabKey: string, state: GitDiffContentsState): void {
-    this.commitSnapshot({
-      ...this.snapshot,
-      diffContentsByKey: {
-        ...this.snapshot.diffContentsByKey,
-        [tabKey]: state
-      }
-    })
-  }
-
-  private setSnapshotEntry(tabKey: string, state: SnapshotContentState): void {
-    this.commitSnapshot({
-      ...this.snapshot,
-      snapshotsByKey: {
-        ...this.snapshot.snapshotsByKey,
-        [tabKey]: state
-      }
-    })
+  private setResourceState<K extends ResourceKind>(
+    kind: K,
+    tabKey: string,
+    state: ResourceState<K>
+  ): void {
+    const nextMap = {
+      ...this.statesByKind[kind],
+      [tabKey]: state
+    } as Readonly<Record<string, ResourceState<K>>>
+    this.setStateMap(kind, nextMap)
+    this.commitDerivedSnapshot()
   }
 }
 

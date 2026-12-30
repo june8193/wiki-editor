@@ -16,7 +16,8 @@ import type {
   SymbolQueryRequest
 } from '@shared/symbol'
 import { getWorkspacePathKey, joinWorkspacePath, type WorkspaceEntry } from '@shared/workspace'
-import type { DiffJumpRequest, GitDiffContentState } from '../components/GitDiffViewer'
+import type { DiffJumpRequest } from '../components/GitDiffViewer'
+import type { ResolvedDiffTabState } from './VirtualTabRuntime'
 import {
   formatReferenceMatchKey,
   IDLE_REFERENCES_STATE,
@@ -142,8 +143,8 @@ export interface SymbolPaletteScopeInfo {
 
 export interface PaneNavigationRuntimeContext {
   workspaceRootPath?: string | null
-  diffsByKey?: Record<string, GitDiffContentState>
-  snapshotsByKey?: Record<string, SnapshotContentState>
+  diffTabsByKey?: Readonly<Record<string, ResolvedDiffTabState>>
+  snapshotsByKey?: Readonly<Record<string, SnapshotContentState>>
   openSnapshotTab?: (
     request: GitBlobSnapshotRequest,
     options?: OpenSnapshotTabOptions
@@ -1524,7 +1525,7 @@ export class PaneNavigationCoordinator {
       normalizeRepoPath(tab.diff.request.path),
       ...(extraChanged ? Array.from(extraChanged, normalizeRepoPath) : [])
     ])
-    const diffState = this.runtimeContext.diffsByKey?.[formatGitDiffTabKey(tab.diff.request)]
+    const diffState = this.runtimeContext.diffTabsByKey?.[formatGitDiffTabKey(tab.diff.request)]?.patch
     const isInCurrentDiffHunk =
       diffState?.status === 'loaded' && !diffState.diff.isBinary
         ? buildHunkLineChecker(diffState.diff.rawPatch, tab.diff.request.path, side)

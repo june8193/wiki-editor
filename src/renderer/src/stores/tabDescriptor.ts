@@ -6,8 +6,8 @@ import {
   extractTabViewState,
   type TabTransferPayload
 } from '@shared/window'
-import type { GitDiffContentState } from '../components/GitDiffViewer'
 import type { SnapshotContentState } from '../components/SnapshotViewer'
+import type { ResolvedDiffTabState } from './VirtualTabRuntime'
 import { isSymbolSupportedFile } from '../editor/codeSymbolExtractor'
 import {
   isImageDocument,
@@ -40,7 +40,7 @@ export interface TabRightSidebarResolution {
 
 export interface TabDescriptorContext {
   buffers?: Readonly<Record<string, DocumentBuffer | undefined>>
-  diffsByKey?: Readonly<Record<string, GitDiffContentState | undefined>>
+  diffTabsByKey?: Readonly<Record<string, ResolvedDiffTabState | undefined>>
   snapshotsByKey?: Readonly<Record<string, SnapshotContentState | undefined>>
 }
 
@@ -190,7 +190,7 @@ const diffTabHandler: TabKindHandler<DiffTabItem> = {
   }),
   describe: (tab, context) => {
     const identityKey = formatGitDiffTabKey(tab.diff.request)
-    const diffState = context.diffsByKey?.[identityKey] ?? null
+    const diffState = context.diffTabsByKey?.[identityKey]?.patch ?? null
     const isPreview = tab.diff.isPreview === true
     const label = getGitDiffTabLabel(tab.diff.request)
     const sidebarDocument: SidebarDocumentContext = {

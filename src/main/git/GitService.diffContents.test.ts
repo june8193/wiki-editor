@@ -179,7 +179,7 @@ describe('GitService.diffContents integration', () => {
       expect(binResult.oldContent).toBeNull()
       expect(binResult.newContent).toBeNull()
 
-      // 5. >1MB truncation guard
+      // 5. >1MB truncation guard (working tree + committed cat-file multibyte boundary)
       const bigBody = 'A'.repeat(GIT_DIFF_MAX_BYTES + 128)
       await writeFile(join(repoDir, 'big.md'), bigBody, 'utf8')
       const bigResult = await service.diffContents(repoDir, {
@@ -190,6 +190,42 @@ describe('GitService.diffContents integration', () => {
       expect(bigResult.isBinary).toBe(false)
       expect(bigResult.isTruncated).toBe(true)
       expect(bigResult.newContent?.length).toBeLessThanOrEqual(GIT_DIFF_MAX_BYTES)
+
+      // 6. Committed cat-file blob: multibyte UTF-8 boundary truncation + null-byte binary guard
+      const bigUtf8 = 'x'.repeat(GIT_DIFF_MAX_BYTES - 1) + '가'.repeat(20)
+      await writeFile(join(repoDir, 'big-utf8.md'), bigUtf8, 'utf8')
+      await writeFile(join(repoDir, 'committed-bin.dat'), Buffer.from([0x41, 0x00, 0x42]))
+      await runGit(repoDir, ['add', 'big-utf8.md', 'committed-bin.dat'])
+      await runGit(repoDir, ['commit', '-m', 'add big utf8 and committed binary'])
+      const bigCommitHash = (await runGit(repoDir, ['rev-parse', 'HEAD'])).trim()
+
+      const bigUtf8Commit = await service.diffContents(repoDir, {
+        kind: 'commit',
+        commitHash: bigCommitHash,
+        shortHash: bigCommitHash.slice(0, 7),
+        path: 'big-utf8.md',
+        status: 'A'
+      })
+      expect(bigUtf8Commit.isBinary).toBe(false)
+      expect(bigUtf8Commit.isTruncated).toBe(true)
+      expect(Buffer.byteLength(bigUtf8Commit.newContent ?? '', 'utf8')).toBeLessThanOrEqual(
+        GIT_DIFF_MAX_BYTES
+      )
+      expect(bigUtf8Commit.newContent?.includes('\uFFFD')).toBe(false)
+
+      const committedBin = await service.diffContents(repoDir, {
+        kind: 'commit',
+        commitHash: bigCommitHash,
+        shortHash: bigCommitHash.slice(0, 7),
+        path: 'committed-bin.dat',
+        status: 'A'
+      })
+      expect(committedBin).toMatchObject({
+        oldContent: null,
+        newContent: null,
+        isBinary: true,
+        isTruncated: false
+      })
     }), 20000)
 
   it('loads old/new contents for stash (tracked & untracked ^3) and branch-compare (three-dot & two-dot)', () =>

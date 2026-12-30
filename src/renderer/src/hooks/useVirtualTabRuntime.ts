@@ -1,26 +1,22 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { WikiApi } from '@shared/ipc'
-import type { GitDiffContentState } from '../components/GitDiffViewer'
 import type { SnapshotContentState } from '../components/SnapshotViewer'
 import {
-  type GitDiffContentsState,
+  type ResolvedDiffTabState,
   VirtualTabRuntime,
   type VirtualTabWorkspaceAdapter
 } from '../stores/VirtualTabRuntime'
 import type { PaneLayoutState } from '../stores/PaneTabStore'
 
 export interface VirtualTabRuntimeViewModel {
-  diffsByKey: Readonly<Record<string, GitDiffContentState>>
-  diffContentsByKey: Readonly<Record<string, GitDiffContentsState>>
+  diffTabsByKey: Readonly<Record<string, ResolvedDiffTabState>>
   snapshotsByKey: Readonly<Record<string, SnapshotContentState>>
   openDiffTargetFile?: (repoRelativePath: string) => void
-  resolveDiffDocumentPath?: (repoRelativePath: string) => string | undefined
   openSnapshotTargetFile?: (repoRelativePath: string) => void
 }
 
 const DEFAULT_VIRTUAL_TAB_RUNTIME_VIEW: VirtualTabRuntimeViewModel = {
-  diffsByKey: {},
-  diffContentsByKey: {},
+  diffTabsByKey: {},
   snapshotsByKey: {}
 }
 
@@ -95,15 +91,13 @@ export function useVirtualTabRuntime({
 
   return useMemo(
     () => ({
-      diffsByKey: snapshot.diffsByKey,
-      diffContentsByKey: snapshot.diffContentsByKey,
+      diffTabsByKey: snapshot.diffTabsByKey,
       snapshotsByKey: snapshot.snapshotsByKey,
       openDiffTargetFile: runtime.openDiffTargetFile,
-      resolveDiffDocumentPath: runtime.resolveDiffDocumentPath,
       openSnapshotTargetFile: runtime.openSnapshotTargetFile,
       invalidateWorkingTree: runtime.invalidateWorkingTree,
       pruneStashes: runtime.pruneStashes
     }),
-    [runtime, snapshot.diffsByKey, snapshot.diffContentsByKey, snapshot.snapshotsByKey]
+    [runtime, snapshot.diffTabsByKey, snapshot.snapshotsByKey]
   )
 }

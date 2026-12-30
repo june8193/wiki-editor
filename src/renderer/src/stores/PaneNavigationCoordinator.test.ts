@@ -630,14 +630,16 @@ describe('PaneNavigationCoordinator', () => {
 
     coordinator.setRuntimeContext({
       workspaceRootPath: 'C:/wiki',
-      diffsByKey: {
+      diffTabsByKey: {
         'commit:abc1234::src/caller.ts': {
-          status: 'loaded',
-          diff: {
-            path: 'src/caller.ts',
-            isBinary: false,
-            rawPatch: '@@ -1,2 +1,3 @@\n import { greet } from "./defs"\n+greet()\n'
-          } as never
+          patch: {
+            status: 'loaded',
+            diff: {
+              path: 'src/caller.ts',
+              isBinary: false,
+              rawPatch: '@@ -1,2 +1,3 @@\n import { greet } from "./defs"\n+greet()\n'
+            } as never
+          }
         }
       },
       snapshotsByKey: {},
@@ -796,14 +798,16 @@ describe('PaneNavigationCoordinator', () => {
     }
     coordinator.setRuntimeContext({
       workspaceRootPath: 'C:/wiki',
-      diffsByKey: {
+      diffTabsByKey: {
         [formatGitDiffTabKey(commitDiffReq)]: {
-          status: 'loaded',
-          diff: {
-            path: 'src/a.ts',
-            isBinary: false,
-            rawPatch: '@@ -1,1 +1,2 @@\n const x = 1\n+const y = 2\n'
-          } as never
+          patch: {
+            status: 'loaded',
+            diff: {
+              path: 'src/a.ts',
+              isBinary: false,
+              rawPatch: '@@ -1,1 +1,2 @@\n const x = 1\n+const y = 2\n'
+            } as never
+          }
         }
       },
       openSnapshotTab: (request, options) => tabStore.openSnapshotTab(request, options),

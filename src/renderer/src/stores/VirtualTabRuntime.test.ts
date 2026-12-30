@@ -142,7 +142,10 @@ describe('VirtualTabRuntime', () => {
     harness.tabStore.openDiffTab(diffReq, { pinned: true })
     harness.tabStore.openSnapshotTab(snapReq, { pinned: true })
 
-    expect(harness.runtime.getSnapshot().diffsByKey[diffKey]).toEqual({ status: 'loading' })
+    expect(harness.runtime.getSnapshot().diffTabsByKey[diffKey]).toEqual({
+      patch: { status: 'loading' },
+      documentPath: '/repo/docs/a.md'
+    })
     expect(harness.runtime.getSnapshot().snapshotsByKey[snapKey]).toEqual({ status: 'loading' })
 
     const expectedDiff = makeDiff('docs/a.md', '@@ -1 +1 @@\n+hello\n')
@@ -152,9 +155,9 @@ describe('VirtualTabRuntime', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(harness.runtime.getSnapshot().diffsByKey[diffKey]).toEqual({
-      status: 'loaded',
-      diff: expectedDiff
+    expect(harness.runtime.getSnapshot().diffTabsByKey[diffKey]).toEqual({
+      patch: { status: 'loaded', diff: expectedDiff },
+      documentPath: '/repo/docs/a.md'
     })
     expect(harness.runtime.getSnapshot().snapshotsByKey[snapKey]).toEqual({
       status: 'error',
@@ -167,7 +170,7 @@ describe('VirtualTabRuntime', () => {
       harness.tabStore.closeTab('primary', tab.id)
     }
 
-    expect(harness.runtime.getSnapshot().diffsByKey[diffKey]).toBeUndefined()
+    expect(harness.runtime.getSnapshot().diffTabsByKey[diffKey]).toBeUndefined()
     expect(harness.runtime.getSnapshot().snapshotsByKey[snapKey]).toBeUndefined()
 
     // Re-opening snapshot tab after error retries fetch (errors are not cached)
@@ -245,7 +248,7 @@ describe('VirtualTabRuntime', () => {
     await Promise.resolve()
 
     // commitDiff (open) was protected; snapRef (closed LRU) was evicted when maxCacheEntries=2 was exceeded
-    expect(harness.runtime.getSnapshot().diffsByKey[commitDiffKey]?.status).toBe('loaded')
+    expect(harness.runtime.getSnapshot().diffTabsByKey[commitDiffKey]?.patch.status).toBe('loaded')
     harness.tabStore.openSnapshotTab(snapRefReq, { pinned: true })
     await Promise.resolve()
     await Promise.resolve()
@@ -268,7 +271,7 @@ describe('VirtualTabRuntime', () => {
       harness.tabStore.closeTab('primary', tab.id)
     }
     harness.runtime.setWorkspaceContext('/other-repo', '/other-repo')
-    expect(harness.runtime.getSnapshot().diffsByKey).toEqual({})
+    expect(harness.runtime.getSnapshot().diffTabsByKey).toEqual({})
     expect(harness.runtime.getSnapshot().snapshotsByKey).toEqual({})
 
     dispose()
@@ -291,7 +294,7 @@ describe('VirtualTabRuntime', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(harness.runtime.getSnapshot().diffsByKey[untrackedKey]?.status).toBe('loaded')
+    expect(harness.runtime.getSnapshot().diffTabsByKey[untrackedKey]?.patch.status).toBe('loaded')
     expect(harness.runtime.getSnapshot().snapshotsByKey[indexSnapKey]?.status).toBe('loaded')
 
     // Trigger working-tree invalidation with a deferred diff response, then supersede it
@@ -313,7 +316,7 @@ describe('VirtualTabRuntime', () => {
       untracked: []
     })
     // Silent refresh should NOT revert loaded state to 'loading'
-    expect(harness.runtime.getSnapshot().diffsByKey[untrackedKey]?.status).toBe('loaded')
+    expect(harness.runtime.getSnapshot().diffTabsByKey[untrackedKey]?.patch.status).toBe('loaded')
     // Previously untracked file not in untracked/unstaged is queried as status 'M'
     expect(harness.diffHandler).toHaveBeenLastCalledWith('/repo', {
       kind: 'unstaged',
@@ -326,7 +329,7 @@ describe('VirtualTabRuntime', () => {
     harness.runtime.invalidateWorkingTree(null)
     await Promise.resolve()
     await Promise.resolve()
-    expect(harness.runtime.getSnapshot().diffsByKey[untrackedKey]).toEqual({
+    expect(harness.runtime.getSnapshot().diffTabsByKey[untrackedKey]?.patch).toEqual({
       status: 'loaded',
       diff: freshDiff
     })
@@ -334,7 +337,7 @@ describe('VirtualTabRuntime', () => {
     // Stale response resolving later must not overwrite freshDiff
     staleDiff.resolve(makeDiff('notes.md', '@@ -1 +1 @@\n+stale\n'))
     await Promise.resolve()
-    expect(harness.runtime.getSnapshot().diffsByKey[untrackedKey]).toEqual({
+    expect(harness.runtime.getSnapshot().diffTabsByKey[untrackedKey]?.patch).toEqual({
       status: 'loaded',
       diff: freshDiff
     })
@@ -358,17 +361,18 @@ describe('VirtualTabRuntime', () => {
 
     // 1. Opening markdown diff in default side-by-side mode does NOT fetch diffContents
     const unstagedReq: GitDiffRequest = { kind: 'unstaged', path: 'docs/guide.md', status: 'M' }
+    const unstagedKey = formatGitDiffTabKey(unstagedReq)
     const tab = harness.tabStore.openDiffTab(unstagedReq, { pinned: true })
     await flushMicrotasks()
     expect(harness.diffCalls).toHaveLength(1)
     expect(harness.diffContentsCalls).toHaveLength(0)
+    expect(harness.runtime.getSnapshot().diffTabsByKey[unstagedKey]?.contents).toBeUndefined()
 
-    // 2. Switching to 'rendered' fetches diffContents on-demand
+    // 2. Switching to 'rendered' fetches diffContents on-demand and attaches it to the resolved diff tab
     harness.tabStore.updateDiffTabViewMode('primary', tab.id, 'rendered')
     await flushMicrotasks()
     expect(harness.diffContentsCalls).toHaveLength(1)
-    const unstagedKey = formatGitDiffTabKey(unstagedReq)
-    expect(harness.runtime.getSnapshot().diffContentsByKey[unstagedKey]).toEqual({
+    expect(harness.runtime.getSnapshot().diffTabsByKey[unstagedKey]?.contents).toEqual({
       status: 'loaded',
       contents: {
         oldContent: 'old:docs/guide.md',
@@ -379,11 +383,24 @@ describe('VirtualTabRuntime', () => {
         isTruncated: false
       }
     })
+    expect(harness.runtime.getSnapshot().diffTabsByKey[unstagedKey]?.documentPath).toBe(
+      '/repo/docs/guide.md'
+    )
+
+    // 2b. Switching back to 'side-by-side' clears optional contents from resolved diff tab
+    harness.tabStore.updateDiffTabViewMode('primary', tab.id, 'side-by-side')
+    await flushMicrotasks()
+    expect(harness.runtime.getSnapshot().diffTabsByKey[unstagedKey]?.contents).toBeUndefined()
+
+    // Switch back to 'rendered' for working-tree invalidation check
+    harness.tabStore.updateDiffTabViewMode('primary', tab.id, 'rendered')
+    await flushMicrotasks()
+    expect(harness.diffContentsCalls).toHaveLength(2)
 
     // 3. Mutable unstaged diffContents re-fetches on invalidateWorkingTree
     harness.runtime.invalidateWorkingTree()
     await flushMicrotasks()
-    expect(harness.diffContentsCalls).toHaveLength(2)
+    expect(harness.diffContentsCalls).toHaveLength(3)
 
     // 4. Immutable stash diffContents is cached across close/reopen and pruned when stashHash is removed
     const stashReq: GitDiffRequest = {
@@ -395,19 +412,62 @@ describe('VirtualTabRuntime', () => {
     }
     const stashTab = harness.tabStore.openDiffTab(stashReq, { pinned: true, viewMode: 'rendered' })
     await flushMicrotasks()
-    expect(harness.diffContentsCalls).toHaveLength(3)
+    expect(harness.diffContentsCalls).toHaveLength(4)
 
     harness.tabStore.closeTab('primary', stashTab.id)
     harness.tabStore.openDiffTab(stashReq, { pinned: true, viewMode: 'rendered' })
     await flushMicrotasks()
-    expect(harness.diffContentsCalls).toHaveLength(3)
+    expect(harness.diffContentsCalls).toHaveLength(4)
 
     harness.tabStore.reconcileStashDiffTabs([])
     harness.runtime.pruneStashes(new Set())
     harness.tabStore.openDiffTab(stashReq, { pinned: true, viewMode: 'rendered' })
     await flushMicrotasks()
-    expect(harness.diffContentsCalls).toHaveLength(4)
+    expect(harness.diffContentsCalls).toHaveLength(5)
+
+    // 5. Resolved documentPath is undefined for files outside the workspace subfolder
+    harness.runtime.setWorkspaceContext('/repo/wiki', '/repo')
+    const outsideDiffReq: GitDiffRequest = { kind: 'unstaged', path: 'outside/secret.md', status: 'M' }
+    harness.tabStore.openDiffTab(outsideDiffReq, { pinned: true })
+    await flushMicrotasks()
+    expect(
+      harness.runtime.getSnapshot().diffTabsByKey[formatGitDiffTabKey(outsideDiffReq)]?.documentPath
+    ).toBeUndefined()
 
     dispose()
+  })
+
+  it('strips only loading entries on dispose while preserving loaded and error diffTabsByKey entries', async () => {
+    const harness = createInMemoryVirtualTabHarness('/repo')
+    const dispose = harness.runtime.start()
+
+    const loadedReq: GitDiffRequest = { kind: 'unstaged', path: 'docs/loaded.md', status: 'M' }
+    const loadingReq: GitDiffRequest = { kind: 'unstaged', path: 'docs/loading.md', status: 'M' }
+    const loadedKey = formatGitDiffTabKey(loadedReq)
+    const loadingKey = formatGitDiffTabKey(loadingReq)
+
+    const loadedDiff = makeDiff('docs/loaded.md', '@@ -1 +1 @@\n+kept\n')
+    const pendingDiff = createDeferred<GitFileDiff>()
+    const pendingContents = createDeferred<GitDiffDocumentContents>()
+
+    harness.diffHandler.mockResolvedValueOnce(loadedDiff)
+    harness.diffContentsHandler.mockImplementationOnce(() => pendingContents.promise)
+    harness.tabStore.openDiffTab(loadedReq, { pinned: true, viewMode: 'rendered' })
+    await flushMicrotasks()
+
+    harness.diffHandler.mockImplementationOnce(() => pendingDiff.promise)
+    harness.tabStore.openDiffTab(loadingReq, { pinned: true })
+
+    expect(harness.runtime.getSnapshot().diffTabsByKey[loadedKey]?.patch.status).toBe('loaded')
+    expect(harness.runtime.getSnapshot().diffTabsByKey[loadedKey]?.contents?.status).toBe('loading')
+    expect(harness.runtime.getSnapshot().diffTabsByKey[loadingKey]?.patch.status).toBe('loading')
+
+    dispose()
+
+    expect(harness.runtime.getSnapshot().diffTabsByKey[loadedKey]).toEqual({
+      patch: { status: 'loaded', diff: loadedDiff },
+      documentPath: '/repo/docs/loaded.md'
+    })
+    expect(harness.runtime.getSnapshot().diffTabsByKey[loadingKey]).toBeUndefined()
   })
 })

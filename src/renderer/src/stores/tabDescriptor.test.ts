@@ -153,16 +153,18 @@ describe('tabDescriptor', () => {
   it('describes diff tabs with badge, preview/pin, right sidebar symbol context, and transfer payload', () => {
     const diffTab = makeDiffTab()
     const desc = describeTab(diffTab, {
-      diffsByKey: {
+      diffTabsByKey: {
         [getTabIdentityKey(diffTab)]: {
-          status: 'loaded',
-          diff: {
-            path: 'src/utils/parser.ts',
-            status: 'M',
-            isBinary: false,
-            isTruncated: false,
-            existsInWorkspace: true,
-            rawPatch: '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n'
+          patch: {
+            status: 'loaded',
+            diff: {
+              path: 'src/utils/parser.ts',
+              status: 'M',
+              isBinary: false,
+              isTruncated: false,
+              existsInWorkspace: true,
+              rawPatch: '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n'
+            }
           }
         }
       }

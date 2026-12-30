@@ -17,11 +17,10 @@ import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
 import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import { DocumentEditor } from './DocumentEditor'
 import {
-  type GitDiffContentState,
   type GitDiffNavigationProps,
   GitDiffViewer
 } from './GitDiffViewer'
-import type { GitDiffContentsState } from '../stores/VirtualTabRuntime'
+import type { ResolvedDiffTabState } from '../stores/VirtualTabRuntime'
 import { type SnapshotContentState, SnapshotViewer } from './SnapshotViewer'
 import {
   allowWikiTabDragOver,
@@ -51,8 +50,9 @@ interface PaneViewProps {
   actions: PaneInteractionActions
 }
 
-const LOADING_DIFF_STATE: GitDiffContentState = { status: 'loading' }
-const LOADING_DIFF_CONTENTS_STATE: GitDiffContentsState = { status: 'loading' }
+const LOADING_DIFF_TAB_STATE: ResolvedDiffTabState = {
+  patch: { status: 'loading' }
+}
 const LOADING_SNAPSHOT_STATE: SnapshotContentState = { status: 'loading' }
 
 export function PaneView({
@@ -79,18 +79,10 @@ export function PaneView({
   const activeTabKey = activeTab ? getTabIdentityKey(activeTab) : null
   const activeBuffer =
     activeTab?.kind === 'document' ? (buffers[activeTab.bufferKey] ?? null) : null
-  const activeDiffState =
+  const activeDiffTabState =
     activeTab?.kind === 'diff' && activeTabKey
-      ? (virtualTabs.diffsByKey[activeTabKey] ?? LOADING_DIFF_STATE)
+      ? (virtualTabs.diffTabsByKey[activeTabKey] ?? LOADING_DIFF_TAB_STATE)
       : null
-  const activeDiffContentsState =
-    activeTab?.kind === 'diff' && activeTabKey
-      ? (virtualTabs.diffContentsByKey[activeTabKey] ?? LOADING_DIFF_CONTENTS_STATE)
-      : undefined
-  const activeDiffDocumentPath =
-    activeTab?.kind === 'diff'
-      ? virtualTabs.resolveDiffDocumentPath?.(activeTab.diff.request.path)
-      : undefined
   const activeSnapshotState =
     activeTab?.kind === 'snapshot' && activeTabKey
       ? (virtualTabs.snapshotsByKey[activeTabKey] ?? LOADING_SNAPSHOT_STATE)
@@ -171,14 +163,14 @@ export function PaneView({
         />
       )}
 
-      {activeTab?.kind === 'diff' && activeDiffState ? (
+      {activeTab?.kind === 'diff' && activeDiffTabState ? (
         <GitDiffViewer
           request={activeTab.diff.request}
           viewMode={activeTab.diff.viewMode}
-          state={activeDiffState}
-          contentsState={activeDiffContentsState}
+          state={activeDiffTabState.patch}
+          contentsState={activeDiffTabState.contents}
           theme={theme}
-          documentPath={activeDiffDocumentPath}
+          documentPath={activeDiffTabState.documentPath}
           splitRatio={diffSplitRatio}
           onChangeSplitRatio={onChangeDiffSplitRatio}
           isActive={isActivePane}

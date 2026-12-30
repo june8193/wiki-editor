@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { open, realpath, stat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
+import type { TextEncoding } from '@shared/encoding'
 import {
   GIT_DIFF_MAX_BYTES,
   GIT_EMPTY_TREE_HASH,
@@ -25,6 +26,59 @@ export interface GitBufferResult {
   buffer: Buffer
   truncated: boolean
   hasNullByte: boolean
+}
+
+export interface DecodedGitBlobResult {
+  content: string
+  encoding: TextEncoding
+  isBinary: boolean
+  isTruncated: boolean
+}
+
+/**
+ * Applies null-byte binary detection, byte-capped char-boundary truncation,
+ * and strict UTF-8 / EUC-KR auto-decoding to a raw Git blob or file buffer.
+ */
+export function decodeCappedGitBlob(
+  result: GitBufferResult,
+  maxBytes: number = GIT_DIFF_MAX_BYTES
+): DecodedGitBlobResult {
+  if (result.hasNullByte || result.buffer.includes(0)) {
+    return {
+      content: '',
+      encoding: 'utf-8',
+      isBinary: true,
+      isTruncated: false
+    }
+  }
+  const isTruncated = result.truncated || result.buffer.byteLength > maxBytes
+  const bounded = truncateBufferAtCharBoundary(result.buffer, maxBytes, 'auto')
+  const { content, encoding } = decodeTextAuto(bounded)
+  return {
+    content,
+    encoding,
+    isBinary: false,
+    isTruncated
+  }
+}
+
+/**
+ * Reads a Git object blob via `git cat-file -p` with a hard byte cap and decodes it
+ * through the shared binary-guard, truncation, and encoding auto-detection pipeline.
+ */
+export async function readCatFileBlobDecoded(
+  repoRoot: string,
+  objectSpec: string,
+  execOptions: GitDiffExecOptions,
+  maxBytes: number = GIT_DIFF_MAX_BYTES
+): Promise<DecodedGitBlobResult> {
+  const result = await execGitStdoutCapped({
+    cwd: repoRoot,
+    args: ['cat-file', '-p', objectSpec],
+    execOptions,
+    maxBytes
+  })
+  return decodeCappedGitBlob(result, maxBytes)
 }
 
 export interface GitDiffExecOptions {
@@ -327,7 +381,8 @@ function buildUntrackedBlobDiffResult(
   result: GitBufferResult,
   existsInWorkspace: boolean
 ): GitFileDiff {
-  if (result.hasNullByte || result.buffer.includes(0)) {
+  const decoded = decodeCappedGitBlob(result)
+  if (decoded.isBinary) {
     return {
       path: safePath,
       status: '?',
@@ -338,11 +393,7 @@ function buildUntrackedBlobDiffResult(
     }
   }
 
-  const textTruncated = result.buffer.byteLength > GIT_DIFF_MAX_BYTES
-  const boundedInput = truncateBufferAtCharBoundary(result.buffer, GIT_DIFF_MAX_BYTES, 'auto')
-  const { content: text } = decodeTextAuto(boundedInput)
-
-  const fullPatch = buildUntrackedUnifiedPatch(safePath, text)
+  const fullPatch = buildUntrackedUnifiedPatch(safePath, decoded.content)
   const patchBuffer = Buffer.from(fullPatch, 'utf8')
   const patchExceeded = patchBuffer.byteLength > GIT_DIFF_MAX_BYTES
   const boundedPatch = truncateBufferAtCharBoundary(
@@ -355,7 +406,7 @@ function buildUntrackedBlobDiffResult(
     path: safePath,
     status: '?',
     isBinary: false,
-    isTruncated: result.truncated || textTruncated || patchExceeded,
+    isTruncated: decoded.isTruncated || patchExceeded,
     existsInWorkspace,
     rawPatch: boundedPatch
   }
@@ -627,39 +678,6 @@ export async function computeGitDiff({
   }
 }
 
-function decodeCappedBufferResult(result: GitBufferResult | null): {
-  content: string | null
-  isBinary: boolean
-  isTruncated: boolean
-} {
-  if (!result) {
-    return { content: null, isBinary: false, isTruncated: false }
-  }
-  if (result.hasNullByte || result.buffer.includes(0)) {
-    return { content: null, isBinary: true, isTruncated: false }
-  }
-  const isTruncated = result.truncated || result.buffer.byteLength > GIT_DIFF_MAX_BYTES
-  const bounded = truncateBufferAtCharBoundary(result.buffer, GIT_DIFF_MAX_BYTES, 'auto')
-  return {
-    content: decodeTextAuto(bounded).content,
-    isBinary: false,
-    isTruncated
-  }
-}
-
-async function readCatFileBlobCapped(
-  repoRoot: string,
-  objectSpec: string,
-  execOptions: GitDiffExecOptions
-): Promise<GitBufferResult> {
-  return execGitStdoutCapped({
-    cwd: repoRoot,
-    args: ['cat-file', '-p', objectSpec],
-    execOptions,
-    maxBytes: GIT_DIFF_MAX_BYTES
-  })
-}
-
 export async function computeGitDiffContents({
   repoRoot,
   workspaceRealRoot,
@@ -673,8 +691,8 @@ export async function computeGitDiffContents({
   const oldPath = safeOrigPath ?? safePath
   let oldLabel: string
   let newLabel: string
-  let oldPromise: Promise<GitBufferResult | null>
-  let newPromise: Promise<GitBufferResult | null>
+  let oldPromise: Promise<DecodedGitBlobResult | null>
+  let newPromise: Promise<DecodedGitBlobResult | null>
 
   switch (target.kind) {
     case 'staged': {
@@ -683,11 +701,11 @@ export async function computeGitDiffContents({
       oldPromise =
         !hasHeadCommit || status === 'A'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `HEAD:${oldPath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `HEAD:${oldPath}`, execOptions)
       newPromise =
         status === 'D'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `:${safePath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `:${safePath}`, execOptions)
       break
     }
     case 'unstaged': {
@@ -696,12 +714,15 @@ export async function computeGitDiffContents({
       oldPromise =
         target.isUntracked || status === 'A'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `:${oldPath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `:${oldPath}`, execOptions)
       newPromise =
         status === 'D'
           ? Promise.resolve(null)
-          : inspectTargetFileState(repoRoot, workspaceRealRoot, safePath).then(({ existsOnDisk }) =>
-              existsOnDisk ? readWorkingTreeFileCapped(repoRoot, safePath) : null
+          : inspectTargetFileState(repoRoot, workspaceRealRoot, safePath).then(
+              async ({ existsOnDisk }) =>
+                existsOnDisk
+                  ? decodeCappedGitBlob(await readWorkingTreeFileCapped(repoRoot, safePath))
+                  : null
             )
       break
     }
@@ -712,11 +733,11 @@ export async function computeGitDiffContents({
       oldPromise =
         status === 'A'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `${target.commitHash}^:${oldPath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `${target.commitHash}^:${oldPath}`, execOptions)
       newPromise =
         status === 'D'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `${target.commitHash}:${safePath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `${target.commitHash}:${safePath}`, execOptions)
       break
     }
     case 'stash': {
@@ -725,11 +746,11 @@ export async function computeGitDiffContents({
       oldPromise =
         target.isUntracked || status === 'A'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `${target.stashHash}^1:${oldPath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `${target.stashHash}^1:${oldPath}`, execOptions)
       newPromise =
         status === 'D'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(
+          : readCatFileBlobDecoded(
               repoRoot,
               target.isUntracked
                 ? `${target.stashHash}^3:${safePath}`
@@ -746,20 +767,18 @@ export async function computeGitDiffContents({
       oldPromise =
         status === 'A'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `${baseTreeRef}:${oldPath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `${baseTreeRef}:${oldPath}`, execOptions)
       newPromise =
         status === 'D'
           ? Promise.resolve(null)
-          : readCatFileBlobCapped(repoRoot, `${target.compareRef}:${safePath}`, execOptions)
+          : readCatFileBlobDecoded(repoRoot, `${target.compareRef}:${safePath}`, execOptions)
       break
     }
   }
 
-  const [oldResult, newResult] = await Promise.all([oldPromise, newPromise])
-  const decodedOld = decodeCappedBufferResult(oldResult)
-  const decodedNew = decodeCappedBufferResult(newResult)
+  const [decodedOld, decodedNew] = await Promise.all([oldPromise, newPromise])
 
-  if (decodedOld.isBinary || decodedNew.isBinary) {
+  if (decodedOld?.isBinary || decodedNew?.isBinary) {
     return {
       oldContent: null,
       newContent: null,
@@ -771,11 +790,11 @@ export async function computeGitDiffContents({
   }
 
   return {
-    oldContent: decodedOld.content,
-    newContent: decodedNew.content,
+    oldContent: decodedOld?.content ?? null,
+    newContent: decodedNew?.content ?? null,
     oldLabel,
     newLabel,
     isBinary: false,
-    isTruncated: decodedOld.isTruncated || decodedNew.isTruncated
+    isTruncated: Boolean(decodedOld?.isTruncated || decodedNew?.isTruncated)
   }
 }
