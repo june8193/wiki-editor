@@ -27,9 +27,10 @@ export function AuxiliaryAppShell() {
 function AuxiliaryAppShellContent() {
   const wikiApi = useWikiApi()
   const frame = useWindowFrame()
-  const { config, toggleShowHeadingNumbers } = useConfigController({
+  const { store: configStore, snapshot: configSnapshot } = useConfigController({
     onError: frame.reportErrorBanner
   })
+  const { config } = configSnapshot
   const loadInitContext = useMemo(
     () => createWindowInitContextLoader(wikiApi.window),
     [wikiApi.window]
@@ -100,7 +101,10 @@ function AuxiliaryAppShellContent() {
           saveDirtyBuffers: editor.ensureCloseBuffersSaved
         }}
         showHeadingNumbers={config.showHeadingNumbers}
-        onToggleHeadingNumbers={toggleShowHeadingNumbers}
+        onToggleHeadingNumbers={() => {
+          const current = configStore.getSnapshot().config.showHeadingNumbers
+          void configStore.update({ showHeadingNumbers: !current })
+        }}
         openWorkspaceFile={editor.openWorkspaceFile}
         navigation={editor.navigation}
         paneWorkspaceProps={{

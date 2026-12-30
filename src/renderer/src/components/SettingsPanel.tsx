@@ -1,6 +1,6 @@
 import { useId } from 'react'
-import { ThemeMode } from '@shared/config'
 import type { TerminalShellProfile } from '@shared/terminal'
+import type { ConfigPatch, ConfigStoreSnapshot } from '../stores/ConfigStore'
 import { ModalDialog } from './ModalDialog'
 
 const GIT_AUTO_FETCH_INTERVAL_OPTIONS = [
@@ -12,44 +12,31 @@ const GIT_AUTO_FETCH_INTERVAL_OPTIONS = [
 ] as const
 
 interface SettingsPanelProps {
-  theme: ThemeMode
-  autoSave: boolean
-  gitAutoFetch: boolean
-  gitAutoFetchIntervalMs: number
-  autoCheckUpdates: boolean
-  defaultTerminalProfile: string | null
+  configSnapshot: ConfigStoreSnapshot
   terminalProfiles: readonly TerminalShellProfile[]
-  configPath: string
   isDismissDisabled?: boolean
-  onToggleTheme: () => void
-  onToggleAutoSave: () => void
-  onToggleGitAutoFetch: () => void
-  onChangeGitAutoFetchIntervalMs: (intervalMs: number) => void
-  onToggleAutoCheckUpdates: () => void
-  onChangeDefaultTerminalProfile: (profileId: string | null) => void
+  onUpdateConfig: (patch: ConfigPatch) => void | Promise<boolean>
   onOpenConfigEditor: () => void
   onClose: () => void
 }
 
 export function SettingsPanel({
-  theme,
-  autoSave,
-  gitAutoFetch,
-  gitAutoFetchIntervalMs,
-  autoCheckUpdates,
-  defaultTerminalProfile,
+  configSnapshot,
   terminalProfiles,
-  configPath,
   isDismissDisabled = false,
-  onToggleTheme,
-  onToggleAutoSave,
-  onToggleGitAutoFetch,
-  onChangeGitAutoFetchIntervalMs,
-  onToggleAutoCheckUpdates,
-  onChangeDefaultTerminalProfile,
+  onUpdateConfig,
   onOpenConfigEditor,
   onClose
 }: SettingsPanelProps) {
+  const { config, configPath } = configSnapshot
+  const {
+    theme,
+    autoSave,
+    gitAutoFetch,
+    gitAutoFetchIntervalMs,
+    autoCheckUpdates,
+    defaultTerminalProfile
+  } = config
   const gitAutoFetchIntervalId = useId()
   const nextThemeLabel = theme === 'light' ? '다크 모드로 전환' : '라이트 모드로 전환'
   const selectedProfileValue =
@@ -79,7 +66,11 @@ export function SettingsPanel({
         <section className="settings-section">
           <h3 className="settings-section-title">화면 테마</h3>
           <p className="settings-description">현재 테마: {theme === 'light' ? '라이트' : '다크'}</p>
-          <button type="button" className="btn" onClick={onToggleTheme}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => onUpdateConfig({ theme: theme === 'light' ? 'dark' : 'light' })}
+          >
             {nextThemeLabel}
           </button>
         </section>
@@ -87,7 +78,11 @@ export function SettingsPanel({
         <section className="settings-section">
           <h3 className="settings-section-title">문서 저장</h3>
           <label className="settings-toggle-row">
-            <input type="checkbox" checked={autoSave} onChange={onToggleAutoSave} />
+            <input
+              type="checkbox"
+              checked={autoSave}
+              onChange={(event) => onUpdateConfig({ autoSave: event.target.checked })}
+            />
             <span>자동 저장 (Auto-save)</span>
           </label>
         </section>
@@ -95,7 +90,11 @@ export function SettingsPanel({
         <section className="settings-section">
           <h3 className="settings-section-title">Git</h3>
           <label className="settings-toggle-row">
-            <input type="checkbox" checked={gitAutoFetch} onChange={onToggleGitAutoFetch} />
+            <input
+              type="checkbox"
+              checked={gitAutoFetch}
+              onChange={(event) => onUpdateConfig({ gitAutoFetch: event.target.checked })}
+            />
             <span>주기적 Git Fetch</span>
           </label>
           <label htmlFor={gitAutoFetchIntervalId} className="settings-field-label">
@@ -109,7 +108,7 @@ export function SettingsPanel({
             onChange={(event) => {
               const parsed = Number(event.target.value)
               if (Number.isFinite(parsed)) {
-                onChangeGitAutoFetchIntervalMs(parsed)
+                onUpdateConfig({ gitAutoFetchIntervalMs: parsed })
               }
             }}
           >
@@ -132,7 +131,7 @@ export function SettingsPanel({
             <input
               type="checkbox"
               checked={autoCheckUpdates}
-              onChange={onToggleAutoCheckUpdates}
+              onChange={(event) => onUpdateConfig({ autoCheckUpdates: event.target.checked })}
             />
             <span>앱 시작 시 자동 업데이트 확인</span>
           </label>
@@ -147,7 +146,9 @@ export function SettingsPanel({
             id="settings-default-terminal-profile"
             className="settings-select"
             value={selectedProfileValue}
-            onChange={(event) => onChangeDefaultTerminalProfile(event.target.value || null)}
+            onChange={(event) =>
+              onUpdateConfig({ defaultTerminalProfile: event.target.value || null })
+            }
           >
             <option value="">자동 감지 (기본)</option>
             {terminalProfiles.map((profile) => (

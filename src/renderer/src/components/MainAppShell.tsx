@@ -197,28 +197,16 @@ function MainAppShellContent() {
   const hasActiveModalDialog = isDialogOpen || git.panelState.stashDialogScope !== null
   const isAnyDialogOpen = session.isAnyDialogOpen
 
-  const {
-    config,
-    configPath,
-    toggleTheme,
-    toggleAutoSave,
-    toggleShowHeadingNumbers,
-    toggleGitAutoFetch,
-    setGitAutoFetchIntervalMs,
-    toggleAutoCheckUpdates,
-    setDefaultTerminalProfile,
-    toggleFavoriteWorkspace,
-    removeFavoriteWorkspace,
-    removeRecentWorkspace
-  } = useConfigController({
+  const { store: configStore, snapshot: configSnapshot } = useConfigController({
     onError: reportErrorBanner,
     onExternalConfigCommitted: session.refreshCleanConfig,
     onInitialConfigLoaded: session.handleInitialConfigLoaded
   })
+  const { config } = configSnapshot
 
   useEffect(() => {
-    session.setRemoveRecentWorkspace(removeRecentWorkspace)
-  }, [removeRecentWorkspace, session])
+    session.setRemoveRecentWorkspace(configStore.removeRecentWorkspace)
+  }, [configStore, session])
 
   useEffect(() => {
     session.setFrameDialogOpen(isDialogOpen)
@@ -444,7 +432,10 @@ function MainAppShellContent() {
 
   menuHandlersRef.current = {
     'open-folder': workspaceLifecycle.selectFolder,
-    'toggle-theme': toggleTheme,
+    'toggle-theme': () => {
+      const nextTheme = configStore.getSnapshot().config.theme === 'light' ? 'dark' : 'light'
+      void configStore.update({ theme: nextTheme })
+    },
     'toggle-settings': () => {
       closeSchemaModal()
       setIsManualOpen(false)
@@ -629,10 +620,12 @@ function MainAppShellContent() {
               onOpenInNewWindow={workspaceLifecycle.openInNewWindow}
               onToggleFavorite={() => {
                 if (workspace) {
-                  toggleFavoriteWorkspace(workspace.rootPath, workspace.name)
+                  void configStore.toggleFavoriteWorkspace(workspace.rootPath, workspace.name)
                 }
               }}
-              onRemoveFavorite={removeFavoriteWorkspace}
+              onRemoveFavorite={(workspacePath) =>
+                void configStore.removeFavoriteWorkspace(workspacePath)
+              }
             />
           )
         : leftSidebar.activeView === 'explorer'
@@ -702,21 +695,10 @@ function MainAppShellContent() {
 
   const settingsPanelSlot = isSettingsOpen ? (
     <SettingsPanel
-      theme={config.theme}
-      autoSave={config.autoSave}
-      gitAutoFetch={config.gitAutoFetch}
-      gitAutoFetchIntervalMs={config.gitAutoFetchIntervalMs}
-      autoCheckUpdates={config.autoCheckUpdates}
-      defaultTerminalProfile={config.defaultTerminalProfile}
+      configSnapshot={configSnapshot}
       terminalProfiles={terminal.profiles}
-      configPath={configPath}
       isDismissDisabled={hasActiveModalDialog}
-      onToggleTheme={toggleTheme}
-      onToggleAutoSave={toggleAutoSave}
-      onToggleGitAutoFetch={toggleGitAutoFetch}
-      onChangeGitAutoFetchIntervalMs={setGitAutoFetchIntervalMs}
-      onToggleAutoCheckUpdates={toggleAutoCheckUpdates}
-      onChangeDefaultTerminalProfile={setDefaultTerminalProfile}
+      onUpdateConfig={configStore.update}
       onOpenConfigEditor={handleOpenConfigEditor}
       onClose={() => setIsSettingsOpen(false)}
     />
@@ -907,7 +889,10 @@ function MainAppShellContent() {
         }
         closeGuard={closeGuard}
         showHeadingNumbers={config.showHeadingNumbers}
-        onToggleHeadingNumbers={toggleShowHeadingNumbers}
+        onToggleHeadingNumbers={() => {
+          const current = configStore.getSnapshot().config.showHeadingNumbers
+          void configStore.update({ showHeadingNumbers: !current })
+        }}
         workspaceRootPath={workspace?.rootPath ?? null}
         activeDocumentKey={editor.activeBuffer?.key ?? null}
         getActiveDiffChangedFiles={(request) => {
