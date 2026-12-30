@@ -119,4 +119,69 @@ describe('jsdom native dialog and popover stubs', () => {
     expect(states).toHaveLength(2)
     el.remove()
   })
+
+  it('supports showPopover({ source }), outside click light-dismiss (excluding source), and Escape dismissal for popover="auto"', () => {
+    const trigger = document.createElement('button')
+    const popover = document.createElement('div')
+    popover.setAttribute('popover', 'auto')
+    const outside = document.createElement('div')
+    document.body.append(trigger, popover, outside)
+
+    const toggleEvents: Array<{ oldState?: string; newState?: string; source?: Element | null }> = []
+    popover.addEventListener('toggle', (event) => {
+      const toggle = event as Event & { oldState?: string; newState?: string; source?: Element | null }
+      toggleEvents.push({ oldState: toggle.oldState, newState: toggle.newState, source: toggle.source })
+    })
+
+    popover.showPopover({ source: trigger })
+    expect(toggleEvents).toEqual([{ oldState: 'closed', newState: 'open', source: trigger }])
+
+    // Clicking inside source trigger or popover does not light-dismiss
+    trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    popover.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(toggleEvents).toHaveLength(1)
+
+    // Clicking outside light-dismisses
+    outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(toggleEvents).toHaveLength(2)
+    expect(toggleEvents[1]).toMatchObject({ oldState: 'open', newState: 'closed' })
+
+    // Escape closes topmost open auto popover
+    popover.showPopover({ source: trigger })
+    expect(toggleEvents).toHaveLength(3)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(toggleEvents).toHaveLength(4)
+    expect(toggleEvents[3]).toMatchObject({ oldState: 'open', newState: 'closed' })
+
+    trigger.remove()
+    popover.remove()
+    outside.remove()
+  })
+
+  it('closes the most recently opened top-layer overlay first on Escape (dialog vs popover)', () => {
+    const popover = document.createElement('div')
+    popover.setAttribute('popover', 'auto')
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('closedby', 'closerequest')
+    document.body.append(popover, dialog)
+
+    const popoverToggle = vi.fn()
+    popover.addEventListener('toggle', (event) => {
+      popoverToggle((event as Event & { newState?: string }).newState)
+    })
+
+    // Popover opened first, then modal dialog -> Escape closes dialog first
+    popover.showPopover()
+    dialog.showModal()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(dialog.open).toBe(false)
+    expect(popoverToggle).toHaveBeenCalledTimes(1)
+
+    // Next Escape closes the popover beneath it
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(popoverToggle).toHaveBeenLastCalledWith('closed')
+
+    popover.remove()
+    dialog.remove()
+  })
 })

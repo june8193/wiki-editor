@@ -1,10 +1,10 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { DocumentBufferSnapshot } from '@shared/documentBuffer'
 import type { TextEncoding } from '@shared/encoding'
 import type { ScreenPoint } from '@shared/window'
 import type { GitBlobSnapshotRequest } from '@shared/symbol'
 import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
-import { useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover } from './AnchoredPopover'
 import {
   GitDiffViewMode,
   type OpenSnapshotTabOptions,
@@ -97,10 +97,7 @@ export function PaneTabBar({
   actions
 }: PaneTabBarProps) {
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
   const closeMenu = useCallback(() => setContextMenu(null), [])
-
-  useDismissable(contextMenu !== null, menuRef, closeMenu)
 
   const otherPaneId: PaneId = paneId === 'primary' ? 'secondary' : 'primary'
 
@@ -193,12 +190,12 @@ export function PaneTabBar({
       })}
 
       {contextMenu && (
-        <div
-          ref={menuRef}
+        <AnchoredPopover
+          point={{ x: contextMenu.x, y: contextMenu.y }}
           role="menu"
-          aria-label="탭 작업 메뉴"
+          ariaLabel="탭 작업 메뉴"
           className="tree-context-menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onDismiss={closeMenu}
         >
           <button
             type="button"
@@ -275,7 +272,7 @@ export function PaneTabBar({
           >
             모든 탭 닫기
           </button>
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   )

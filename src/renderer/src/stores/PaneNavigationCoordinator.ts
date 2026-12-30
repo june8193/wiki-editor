@@ -1399,15 +1399,6 @@ export class PaneNavigationCoordinator {
     this.syncSnapshot()
   }
 
-  clampContextMenuPosition = (x: number, y: number): void => {
-    if (!this.contextMenuState) return
-    this.contextMenuState = {
-      ...this.contextMenuState,
-      view: { ...this.contextMenuState.view, x, y }
-    }
-    this.syncSnapshot()
-  }
-
   selectCandidate = (candidate: SymbolCandidateMatch): void => {
     if (!this.candidatePopoverState) return
     const { context } = this.candidatePopoverState

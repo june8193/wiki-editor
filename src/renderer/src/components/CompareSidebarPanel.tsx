@@ -380,7 +380,6 @@ export function CompareSidebarPanel({
         target={treeContextMenu.target}
         onClose={treeContextMenu.closeMenu}
         onCopyPath={treeContextMenu.handleCopyPath}
-        onClampPosition={treeContextMenu.clampPosition}
       />
     </section>
   )

@@ -5,7 +5,7 @@ import {
   formatCodeBlockLanguageLabel,
   resolveCanonicalLanguageInput
 } from '../editor/codeBlockHighlight'
-import { useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover } from './AnchoredPopover'
 import { useTimedFeedback } from '../hooks/useTimedFeedback'
 import { useOptionalWikiApi } from '../hooks/useWikiApi'
 
@@ -116,8 +116,6 @@ export function CodeBlockLanguageCombobox({
     setQuery('')
     setHighlightedIndex(-1)
   }, [])
-
-  useDismissable(isOpen, containerRef, closePopover, { capture: true })
 
   useLayoutEffect(() => {
     if (autoFocusTriggerOnMount) {
@@ -286,8 +284,17 @@ export function CodeBlockLanguageCombobox({
       </button>
 
       {isOpen && (
-        <div
+        <AnchoredPopover
+          anchorRef={triggerRef}
+          placement="block-end-start"
           className="code-block-language-popover"
+          onDismiss={(reason) => {
+            if (reason === 'escape') {
+              dismissAndFocusTrigger()
+            } else {
+              closePopover()
+            }
+          }}
           onMouseDown={(event) => {
             if (event.target !== inputRef.current) {
               event.preventDefault()
@@ -338,7 +345,7 @@ export function CodeBlockLanguageCombobox({
               )
             })}
           </div>
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   )

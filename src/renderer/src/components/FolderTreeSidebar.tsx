@@ -5,7 +5,6 @@ import {
   MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -27,7 +26,7 @@ import {
   createFolderTreeGitDecorationResolver,
   type FolderTreeGitDecoration
 } from '../utils/folderTreeGitDecoration'
-import { useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover } from './AnchoredPopover'
 import { useFolderTreeDnd } from '../hooks/useFolderTreeDnd'
 import type { WorkspaceTreeState } from '../hooks/useWorkspaceTree'
 
@@ -175,26 +174,7 @@ export function FolderTreeSidebar({
   const [renamingEntry, setRenamingEntry] = useState<WorkspaceEntry | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
-
-  useDismissable(contextMenu !== null, menuRef, closeContextMenu)
-
-  useLayoutEffect(() => {
-    if (!contextMenu || !menuRef.current) return
-    const rect = menuRef.current.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return
-
-    const margin = 8
-    const maxX = Math.max(margin, window.innerWidth - rect.width - margin)
-    const maxY = Math.max(margin, window.innerHeight - rect.height - margin)
-    const clampedX = Math.min(Math.max(margin, contextMenu.x), maxX)
-    const clampedY = Math.min(Math.max(margin, contextMenu.y), maxY)
-
-    if (clampedX !== contextMenu.x || clampedY !== contextMenu.y) {
-      setContextMenu((prev) => (prev ? { ...prev, x: clampedX, y: clampedY } : null))
-    }
-  }, [contextMenu])
 
   const visibleEntries = useMemo(
     () => collectVisibleTreeEntries(tree.rootEntries, tree),
@@ -543,11 +523,11 @@ export function FolderTreeSidebar({
       )}
 
       {contextMenu && (
-        <div
-          ref={menuRef}
+        <AnchoredPopover
+          point={{ x: contextMenu.x, y: contextMenu.y }}
           role="menu"
           className="tree-context-menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onDismiss={closeContextMenu}
         >
           {contextMenu.entry.kind === 'directory' ? (
             <>
@@ -624,7 +604,7 @@ export function FolderTreeSidebar({
           >
             삭제
           </button>
-        </div>
+        </AnchoredPopover>
       )}
     </section>
   )

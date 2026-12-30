@@ -1,6 +1,5 @@
-import { useEffect, useRef } from 'react'
 import type { SymbolCandidateMatch } from '@shared/symbol'
-import { useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover } from './AnchoredPopover'
 
 export interface SymbolCandidatePopoverState {
   symbolName: string
@@ -22,53 +21,21 @@ interface SymbolCandidatePopoverProps {
   onDismiss: () => void
 }
 
-function clampViewportPosition(
-  x: number,
-  y: number,
-  widthMargin: number,
-  heightMargin: number,
-  yOffset: number
-): { left: number; top: number } {
-  const maxWidth = typeof window !== 'undefined' ? window.innerWidth : 1200
-  const maxHeight = typeof window !== 'undefined' ? window.innerHeight : 800
-  return {
-    left: Math.max(8, Math.min(x, maxWidth - widthMargin)),
-    top: Math.max(8, Math.min(y + yOffset, maxHeight - heightMargin))
-  }
-}
-
 export function SymbolCandidatePopover({
   popover,
   notFoundNotice,
   onSelectCandidate,
   onDismiss
 }: SymbolCandidatePopoverProps) {
-  const popoverRef = useRef<HTMLDivElement | null>(null)
-  useDismissable(popover !== null, popoverRef, onDismiss)
-
-  useEffect(() => {
-    if (!popover) return
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onDismiss()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onDismiss, popover])
-
   if (popover) {
-    const { left, top } = clampViewportPosition(popover.x, popover.y, 380, 260, 12)
-
     return (
-      <div
-        ref={popoverRef}
+      <AnchoredPopover
+        point={{ x: popover.x, y: popover.y + 12 }}
         className="symbol-candidate-popover"
         role="dialog"
-        aria-label={`${popover.symbolName} 선언 후보 선택`}
-        data-testid="symbol-candidate-popover"
-        style={{ left: `${left}px`, top: `${top}px` }}
+        ariaLabel={`${popover.symbolName} 선언 후보 선택`}
+        testId="symbol-candidate-popover"
+        onDismiss={onDismiss}
       >
         <div className="symbol-candidate-popover-header">
           <span>선언 후보 ({popover.candidates.length})</span>
@@ -91,21 +58,21 @@ export function SymbolCandidatePopover({
             </button>
           ))}
         </div>
-      </div>
+      </AnchoredPopover>
     )
   }
 
   if (notFoundNotice) {
-    const { left, top } = clampViewportPosition(notFoundNotice.x, notFoundNotice.y, 240, 48, 14)
     return (
-      <div
+      <AnchoredPopover
+        point={{ x: notFoundNotice.x, y: notFoundNotice.y + 14 }}
+        popoverMode="manual"
         className="symbol-not-found-tooltip"
         role="status"
-        data-testid="symbol-not-found-tooltip"
-        style={{ left: `${left}px`, top: `${top}px` }}
+        testId="symbol-not-found-tooltip"
       >
-        "{notFoundNotice.symbolName}" 선언을 찾을 수 없습니다.
-      </div>
+        &quot;{notFoundNotice.symbolName}&quot; 선언을 찾을 수 없습니다.
+      </AnchoredPopover>
     )
   }
 

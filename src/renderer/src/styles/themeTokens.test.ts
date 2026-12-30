@@ -95,3 +95,44 @@ describe('native <dialog> modal styles', () => {
     expect(themeCss).toMatch(/\.symbol-palette-dialog\[open\]\s*\{[^}]*display:\s*flex;/)
   })
 })
+
+describe('native popover and CSS Anchor Positioning menu styles', () => {
+  it('defines centralized anchor positioning with flip fallbacks and 0x0 point anchor', () => {
+    expect(themeCss).toMatch(/\.popover-point-anchor\s*\{[^}]*position:\s*fixed;[^}]*inline-size:\s*0;[^}]*block-size:\s*0;/)
+    expect(themeCss).toMatch(
+      /\[popover\]\.anchored-popover\s*\{[^}]*position-area:\s*block-end span-inline-end;[^}]*position-try-fallbacks:\s*flip-block, flip-inline, flip-block flip-inline;/
+    )
+    expect(themeCss).toMatch(
+      /\[popover\]\.anchored-popover--block-end-end\s*\{[^}]*position-area:\s*block-end span-inline-start;/
+    )
+  })
+
+  it('removes manual z-index stacking from migrated menus and popovers', () => {
+    const migratedSelectors = [
+      '.app-titlebar-dropdown',
+      '.tree-context-menu',
+      '.editor-encoding-menu',
+      '.code-block-language-popover',
+      '.git-auto-fetch-popover',
+      '.search-filter-popover',
+      '.compare-ref-popover',
+      '.terminal-profile-menu',
+      '.symbol-candidate-popover',
+      '.symbol-not-found-tooltip'
+    ]
+
+    for (const selector of migratedSelectors) {
+      const escaped = selector.replace('.', '\\.')
+      const block = themeCss.match(new RegExp(`^${escaped}\\s*\\{[^}]*\\}`, 'm'))?.[0]
+      expect(block, `Expected rule block for ${selector}`).toBeDefined()
+      expect(block, `${selector} should not declare manual z-index`).not.toMatch(/z-index\s*:/)
+    }
+  })
+
+  it('disables transition when switching between open application menubar popovers without cancelling initial open', () => {
+    expect(themeCss).toMatch(/\.app-titlebar-dropdown\[data-instant-switch\]\s*\{[^}]*transition:\s*none;/)
+    expect(themeCss).not.toMatch(
+      /\[role='menubar'\]:has\(\.app-titlebar-dropdown:popover-open\)\s+\.app-titlebar-dropdown/
+    )
+  })
+})

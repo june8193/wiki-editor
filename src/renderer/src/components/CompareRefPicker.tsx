@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, FolderGit2, GitBranch, Globe, Search } from 'lucide-react'
 import type { GitCompareRef, GitCompareRefList } from '@shared/git'
-import { type DismissReason, useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover, type PopoverDismissReason } from './AnchoredPopover'
 import { findCompareRefOption } from '../stores/CompareSession'
 
 export interface CompareRefPickerProps {
@@ -71,15 +71,13 @@ export function CompareRefPicker({
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
-  const close = useCallback((reason?: DismissReason): void => {
+  const close = useCallback((reason?: PopoverDismissReason): void => {
     setIsOpen(false)
     setQuery('')
     if (reason === 'escape' && containerRef.current?.contains(document.activeElement)) {
       triggerRef.current?.focus()
     }
   }, [])
-
-  useDismissable(isOpen, containerRef, close)
 
   useEffect(() => {
     if (disabled) {
@@ -121,10 +119,13 @@ export function CompareRefPicker({
       </button>
 
       {isOpen && (
-        <div
+        <AnchoredPopover
+          anchorRef={triggerRef}
+          placement="block-end-start"
           className="compare-ref-popover"
           role="dialog"
-          aria-label={dialogAriaLabel}
+          ariaLabel={dialogAriaLabel}
+          onDismiss={close}
         >
           <div className="compare-ref-search-wrap">
             <Search size={13} strokeWidth={1.75} className="compare-ref-search-icon" aria-hidden="true" />
@@ -171,7 +172,7 @@ export function CompareRefPicker({
               ))
             )}
           </div>
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   )

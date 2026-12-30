@@ -22,7 +22,7 @@ import {
   type GitChangedFile,
   type GitStatus
 } from '@shared/git'
-import { type DismissReason, useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover, type PopoverDismissReason } from './AnchoredPopover'
 import {
   type AutoFetchFailureState,
   computeGitSectionLayout,
@@ -72,22 +72,27 @@ export interface GitSidebarPanelProps {
   onCopyPath?: (repoRelativePath: string, mode: GitCopyPathMode) => void
 }
 
+function shouldRestoreTriggerFocus(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  reason?: PopoverDismissReason
+): boolean {
+  return reason === 'escape' && Boolean(containerRef.current?.contains(document.activeElement))
+}
+
 /**
- * Manages popover open/close state with outside-click/Escape dismissal and workspace/disabled resets.
+ * Manages popover open/close state with Escape focus return and workspace/disabled resets.
  */
 function useMenuPopover(isDisabled: boolean, resetKey: string | null) {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
 
-  const close = useCallback((reason?: DismissReason): void => {
+  const close = useCallback((reason?: PopoverDismissReason): void => {
     setIsOpen(false)
-    if (reason === 'escape' && containerRef.current?.contains(document.activeElement)) {
+    if (shouldRestoreTriggerFocus(containerRef, reason)) {
       triggerRef.current?.focus()
     }
   }, [])
-
-  useDismissable(isOpen, containerRef, close)
 
   useEffect(() => {
     if (isDisabled) {
@@ -187,15 +192,13 @@ function GitPanelHeader({
   const failureTriggerRef = useRef<HTMLButtonElement | null>(null)
   const isFailureOpen = autoFetchFailure !== null && (isFailurePinned || isFailureHovered)
 
-  const closeFailurePopover = useCallback((reason?: DismissReason): void => {
+  const closeFailurePopover = useCallback((reason?: PopoverDismissReason): void => {
     setIsFailurePinned(false)
     setIsFailureHovered(false)
-    if (reason === 'escape' && failureContainerRef.current?.contains(document.activeElement)) {
+    if (shouldRestoreTriggerFocus(failureContainerRef, reason)) {
       failureTriggerRef.current?.focus()
     }
   }, [])
-
-  useDismissable(isFailureOpen, failureContainerRef, closeFailurePopover)
 
   useEffect(() => {
     setIsFailurePinned(false)
@@ -227,10 +230,13 @@ function GitPanelHeader({
             </button>
 
             {isFailureOpen && (
-              <div
+              <AnchoredPopover
+                anchorRef={failureTriggerRef}
+                placement="block-end-end"
                 className="git-auto-fetch-popover"
                 role="dialog"
-                aria-label="자동 Fetch 실패 정보"
+                ariaLabel="자동 Fetch 실패 정보"
+                onDismiss={closeFailurePopover}
               >
                 <div className="git-auto-fetch-popover-header">
                   <span className="git-auto-fetch-popover-title">자동 Fetch 실패</span>
@@ -253,7 +259,7 @@ function GitPanelHeader({
                     지금 재시도
                   </button>
                 </div>
-              </div>
+              </AnchoredPopover>
             )}
           </div>
         )}
@@ -285,10 +291,13 @@ function GitPanelHeader({
           </button>
 
           {moreMenu.isOpen && (
-            <div
+            <AnchoredPopover
+              anchorRef={moreMenu.triggerRef}
+              placement="block-end-end"
               className="tree-context-menu git-popover-menu git-more-menu"
               role="menu"
-              aria-label="Git 패널 추가 작업"
+              ariaLabel="Git 패널 추가 작업"
+              onDismiss={moreMenu.close}
             >
               {moreMenuEntries.map((entry) =>
                 entry.kind === 'separator' ? (
@@ -309,7 +318,7 @@ function GitPanelHeader({
                   </button>
                 )
               )}
-            </div>
+            </AnchoredPopover>
           )}
         </div>
       </div>
@@ -371,7 +380,14 @@ function GitBranchSubrow({
         </button>
 
         {branchMenu.isOpen && (
-          <div className="tree-context-menu git-popover-menu git-branch-menu" role="menu" aria-label="브랜치 선택">
+          <AnchoredPopover
+            anchorRef={branchMenu.triggerRef}
+            placement="block-end-start"
+            className="tree-context-menu git-popover-menu git-branch-menu"
+            role="menu"
+            ariaLabel="브랜치 선택"
+            onDismiss={branchMenu.close}
+          >
             {branches.map((branch) => {
               const isCurrent = !status.isDetached && branch.name === currentBranch
               return (
@@ -396,7 +412,7 @@ function GitBranchSubrow({
                 </button>
               )
             })}
-          </div>
+          </AnchoredPopover>
         )}
       </div>
 
@@ -614,10 +630,13 @@ function GitCommitForm({
             <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
           {commitMenu.isOpen && (
-            <div
+            <AnchoredPopover
+              anchorRef={commitMenu.triggerRef}
+              placement="block-end-end"
               className="tree-context-menu git-popover-menu git-commit-menu"
               role="menu"
-              aria-label="커밋 옵션"
+              ariaLabel="커밋 옵션"
+              onDismiss={commitMenu.close}
             >
               {COMMIT_ACTION_MENU_ITEMS.map((item) => (
                 <button
@@ -634,7 +653,7 @@ function GitCommitForm({
                   {item.label}
                 </button>
               ))}
-            </div>
+            </AnchoredPopover>
           )}
         </div>
       )}
@@ -954,7 +973,6 @@ export const GitSidebarPanel = memo(function GitSidebarPanel({
         target={treeContextMenu.target}
         onClose={treeContextMenu.closeMenu}
         onCopyPath={treeContextMenu.handleCopyPath}
-        onClampPosition={treeContextMenu.clampPosition}
       />
     </section>
   )

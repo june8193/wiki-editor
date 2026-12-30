@@ -740,8 +740,6 @@ describe('PaneNavigationCoordinator', () => {
       x: 300,
       y: 400
     })
-    coordinator.clampContextMenuPosition(280, 380)
-    expect(coordinator.getSnapshot().contextMenu?.x).toBe(280)
     coordinator.runContextMenuFindReferences()
     expect(coordinator.getSnapshot().contextMenu).toBeNull()
     await vi.waitFor(() => {

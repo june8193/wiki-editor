@@ -45,7 +45,7 @@ import {
   syncWysiwygSearchHighlights,
   syncWysiwygSearchJump
 } from '../editor/wysiwygSearchHighlight'
-import { useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover } from './AnchoredPopover'
 import { useEditorImageTransfer } from '../hooks/useEditorImageTransfer'
 import { useContainerOutlineSpy } from '../hooks/useEditorOutlineSpy'
 import { useLinkMenu } from '../hooks/useLinkMenu'
@@ -346,7 +346,6 @@ export function WysiwygMarkdownEditor({
 }: WysiwygMarkdownEditorProps) {
   const shellRef = useRef<HTMLDivElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const contextMenuRef = useRef<HTMLDivElement | null>(null)
   const frontmatterBody = useMemo(() => extractFrontmatterBody(content).body, [content])
   const latestContentRef = useRef(content)
   latestContentRef.current = content
@@ -414,7 +413,6 @@ export function WysiwygMarkdownEditor({
 
   const [cellMenuPos, setCellMenuPos] = useState<{ x: number; y: number } | null>(null)
   const closeCellMenu = useCallback(() => setCellMenuPos(null), [])
-  useDismissable(cellMenuPos !== null, contextMenuRef, closeCellMenu)
 
   const editor = useEditor(
     {
@@ -818,12 +816,12 @@ export function WysiwygMarkdownEditor({
       </div>
 
       {cellMenuPos && (
-        <div
-          ref={contextMenuRef}
+        <AnchoredPopover
+          point={{ x: cellMenuPos.x, y: cellMenuPos.y }}
           className="tree-context-menu"
           role="menu"
-          aria-label="표 셀 작업 메뉴"
-          style={{ left: cellMenuPos.x, top: cellMenuPos.y }}
+          ariaLabel="표 셀 작업 메뉴"
+          onDismiss={closeCellMenu}
         >
           {TABLE_ACTION_ITEMS.map((action) => (
             <button
@@ -839,7 +837,7 @@ export function WysiwygMarkdownEditor({
               {action.label}
             </button>
           ))}
-        </div>
+        </AnchoredPopover>
       )}
       {enableLinkAutocomplete ? <LinkAutocompleteMenu {...linkMenuProps} /> : null}
     </div>

@@ -8,7 +8,7 @@ import type {
   WorkspaceFrontmatterSchema
 } from '@shared/frontmatter'
 import type { WorkspaceSearchSortSpec } from '@shared/search'
-import { type DismissReason, useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover, type PopoverDismissReason } from './AnchoredPopover'
 import {
   createFilterEditDraft,
   createFilterFieldDraft,
@@ -90,13 +90,11 @@ export function FrontmatterFilterBar({
   }, [])
 
   const handleDismiss = useCallback(
-    (reason?: DismissReason): void => {
+    (reason?: PopoverDismissReason): void => {
       dismissPopover(reason === 'escape')
     },
     [dismissPopover]
   )
-
-  useDismissable(popoverDraft !== null, popoverAnchorRef, handleDismiss)
 
   useEffect(() => {
     dismissPopover(false)
@@ -310,22 +308,31 @@ export function FrontmatterFilterBar({
       )}
 
       {showPopover && (
-        <FrontmatterFilterPopover
-          fields={schema.fields}
-          draft={popoverDraft}
-          selectedField={selectedField}
-          fieldValuesByKey={fieldValuesByKey}
-          onSelectField={handleSelectField}
-          onSelectOperator={handleSelectOperator}
-          onBackToField={() =>
-            setPopoverDraft((prev) => (prev ? createInitialFilterAddDraft() : null))
-          }
-          onBackToOperators={() =>
-            setPopoverDraft((prev) => (prev ? { ...prev, step: 'operator' } : null))
-          }
-          onChangeDraft={(updater) => setPopoverDraft((prev) => (prev ? updater(prev) : null))}
-          onCommitCondition={commitPopoverCondition}
-        />
+        <AnchoredPopover
+          anchorRef={popoverAnchorRef}
+          placement="block-end-match-width"
+          className="search-filter-popover"
+          role="dialog"
+          ariaLabel="프론트매터 필터 설정"
+          onDismiss={handleDismiss}
+        >
+          <FrontmatterFilterPopover
+            fields={schema.fields}
+            draft={popoverDraft}
+            selectedField={selectedField}
+            fieldValuesByKey={fieldValuesByKey}
+            onSelectField={handleSelectField}
+            onSelectOperator={handleSelectOperator}
+            onBackToField={() =>
+              setPopoverDraft((prev) => (prev ? createInitialFilterAddDraft() : null))
+            }
+            onBackToOperators={() =>
+              setPopoverDraft((prev) => (prev ? { ...prev, step: 'operator' } : null))
+            }
+            onChangeDraft={(updater) => setPopoverDraft((prev) => (prev ? updater(prev) : null))}
+            onCommitCondition={commitPopoverCondition}
+          />
+        </AnchoredPopover>
       )}
     </div>
   )

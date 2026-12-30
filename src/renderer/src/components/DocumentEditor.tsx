@@ -23,7 +23,7 @@ import type {
 import { useDocumentEditorFind } from '../hooks/useDocumentEditorFind'
 import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import type { SymbolNavigateRequest } from '../editor/symbolHoverDom'
-import { useDismissable } from '../hooks/useDismissable'
+import { AnchoredPopover } from './AnchoredPopover'
 import { resolveDocumentJumpHighlights } from '../stores/PaneNavigationCoordinator'
 import { useSplitScrollSync } from '../hooks/useSplitScrollSync'
 import {
@@ -108,9 +108,8 @@ export function DocumentEditor({
   const isEncodingLocked = isEncodingLockedBuffer(activeDoc)
   const currentEncodingLabel = TEXT_ENCODING_LABELS[activeDoc.encoding]
   const [isEncodingMenuOpen, setIsEncodingMenuOpen] = useState(false)
-  const encodingMenuRef = useRef<HTMLDivElement | null>(null)
+  const encodingButtonRef = useRef<HTMLButtonElement | null>(null)
   const closeEncodingMenu = useCallback(() => setIsEncodingMenuOpen(false), [])
-  useDismissable(isEncodingMenuOpen && !isEncodingLocked, encodingMenuRef, closeEncodingMenu)
 
   const renderEncodingMenuGroup = (
     keyPrefix: string,
@@ -371,8 +370,9 @@ export function DocumentEditor({
 
         <div className="editor-header-actions">
           {!isImage && (
-            <div ref={encodingMenuRef} className="editor-encoding-menu-anchor">
+            <div className="editor-encoding-menu-anchor">
               <button
+                ref={encodingButtonRef}
                 type="button"
                 className={`btn btn-sm editor-encoding-btn${isEncodingMenuOpen ? ' is-open' : ''}`}
                 aria-label={`문서 인코딩 (${currentEncodingLabel})`}
@@ -389,7 +389,14 @@ export function DocumentEditor({
                 {currentEncodingLabel}
               </button>
               {isEncodingMenuOpen && !isEncodingLocked && (
-                <div className="editor-encoding-menu" role="menu" aria-label="인코딩 메뉴">
+                <AnchoredPopover
+                  anchorRef={encodingButtonRef}
+                  placement="block-end-end"
+                  className="editor-encoding-menu"
+                  role="menu"
+                  ariaLabel="인코딩 메뉴"
+                  onDismiss={closeEncodingMenu}
+                >
                   {renderEncodingMenuGroup('reopen', '인코딩으로 다시 열기', {
                     disableCurrent: false,
                     onSelect: onReopenWithEncoding
@@ -399,7 +406,7 @@ export function DocumentEditor({
                     disableCurrent: true,
                     onSelect: onChangeEncoding
                   })}
-                </div>
+                </AnchoredPopover>
               )}
             </div>
           )}

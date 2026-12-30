@@ -29,11 +29,11 @@ describe('GitTreeContextMenu', () => {
         target={target}
         onClose={onClose}
         onCopyPath={onCopyPath}
-        onClampPosition={vi.fn()}
       />
     )
 
     const menu = screen.getByRole('menu')
+    expect(menu).toHaveAttribute('popover', 'auto')
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
       '새 탭에서 Diff 열기',
       '상대 경로 복사',
@@ -65,7 +65,6 @@ describe('GitTreeContextMenu', () => {
         target={target}
         onClose={vi.fn()}
         onCopyPath={vi.fn()}
-        onClampPosition={vi.fn()}
       />
     )
 
@@ -77,7 +76,7 @@ describe('GitTreeContextMenu', () => {
     expect(within(menu).queryByRole('separator')).not.toBeInTheDocument()
   })
 
-  it('closes on Escape key and outside pointerdown', () => {
+  it('closes on Escape key via popover light-dismiss', () => {
     const onClose = vi.fn()
     render(
       <div>
@@ -86,43 +85,47 @@ describe('GitTreeContextMenu', () => {
           target={{ kind: 'dir', repoRelativePath: 'docs', x: 20, y: 20 }}
           onClose={onClose}
           onCopyPath={vi.fn()}
-          onClampPosition={vi.fn()}
         />
       </div>
     )
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
-
-    fireEvent.mouseDown(screen.getByTestId('outside'))
-    expect(onClose).toHaveBeenCalledTimes(2)
   })
 
-  it('clamps menu coordinates within the viewport bounds with 8px margin', () => {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 300 })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 200 })
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      width: 160,
-      height: 100,
-      top: 0,
-      left: 0,
-      right: 160,
-      bottom: 100,
-      x: 0,
-      y: 0,
-      toJSON: () => ({})
-    })
+  it('dismisses on outside mousedown via popover light-dismiss', () => {
+    const onClose = vi.fn()
+    render(
+      <div>
+        <div data-testid="outside">outside</div>
+        <GitTreeContextMenu
+          target={{ kind: 'dir', repoRelativePath: 'docs', x: 20, y: 20 }}
+          onClose={onClose}
+          onCopyPath={vi.fn()}
+        />
+      </div>
+    )
 
-    const onClampPosition = vi.fn()
+    fireEvent.mouseDown(screen.getByTestId('outside'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('anchors the popover to a 0x0 fixed point element at the click coordinates without manual clamping', () => {
+    const showPopoverSpy = vi.spyOn(HTMLElement.prototype, 'showPopover')
     render(
       <GitTreeContextMenu
         target={{ kind: 'dir', repoRelativePath: 'docs', x: 280, y: 180 }}
         onClose={vi.fn()}
         onCopyPath={vi.fn()}
-        onClampPosition={onClampPosition}
       />
     )
 
-    expect(onClampPosition).toHaveBeenCalledWith(132, 92)
+    const menu = screen.getByRole('menu')
+    const anchor = menu.previousElementSibling as HTMLElement | null
+    expect(anchor).toHaveClass('popover-point-anchor')
+    expect(anchor?.style.left).toBe('280px')
+    expect(anchor?.style.top).toBe('180px')
+    expect(showPopoverSpy).toHaveBeenCalledWith({ source: anchor })
+    expect(menu).toHaveClass('anchored-popover--point')
   })
 })

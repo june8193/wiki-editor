@@ -11,6 +11,7 @@ import {
 } from '../terminal/xtermAdapter'
 import type { RangeBounds } from '../hooks/useViewportBounds'
 import { ResizableSeparator } from './ResizableSeparator'
+import { AnchoredPopover } from './AnchoredPopover'
 
 export interface TerminalTabState {
   id: string
@@ -88,7 +89,8 @@ export function TerminalPanel({
   createXtermInstance = defaultCreateXtermInstance
 }: TerminalPanelProps) {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
-  const profileMenuRef = useRef<HTMLDivElement | null>(null)
+  const profileTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const closeProfileMenu = useCallback(() => setIsProfileMenuOpen(false), [])
   const xtermTheme = useMemo(() => getTerminalXtermTheme(theme), [theme])
   const xtermThemeRef = useRef(xtermTheme)
   xtermThemeRef.current = xtermTheme
@@ -310,28 +312,8 @@ export function TerminalPanel({
   useEffect(() => {
     if (!isOpen) {
       setIsProfileMenuOpen(false)
-      return
     }
-    if (!isProfileMenuOpen) return
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as Node)) {
-        setIsProfileMenuOpen(false)
-      }
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsProfileMenuOpen(false)
-      }
-    }
-
-    document.addEventListener('pointerdown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [isOpen, isProfileMenuOpen])
+  }, [isOpen])
 
   if (!isOpen && tabs.length === 0) {
     return null
@@ -409,7 +391,7 @@ export function TerminalPanel({
         </div>
 
         <div className="terminal-panel-actions">
-          <div className="terminal-new-split" ref={profileMenuRef}>
+          <div className="terminal-new-split">
             <button
               type="button"
               className="icon-btn"
@@ -420,6 +402,7 @@ export function TerminalPanel({
               <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
             <button
+              ref={profileTriggerRef}
               type="button"
               className="icon-btn terminal-profile-trigger"
               aria-label="셸 프로필 선택"
@@ -433,7 +416,14 @@ export function TerminalPanel({
             </button>
 
             {isProfileMenuOpen && profiles.length > 0 && (
-              <div className="terminal-profile-menu" role="menu" aria-label="셸 프로필 목록">
+              <AnchoredPopover
+                anchorRef={profileTriggerRef}
+                placement="block-end-end"
+                className="terminal-profile-menu"
+                role="menu"
+                ariaLabel="셸 프로필 목록"
+                onDismiss={closeProfileMenu}
+              >
                 {profiles.map((profile) => (
                   <button
                     key={profile.id}
@@ -449,7 +439,7 @@ export function TerminalPanel({
                     <span className="terminal-profile-menu-exec">{profile.executable}</span>
                   </button>
                 ))}
-              </div>
+              </AnchoredPopover>
             )}
           </div>
           <button

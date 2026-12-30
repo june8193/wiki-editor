@@ -677,7 +677,6 @@ export function EditorWindowFrame({
         onGoToDefinition={navigation.runContextMenuGoToDefinition}
         onFindReferences={navigation.runContextMenuFindReferences}
         onDismiss={navigation.dismissContextMenu}
-        onClampPosition={navigation.clampContextMenuPosition}
       />
 
       {isSymbolPaletteOpen && (

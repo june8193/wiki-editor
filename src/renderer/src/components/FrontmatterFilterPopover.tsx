@@ -635,7 +635,7 @@ export function FrontmatterFilterPopover({
   onCommitCondition
 }: FrontmatterFilterPopoverProps) {
   return (
-    <div className="search-filter-popover" role="dialog" aria-label="프론트매터 필터 설정">
+    <>
       {draft.step === 'field' && (
         <FilterPopoverFieldStep fields={fields} onSelectField={onSelectField} />
       )}
@@ -663,6 +663,6 @@ export function FrontmatterFilterPopover({
           onCommitCondition={onCommitCondition}
         />
       )}
-    </div>
+    </>
   )
 }

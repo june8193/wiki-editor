@@ -47,20 +47,35 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   }
 }
 
-const openModalDialogs: HTMLDialogElement[] = []
+type TopLayerEntry =
+  | { kind: 'dialog'; el: HTMLDialogElement }
+  | { kind: 'popover'; el: HTMLElement; source: Element | null }
 
-function removeOpenModalDialog(dialog: HTMLDialogElement): void {
-  const existingIndex = openModalDialogs.indexOf(dialog)
-  if (existingIndex !== -1) {
-    openModalDialogs.splice(existingIndex, 1)
+const openTopLayerStack: TopLayerEntry[] = []
+
+function isAutoPopover(el: HTMLElement): boolean {
+  const value = el.getAttribute('popover')
+  if (value === null) return false
+  const normalized = value.toLowerCase()
+  return normalized === '' || normalized === 'auto'
+}
+
+function removeTopLayerEntry(el: HTMLElement): void {
+  const idx = openTopLayerStack.findIndex((entry) => entry.el === el)
+  if (idx !== -1) {
+    openTopLayerStack.splice(idx, 1)
   }
 }
 
-function pruneDisconnectedModalDialogs(): void {
-  for (let i = openModalDialogs.length - 1; i >= 0; i -= 1) {
-    const dialog = openModalDialogs[i]
-    if (!dialog.isConnected || !dialog.open) {
-      openModalDialogs.splice(i, 1)
+function isEntryOpenInTopLayer(el: HTMLElement): boolean {
+  return openTopLayerStack.some((entry) => entry.el === el)
+}
+
+function pruneDisconnectedTopLayer(): void {
+  for (let i = openTopLayerStack.length - 1; i >= 0; i -= 1) {
+    const entry = openTopLayerStack[i]
+    if (!entry.el.isConnected || (entry.kind === 'dialog' && !entry.el.open)) {
+      openTopLayerStack.splice(i, 1)
     }
   }
 }
@@ -91,13 +106,13 @@ if (typeof HTMLDialogElement !== 'undefined') {
       if (!this.open) {
         this.setAttribute('open', '')
       }
-      removeOpenModalDialog(this)
-      openModalDialogs.push(this)
+      removeTopLayerEntry(this)
+      openTopLayerStack.push({ kind: 'dialog', el: this })
 
       if (!boundDialogLightDismiss.has(this)) {
         boundDialogLightDismiss.add(this)
         this.addEventListener('click', (event) => {
-          if (event.target !== this || !openModalDialogs.includes(this)) return
+          if (event.target !== this || !isEntryOpenInTopLayer(this)) return
           if (this.getAttribute('closedby')?.toLowerCase() !== 'any') return
           if (!isClickOutsideDialogRect(this, event)) return
           requestCloseModalDialog(this)
@@ -107,7 +122,7 @@ if (typeof HTMLDialogElement !== 'undefined') {
   }
   if (typeof HTMLDialogElement.prototype.close !== 'function') {
     HTMLDialogElement.prototype.close = function close(returnValue?: string): void {
-      removeOpenModalDialog(this)
+      removeTopLayerEntry(this)
       if (!this.open) return
       if (returnValue !== undefined) {
         this.returnValue = returnValue
@@ -120,44 +135,106 @@ if (typeof HTMLDialogElement !== 'undefined') {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', (event) => {
       if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing) return
-      pruneDisconnectedModalDialogs()
-      const topDialog = openModalDialogs[openModalDialogs.length - 1]
-      if (!topDialog) return
-      if (topDialog.getAttribute('closedby')?.toLowerCase() === 'none') return
+      pruneDisconnectedTopLayer()
+      const topEntry = openTopLayerStack[openTopLayerStack.length - 1]
+      if (!topEntry) return
+      if (topEntry.kind === 'popover') {
+        event.preventDefault()
+        topEntry.el.hidePopover()
+        return
+      }
+      if (topEntry.el.getAttribute('closedby')?.toLowerCase() === 'none') return
       event.preventDefault()
-      requestCloseModalDialog(topDialog)
+      requestCloseModalDialog(topEntry.el)
     })
   }
 }
 
 if (typeof HTMLElement !== 'undefined') {
-  const openPopovers = new WeakSet<HTMLElement>()
-  const dispatchToggle = (target: HTMLElement, oldState: 'closed' | 'open', newState: 'closed' | 'open'): void => {
-    const event = new Event('toggle')
-    Object.defineProperties(event, {
-      oldState: { value: oldState },
-      newState: { value: newState }
-    })
-    target.dispatchEvent(event)
-  }
+  const needsShowStub = typeof HTMLElement.prototype.showPopover !== 'function'
+  const needsHideStub = typeof HTMLElement.prototype.hidePopover !== 'function'
 
-  if (typeof HTMLElement.prototype.showPopover !== 'function') {
-    HTMLElement.prototype.showPopover = function showPopover(): void {
-      if (openPopovers.has(this)) return
-      openPopovers.add(this)
-      dispatchToggle(this, 'closed', 'open')
+  if (needsShowStub || needsHideStub) {
+    const openPopovers = new WeakSet<HTMLElement>()
+    const savedDisplay = new WeakMap<HTMLElement, { value: string; priority: string }>()
+    const dispatchToggle = (
+      target: HTMLElement,
+      oldState: 'closed' | 'open',
+      newState: 'closed' | 'open',
+      source: Element | null = null
+    ): void => {
+      const event = new Event('toggle')
+      Object.defineProperties(event, {
+        oldState: { value: oldState },
+        newState: { value: newState },
+        source: { value: source }
+      })
+      target.dispatchEvent(event)
     }
-  }
-  if (typeof HTMLElement.prototype.hidePopover !== 'function') {
-    HTMLElement.prototype.hidePopover = function hidePopover(): void {
-      if (!openPopovers.has(this)) return
-      openPopovers.delete(this)
-      dispatchToggle(this, 'open', 'closed')
+
+    const handleOutsidePopoverPointer = (event: Event): void => {
+      pruneDisconnectedTopLayer()
+      const target = event.target instanceof Node ? event.target : null
+      for (let i = openTopLayerStack.length - 1; i >= 0; i -= 1) {
+        const entry = openTopLayerStack[i]
+        if (entry.kind !== 'popover') continue
+        const insidePopover = target !== null && entry.el.contains(target)
+        const insideSource =
+          target !== null && entry.source !== null && entry.source.contains(target)
+        if (!insidePopover && !insideSource) {
+          entry.el.hidePopover()
+        }
+      }
+    }
+
+    if (needsShowStub) {
+      HTMLElement.prototype.showPopover = function showPopover(options?: {
+        source?: HTMLElement
+      }): void {
+        if (openPopovers.has(this)) return
+        const source = options?.source ?? null
+        openPopovers.add(this)
+        // jsdom 31 applies UA `[popover]:not(:popover-open) { display: none; }` without implementing :popover-open
+        if (typeof getComputedStyle === 'function' && getComputedStyle(this).display === 'none') {
+          savedDisplay.set(this, {
+            value: this.style.getPropertyValue('display'),
+            priority: this.style.getPropertyPriority('display')
+          })
+          this.style.setProperty('display', 'block')
+        }
+        if (isAutoPopover(this)) {
+          pruneDisconnectedTopLayer()
+          openTopLayerStack.push({ kind: 'popover', el: this, source })
+        }
+        dispatchToggle(this, 'closed', 'open', source)
+      }
+    }
+    if (needsHideStub) {
+      HTMLElement.prototype.hidePopover = function hidePopover(): void {
+        if (!openPopovers.has(this)) return
+        openPopovers.delete(this)
+        removeTopLayerEntry(this)
+        const prev = savedDisplay.get(this)
+        if (prev) {
+          savedDisplay.delete(this)
+          if (prev.value) {
+            this.style.setProperty('display', prev.value, prev.priority)
+          } else {
+            this.style.removeProperty('display')
+          }
+        }
+        dispatchToggle(this, 'open', 'closed', null)
+      }
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerdown', handleOutsidePopoverPointer, true)
+      document.addEventListener('mousedown', handleOutsidePopoverPointer, true)
     }
   }
 }
 
 afterEach(() => {
   cleanup()
-  openModalDialogs.length = 0
+  openTopLayerStack.length = 0
 })
