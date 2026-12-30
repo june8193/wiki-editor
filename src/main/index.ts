@@ -18,6 +18,7 @@ import {
   nativeImage,
   protocol,
   screen,
+  session,
   shell
 } from 'electron'
 import { autoUpdater } from 'electron-updater'
@@ -45,7 +46,7 @@ import { createVersionMessageBoxOptions } from './menu'
 import { AutoUpdateService } from './update/AutoUpdateService'
 import { WindowManager } from './windowManager'
 import { WorkspaceStateService } from './workspace/WorkspaceStateService'
-import { registerWindowNavigationGuard } from './window'
+import { registerRendererCsp, registerWindowNavigationGuard } from './window'
 
 function getActiveWindow(): BrowserWindow | undefined {
   const focused = BrowserWindow.getFocusedWindow()
@@ -147,6 +148,9 @@ void app.whenReady().then(async () => {
   protocol.handle(WIKI_ASSET_SCHEME, (request) =>
     handleWikiAssetRequest(request, () => windowManager?.getWorkspaceServices() ?? [])
   )
+  registerRendererCsp(session.defaultSession, {
+    isDev: Boolean(process.env.ELECTRON_RENDERER_URL)
+  })
   disposeWikiAssetProtocol = () => {
     protocol.unhandle(WIKI_ASSET_SCHEME)
   }

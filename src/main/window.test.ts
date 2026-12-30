@@ -13,7 +13,11 @@ import {
 import {
   createAuxiliaryWindowOptions,
   createMainWindowOptions,
+  type CspHeadersReceivedDetails,
+  getRendererContentSecurityPolicy,
   hardenWindowNavigation,
+  PRODUCTION_RENDERER_CSP,
+  registerRendererCsp,
   registerWindowNavigationGuard
 } from './window'
 
@@ -378,5 +382,116 @@ describe('computeCursorAuxiliaryBounds and window bounds hit testing', () => {
     expect(isPointOutsideAllWindows({ x: 500, y: 50 }, [mainBounds, auxBounds])).toBe(true)
     // Non-finite coordinates never trigger outside-window detachment
     expect(isPointOutsideAllWindows({ x: Number.NaN, y: 50 }, [mainBounds])).toBe(false)
+  })
+})
+
+describe('renderer Content-Security-Policy', () => {
+  it('returns the strict practical CSP in production and disables strict header injection in dev mode', () => {
+    const prodCsp = getRendererContentSecurityPolicy(false)
+    expect(prodCsp).toBe(PRODUCTION_RENDERER_CSP)
+    expect(prodCsp).toContain("default-src 'self'")
+    expect(prodCsp).toContain("script-src 'self'")
+    expect(prodCsp).toContain("style-src 'self' 'unsafe-inline'")
+    expect(prodCsp).toContain("img-src 'self' wiki-asset: data: blob:")
+    expect(prodCsp).toContain("font-src 'self' data:")
+    expect(prodCsp).toContain("object-src 'none'")
+    expect(prodCsp).toContain("base-uri 'none'")
+    expect(prodCsp).toContain("frame-ancestors 'none'")
+    expect(prodCsp).not.toContain('unsafe-eval')
+
+    // Dev mode (Vite HMR) is separated so inline scripts and websockets are not blocked
+    expect(getRendererContentSecurityPolicy(true)).toBeNull()
+  })
+
+  it('registers onHeadersReceived in production and injects CSP only on non-wiki-asset document frames', () => {
+    type Listener = (
+      details: CspHeadersReceivedDetails,
+      callback: (response: { responseHeaders?: Record<string, string[]> }) => void
+    ) => void
+
+    let capturedListener: Listener | undefined
+    const fakeSession = {
+      webRequest: {
+        onHeadersReceived: vi.fn((listener: Listener) => {
+          capturedListener = listener
+        })
+      }
+    }
+
+    registerRendererCsp(fakeSession, { isDev: false })
+    expect(fakeSession.webRequest.onHeadersReceived).toHaveBeenCalledTimes(1)
+    expect(capturedListener).toBeDefined()
+
+    // Production file:// mainFrame receives CSP and replaces any existing CSP header case-insensitively
+    const mainFrameCallback = vi.fn()
+    capturedListener!(
+      {
+        url: 'file:///app/out/renderer/index.html',
+        resourceType: 'mainFrame',
+        responseHeaders: {
+          'X-Test': ['1'],
+          'content-security-policy': ["default-src *"]
+        }
+      },
+      mainFrameCallback
+    )
+    expect(mainFrameCallback).toHaveBeenCalledWith({
+      responseHeaders: {
+        'X-Test': ['1'],
+        'Content-Security-Policy': [PRODUCTION_RENDERER_CSP]
+      }
+    })
+
+    // Undefined responseHeaders still yields valid CSP header
+    const emptyHeadersCallback = vi.fn()
+    capturedListener!(
+      {
+        url: 'file:///app/out/renderer/index.html',
+        resourceType: 'subFrame'
+      },
+      emptyHeadersCallback
+    )
+    expect(emptyHeadersCallback).toHaveBeenCalledWith({
+      responseHeaders: {
+        'Content-Security-Policy': [PRODUCTION_RENDERER_CSP]
+      }
+    })
+
+    // wiki-asset: responses preserve their own CSP untouched
+    const wikiAssetHeaders = { 'Content-Security-Policy': ["default-src 'none'"] }
+    const wikiAssetCallback = vi.fn()
+    capturedListener!(
+      {
+        url: 'wiki-asset://local/assets/img.svg',
+        resourceType: 'subFrame',
+        responseHeaders: wikiAssetHeaders
+      },
+      wikiAssetCallback
+    )
+    expect(wikiAssetCallback).toHaveBeenCalledWith({ responseHeaders: wikiAssetHeaders })
+
+    // Non-document subresources pass through untouched
+    const scriptHeaders = { 'Content-Type': ['text/javascript'] }
+    const scriptCallback = vi.fn()
+    capturedListener!(
+      {
+        url: 'file:///app/out/renderer/assets/index.js',
+        resourceType: 'script',
+        responseHeaders: scriptHeaders
+      },
+      scriptCallback
+    )
+    expect(scriptCallback).toHaveBeenCalledWith({ responseHeaders: scriptHeaders })
+  })
+
+  it('does not attach strict CSP header interception in dev mode (Vite HMR)', () => {
+    const fakeSession = {
+      webRequest: {
+        onHeadersReceived: vi.fn()
+      }
+    }
+
+    registerRendererCsp(fakeSession, { isDev: true })
+    expect(fakeSession.webRequest.onHeadersReceived).not.toHaveBeenCalled()
   })
 })

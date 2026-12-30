@@ -47,6 +47,53 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   }
 }
 
+if (typeof HTMLDialogElement !== 'undefined') {
+  if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
+    HTMLDialogElement.prototype.showModal = function showModal(): void {
+      if (!this.open) {
+        this.setAttribute('open', '')
+      }
+    }
+  }
+  if (typeof HTMLDialogElement.prototype.close !== 'function') {
+    HTMLDialogElement.prototype.close = function close(returnValue?: string): void {
+      if (!this.open) return
+      if (returnValue !== undefined) {
+        this.returnValue = returnValue
+      }
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+  }
+}
+
+if (typeof HTMLElement !== 'undefined') {
+  const openPopovers = new WeakSet<HTMLElement>()
+  const dispatchToggle = (target: HTMLElement, oldState: 'closed' | 'open', newState: 'closed' | 'open'): void => {
+    const event = new Event('toggle')
+    Object.defineProperties(event, {
+      oldState: { value: oldState },
+      newState: { value: newState }
+    })
+    target.dispatchEvent(event)
+  }
+
+  if (typeof HTMLElement.prototype.showPopover !== 'function') {
+    HTMLElement.prototype.showPopover = function showPopover(): void {
+      if (openPopovers.has(this)) return
+      openPopovers.add(this)
+      dispatchToggle(this, 'closed', 'open')
+    }
+  }
+  if (typeof HTMLElement.prototype.hidePopover !== 'function') {
+    HTMLElement.prototype.hidePopover = function hidePopover(): void {
+      if (!openPopovers.has(this)) return
+      openPopovers.delete(this)
+      dispatchToggle(this, 'open', 'closed')
+    }
+  }
+}
+
 afterEach(() => {
   cleanup()
 })

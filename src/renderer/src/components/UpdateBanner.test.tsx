@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { AppUpdateStatus } from '@shared/update'
+import themeCss from '../styles/theme.css?raw'
 import { UpdateBanner } from './UpdateBanner'
 
 afterEach(() => {
@@ -112,6 +113,11 @@ describe('UpdateBanner', () => {
     )
     expect(screen.getByRole('status')).toHaveTextContent('v2.0.0')
     expect(screen.getByRole('status')).toHaveTextContent('68%')
+    const progress = screen.getByRole('progressbar', { name: '업데이트 다운로드 진행률' })
+    expect(progress.tagName).toBe('PROGRESS')
+    expect(progress).toHaveAttribute('max', '100')
+    expect(progress).toHaveAttribute('value', '68')
+    expect(progress.textContent).toBe('')
 
     rerender(
       <UpdateBanner
@@ -168,5 +174,10 @@ describe('UpdateBanner', () => {
       />
     )
     expect(container.firstChild).toBeNull()
+  })
+
+  it('guards spinner animation with prefers-reduced-motion: no-preference', () => {
+    const spinRuleMatch = themeCss.match(/\.update-banner-spin\s*\{[\s\S]*?\n\}/)
+    expect(spinRuleMatch?.[0] ?? '').toContain('@media (prefers-reduced-motion: no-preference)')
   })
 })

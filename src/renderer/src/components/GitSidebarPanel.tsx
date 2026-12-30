@@ -2,7 +2,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -60,8 +59,6 @@ const GIT_STASHES_COMPACT_CLASS_NAMES: AccordionSectionClassNames = {
   section: 'is-compact',
   body: 'git-accordion-body'
 }
-
-const COMMIT_INPUT_MAX_HEIGHT_PX = 120
 
 const COMMIT_ACTION_MENU_ITEMS: ReadonlyArray<{ mode: GitCommitActionMode; label: string }> = [
   { mode: 'commit', label: 'Commit' },
@@ -536,18 +533,8 @@ function GitCommitForm({
     submitCommit,
     handleMessageChange
   } = commitInput
-  const commitInputRef = useRef<HTMLTextAreaElement | null>(null)
   const commitMenu = useMenuPopover(isCommitDisabled, workspaceRootPath)
   const branchLabel = getGitBranchLabel(status)
-
-  useLayoutEffect(() => {
-    const input = commitInputRef.current
-    if (!input) return
-    input.style.height = 'auto'
-    if (input.scrollHeight > 0) {
-      input.style.height = `${Math.min(input.scrollHeight, COMMIT_INPUT_MAX_HEIGHT_PX)}px`
-    }
-  }, [commitMessage, status.isRepo])
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -564,7 +551,6 @@ function GitCommitForm({
   return (
     <form className="git-commit-form" onSubmit={handleFormSubmit}>
       <textarea
-        ref={commitInputRef}
         className="git-commit-input"
         aria-label="커밋 메시지"
         placeholder={formatGitCommitPlaceholder(branchLabel)}

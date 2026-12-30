@@ -1,4 +1,5 @@
 import type { BrowserWindowConstructorOptions, WebPreferences } from 'electron'
+import { WIKI_ASSET_SCHEME } from '@shared/assets'
 import type { ThemeMode } from '@shared/config'
 import {
   AUXILIARY_WINDOW_DEFAULT_HEIGHT,
@@ -185,5 +186,77 @@ export function registerWindowNavigationGuard(webContents: NavigationGuardedWebC
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   webContents.on('will-navigate', (event) => {
     event.preventDefault()
+  })
+}
+
+export const PRODUCTION_RENDERER_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' wiki-asset: data: blob:",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'"
+].join('; ')
+
+export interface CspHeadersReceivedDetails {
+  url: string
+  resourceType: string
+  responseHeaders?: Record<string, string[]>
+}
+
+export interface CspSessionLike {
+  webRequest: {
+    onHeadersReceived(
+      listener: (
+        details: CspHeadersReceivedDetails,
+        callback: (response: { responseHeaders?: Record<string, string[]> }) => void
+      ) => void
+    ): void
+  }
+}
+
+/**
+ * Returns the enforced Content-Security-Policy header for production renderer documents,
+ * or `null` in development mode so Vite HMR inline scripts and websockets continue to work.
+ */
+export function getRendererContentSecurityPolicy(isDev: boolean): string | null {
+  return isDev ? null : PRODUCTION_RENDERER_CSP
+}
+
+/**
+ * Attaches the production Content-Security-Policy response header to non-`wiki-asset:`
+ * document frames. Skips interception when running against the Vite dev server.
+ */
+export function registerRendererCsp(
+  targetSession: CspSessionLike,
+  options: { isDev: boolean }
+): void {
+  const policy = getRendererContentSecurityPolicy(options.isDev)
+  if (!policy) {
+    return
+  }
+
+  const wikiAssetPrefix = `${WIKI_ASSET_SCHEME}:`
+
+  targetSession.webRequest.onHeadersReceived((details, callback) => {
+    const isDocumentFrame =
+      details.resourceType === 'mainFrame' || details.resourceType === 'subFrame'
+    if (!isDocumentFrame || details.url.startsWith(wikiAssetPrefix)) {
+      callback({ responseHeaders: details.responseHeaders })
+      return
+    }
+
+    const nextHeaders: Record<string, string[]> = {}
+    if (details.responseHeaders) {
+      for (const [key, value] of Object.entries(details.responseHeaders)) {
+        if (key.toLowerCase() !== 'content-security-policy') {
+          nextHeaders[key] = value
+        }
+      }
+    }
+    nextHeaders['Content-Security-Policy'] = [policy]
+    callback({ responseHeaders: nextHeaders })
   })
 }

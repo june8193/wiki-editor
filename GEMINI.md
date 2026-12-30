@@ -26,3 +26,9 @@ Single-context layout (`CONTEXT.md` + `docs/adr/` at repo root). See `docs/agent
 ### 사용자 매뉴얼 규칙
 
 - 사용자용 기능이나 단축키를 추가·변경할 때 `docs/manual.md`를 함께 갱신합니다.
+
+## 브라우저 지원 및 런타임 정책
+
+- `wiki-editor`는 **Electron 45 단일 Chromium 런타임 전용** 데스크톱 앱입니다.
+- Safari, Firefox, 구버전 브라우저 등을 위한 범용 브라우저 폴백·폴리필은 추가하지 않습니다.
+- 자동 테스트 환경(`jsdom`)에 없는 최신 웹 플랫폼 API(예: `<dialog>` `showModal()`/`close()`, Popover `showPopover()`/`hidePopover()`)는 테스트 셋업(`src/renderer/src/test/setup.ts`)의 경량 스텁으로만 보완하며, 프로덕션 코드에는 브라우저 분기나 폴리필을 두지 않습니다.

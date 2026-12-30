@@ -1504,30 +1504,28 @@ describe('GitSidebarPanel', () => {
       '메시지 (Ctrl+Enter로 "feature/cta"에 커밋)'
     ) as HTMLTextAreaElement
     expect(input).toHaveAttribute('rows', '1')
+    expect(input.style.height).toBe('')
 
-    let measuredScrollHeight = 28
-    Object.defineProperty(input, 'scrollHeight', {
-      configurable: true,
-      get: () => measuredScrollHeight
-    })
+    const commitInputRule = themeCss.match(/\.git-commit-input\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(commitInputRule).toContain('field-sizing: content')
+    expect(commitInputRule).toContain('width: 100%')
+    expect(commitInputRule).toContain('height: auto')
+    expect(commitInputRule).toContain('min-block-size: 28px')
+    expect(commitInputRule).toContain('max-block-size: 120px')
 
-    // Input expands up to max-height (120px) and shrinks back when cleared
-    measuredScrollHeight = 76
     await user.type(input, 'line 1\nline 2')
-    expect(input.style.height).toBe('76px')
+    expect(input.style.height).toBe('')
 
-    measuredScrollHeight = 220
     await user.type(input, '\nline 3\nline 4\nline 5')
-    expect(input.style.height).toBe('120px')
+    expect(input.style.height).toBe('')
 
-    // Cmd+Enter triggers commit and resets input height on clear
-    measuredScrollHeight = 28
+    // Cmd+Enter triggers commit and clears input without imperative height mutation
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     expect(onCommit).toHaveBeenCalledWith('line 1\nline 2\nline 3\nline 4\nline 5', 'commit')
     await vi.waitFor(() => {
       expect(input.value).toBe('')
     })
-    expect(input.style.height).toBe('28px')
+    expect(input.style.height).toBe('')
 
     // Detached HEAD placeholder updates dynamically
     rerender(
@@ -1984,30 +1982,22 @@ describe('GitSidebarPanel', () => {
       )
 
       const themedRoot = container.firstElementChild as HTMLElement
-      const lightVars = {
+      const statusVars = {
         added: getComputedStyle(themedRoot).getPropertyValue('--git-status-added').trim(),
         modified: getComputedStyle(themedRoot).getPropertyValue('--git-status-modified').trim(),
         deleted: getComputedStyle(themedRoot).getPropertyValue('--git-status-deleted').trim(),
         renamed: getComputedStyle(themedRoot).getPropertyValue('--git-status-renamed').trim()
       }
-      expect(lightVars.added).not.toBe('')
-      expect(lightVars.modified).not.toBe('')
-      expect(lightVars.deleted).not.toBe('')
-      expect(lightVars.renamed).not.toBe('')
-      expect(new Set(Object.values(lightVars)).size).toBe(4)
+      expect(new Set(Object.values(statusVars)).size).toBe(4)
+      for (const value of Object.values(statusVars)) {
+        const match = value.match(/^light-dark\(([^,]+),\s*([^)]+)\)$/)
+        expect(match).not.toBeNull()
+        expect(match![1].trim()).not.toBe(match![2].trim())
+      }
+      expect(getComputedStyle(themedRoot).getPropertyValue('color-scheme').trim()).toBe('light')
 
       themedRoot.setAttribute('data-theme', 'dark')
-      const darkVars = {
-        added: getComputedStyle(themedRoot).getPropertyValue('--git-status-added').trim(),
-        modified: getComputedStyle(themedRoot).getPropertyValue('--git-status-modified').trim(),
-        deleted: getComputedStyle(themedRoot).getPropertyValue('--git-status-deleted').trim(),
-        renamed: getComputedStyle(themedRoot).getPropertyValue('--git-status-renamed').trim()
-      }
-      expect(darkVars.added).not.toBe('')
-      expect(darkVars.modified).not.toBe('')
-      expect(darkVars.deleted).not.toBe('')
-      expect(darkVars.renamed).not.toBe('')
-      expect(darkVars).not.toEqual(lightVars)
+      expect(getComputedStyle(themedRoot).getPropertyValue('color-scheme').trim()).toBe('dark')
 
       expect(getComputedStyle(screen.getByText('deleted.md')).textDecorationLine).toBe(
         'line-through'

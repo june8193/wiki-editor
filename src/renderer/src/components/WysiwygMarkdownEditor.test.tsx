@@ -262,12 +262,9 @@ describe('WysiwygMarkdownEditor', () => {
     expect(floatingRule).toMatch(/width:\s*fit-content/)
     expect(themeCss).toMatch(/\.table-toolbar-icon-btn\[data-tooltip\]::after\s*\{/)
 
-    const lightBlock = themeCss.match(/:root,\s*\[data-theme='light'\]\s*\{[^}]*\}/)?.[0] ?? ''
-    const darkBlock = themeCss.match(/\[data-theme='dark'\]\s*\{[^}]*\}/)?.[0] ?? ''
-    for (const block of [lightBlock, darkBlock]) {
-      expect(block).toContain('--tooltip-bg:')
-      expect(block).toContain('--tooltip-fg:')
-      expect(block).toContain('--danger-subtle-bg:')
+    const rootBlock = themeCss.match(/:root\s*\{[^}]*\}/)?.[0] ?? ''
+    for (const token of ['--tooltip-bg', '--tooltip-fg', '--danger-subtle-bg']) {
+      expect(rootBlock).toMatch(new RegExp(`${token}:\\s*light-dark\\([^)]+\\)`))
     }
   })
 

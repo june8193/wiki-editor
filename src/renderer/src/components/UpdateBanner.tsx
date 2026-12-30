@@ -75,19 +75,12 @@ export function UpdateBanner({
           {status.state === 'error' && `업데이트 확인 실패: ${status.message}`}
         </span>
         {downloadPercent !== null && (
-          <span
+          <progress
             className="update-banner-progress"
-            role="progressbar"
-            aria-valuenow={downloadPercent}
-            aria-valuemin={0}
-            aria-valuemax={100}
+            max={100}
+            value={downloadPercent}
             aria-label="업데이트 다운로드 진행률"
-          >
-            <span
-              className="update-banner-progress-fill"
-              style={{ width: `${downloadPercent}%` }}
-            />
-          </span>
+          />
         )}
       </div>
 
