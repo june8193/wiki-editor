@@ -14,66 +14,58 @@ import {
   DEFAULT_APP_CONFIG,
   validateConfigRaw
 } from '@shared/config'
-import type { SharedBufferHubEvent, SharedBufferStateSnapshot, SyncWindowTabsOptions } from '@shared/documentBuffer'
+import type {
+  SharedBufferHubEvent,
+  SharedBufferStateSnapshot,
+  SyncWindowTabsOptions
+} from '@shared/documentBuffer'
 import {
   DEFAULT_TEXT_ENCODING,
   type TextEncoding,
   type WriteFileWithEncodingOptions
 } from '@shared/encoding'
-import { decodeTextWithEncoding, encodeTextWithEncoding } from '@shared/textEncodingCodec'
 import {
   FRONTMATTER_SCHEMA_DIR,
-  FRONTMATTER_SCHEMA_RELATIVE_PATH,
-  type FrontmatterSchemaLoadResult
+  FRONTMATTER_SCHEMA_RELATIVE_PATH
 } from '@shared/frontmatter'
 import { createEmptyGitStatus, type GitAutoFetchResult } from '@shared/git'
+import {
+  CONFIG_IPC_CHANNELS,
+  MENU_IPC_CHANNELS,
+  WINDOW_IPC_CHANNELS,
+  type AppMenuCommand,
+  type WikiApi,
+  type WikiBufferApi,
+  type WikiClipboardApi,
+  type WikiGitApi,
+  type WikiLogApi,
+  type WikiWorkspaceApi
+} from '@shared/ipc'
+import type { IpcNamespaceApi, WIKI_IPC_CONTRACT } from '@shared/ipcContract'
+import type { RendererLogPayload } from '@shared/logging'
 import {
   WORKSPACE_OUTSIDE_ERROR_MESSAGE,
   hasBlockedPathSegment,
   isPathInsideRoot,
   resolveLexicalPath
 } from '@shared/pathSecurity'
-import type { WorkspaceSearchRequest, WorkspaceSearchResponse } from '@shared/search'
-import type { SymbolCandidateMatch, SymbolQueryRequest } from '@shared/symbol'
+import { SharedDocumentBufferHub } from '@shared/sharedDocumentBufferHub'
+import type { BeforeInputKeyEventLike } from '@shared/tabDragSession'
 import type {
+  TerminalCreateRequest,
   TerminalDataEvent,
   TerminalExitEvent,
   TerminalSessionInfo,
   TerminalShellProfile
 } from '@shared/terminal'
+import { decodeTextWithEncoding, encodeTextWithEncoding } from '@shared/textEncodingCodec'
 import type { AppUpdateStatus } from '@shared/update'
-import type {
-  AppMenuCommand,
-  WikiApi,
-  WikiBufferApi,
-  WikiClipboardApi,
-  WikiDiagramApi,
-  WikiGitApi,
-  WikiLogApi,
-  WikiWorkspaceApi
-} from '@shared/ipc'
-import type {
-  IpcNamespaceApi,
-  WIKI_IPC_CONTRACT
-} from '@shared/ipcContract'
-import {
-  applyWorkspaceStateUpdate,
-  clonePersistedWorkspaceState,
-  createDefaultWorkspaceStateDocument,
-  createEmptyPersistedWorkspaceLayout,
-  findWorkspaceStateInDocument,
-  normalizeWorkspaceStateDocument,
-  type PersistedWorkspaceState,
-  type WorkspaceStateDocument
-} from '@shared/workspaceState'
-import { SharedDocumentBufferHub } from '@shared/sharedDocumentBufferHub'
-import type { BeforeInputKeyEventLike } from '@shared/tabDragSession'
 import {
   AUXILIARY_WINDOW_DEFAULT_HEIGHT,
   AUXILIARY_WINDOW_DEFAULT_WIDTH,
   MAIN_WINDOW_DEFAULT_HEIGHT,
   MAIN_WINDOW_DEFAULT_WIDTH,
-  type ActiveTabDragSession,
+  WINDOW_ROLE_QUERY_PARAM,
   type ScreenLike,
   type TabTransferPayload,
   type WindowBounds,
@@ -110,6 +102,48 @@ import {
   WorkspaceQueryAndSchemaHub,
   type WorkspaceQueryStorageListOptions
 } from '@shared/workspaceQueryAndSchema'
+import {
+  applyWorkspaceStateUpdate,
+  clonePersistedWorkspaceState,
+  createDefaultWorkspaceStateDocument,
+  createEmptyPersistedWorkspaceLayout,
+  findWorkspaceStateInDocument,
+  normalizeWorkspaceStateDocument,
+  type PersistedWorkspaceState,
+  type WorkspaceStateDocument
+} from '@shared/workspaceState'
+import type { ConfigService } from '../../../main/config/ConfigService'
+import type { GitService } from '../../../main/git/GitService'
+import {
+  createInMemoryIpcLoopback,
+  type InMemoryLoopbackRenderer
+} from '../../../main/ipc/inMemoryIpcLoopback'
+import type { WebContentsLike } from '../../../main/ipc/ipcHelpers'
+import {
+  type BufferWebContentsLike,
+  createSharedDocumentBufferHub
+} from '../../../main/ipc/registerBufferIpc'
+import type {
+  SaveDiagramDialogOptions,
+  SaveDiagramDialogResult
+} from '../../../main/ipc/registerDiagramIpc'
+import {
+  type MainIpcSession,
+  type MainIpcWindowHost,
+  registerMainIpc
+} from '../../../main/ipc/registerMainIpc'
+import type { LogService } from '../../../main/logging/LogService'
+import type { TerminalService } from '../../../main/terminal/TerminalService'
+import type { AutoUpdateService } from '../../../main/update/AutoUpdateService'
+import type { WorkspaceFsService } from '../../../main/workspace/WorkspaceFsService'
+import type { WorkspaceStateService } from '../../../main/workspace/WorkspaceStateService'
+import { createWikiApi } from '../../../preload/wikiApi'
+
+export interface VirtualDiagramOptions {
+  copyImage?: (pngBytes: Uint8Array) => void | Promise<void>
+  showSaveDialog?: (options: SaveDiagramDialogOptions) => Promise<SaveDiagramDialogResult>
+  writeFile?: (filePath: string, data: Buffer | string) => Promise<void>
+}
 
 export interface VirtualFsOptions {
   workspaces?: Record<string, Record<string, string | null>>
@@ -117,9 +151,12 @@ export interface VirtualFsOptions {
   workspaceStates?: Record<string, Partial<PersistedWorkspaceState>>
   selectedFolder?: string | null
   git?: Partial<WikiGitApi>
-  diagram?: Partial<WikiDiagramApi>
+  diagram?: VirtualDiagramOptions
   log?: WikiLogApi
   clipboard?: Partial<WikiClipboardApi>
+  readFile?: (filePath: string, next: () => Promise<string>) => Promise<string>
+  writeFile?: (filePath: string, content: string, next: () => Promise<void>) => Promise<void>
+  readConfigRaw?: (next: () => Promise<string>) => Promise<string>
   ingestImage?: WikiWorkspaceApi['ingestImage']
   getPathForFile?: WikiWorkspaceApi['getPathForFile']
   screen?: ScreenLike
@@ -229,7 +266,10 @@ export interface InMemoryWindowHandle {
   destroy: () => void
 }
 
-/** Creates a WikiBufferApi facade backed directly by a SharedDocumentBufferHub instance. */
+/**
+ * Creates a WikiBufferApi facade backed directly by a SharedDocumentBufferHub instance.
+ * Retained for isolated store unit tests that exercise buffer sync without the full IPC stack.
+ */
 export function createHubBufferApi(
   hub: SharedDocumentBufferHub,
   windowId: number,
@@ -335,13 +375,13 @@ interface InMemorySessionServices extends WindowSessionServices {
   readonly sessionId: number
   readonly hub: SharedDocumentBufferHub
   readonly queryAndSchemaHub: WorkspaceQueryAndSchemaHub
-  primaryApi: WikiApi | null
+  readonly workspaceService: WorkspaceFsService
+  readonly terminalService: InMemoryTerminalService
+  readonly ipcSession: MainIpcSession & { getTargets: () => BufferWebContentsLike[] }
   activeRoot: string | null
   workspaceListeners: Set<(event: WorkspaceChangeEvent) => void>
   rootChangedListeners: Set<(rootPath: string | null) => Promise<void> | void>
   schemaWatchers: Set<() => void>
-  bufferListenerSets: Set<Set<(event: SharedBufferHubEvent) => void>>
-  dragListenersByWindow: Map<number, Set<(session: ActiveTabDragSession | null) => void>>
   auxiliaryHandles: InMemoryWindowHandle[]
   watchActive: boolean
   watchCalls: number
@@ -350,39 +390,183 @@ interface InMemorySessionServices extends WindowSessionServices {
   auxUnwatchCalls: number
 }
 
+interface InMemoryTerminalService {
+  service: TerminalService
+  emitData: (event: TerminalDataEvent) => void
+  emitExit: (event: TerminalExitEvent) => void
+  ownsSession: (sessionId: string) => boolean
+  dispose: () => void
+}
+
+interface InMemoryDiagramImage {
+  isEmpty(): boolean
+  readonly bytes: Uint8Array
+}
+
+const DEFAULT_TERMINAL_PROFILES: TerminalShellProfile[] = [
+  { id: 'pwsh', label: 'PowerShell', executable: 'pwsh.exe', args: ['-NoLogo'], isDefault: true },
+  { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: [], isDefault: false }
+]
+
+function createInMemoryGitService(overrides: Partial<WikiGitApi> = {}): GitService {
+  const defaults: WikiGitApi = {
+    status: async (workspacePath) => createEmptyGitStatus(false, workspacePath),
+    init: async (workspacePath) => ({
+      ...createEmptyGitStatus(true, workspacePath),
+      branch: 'main',
+      isUnborn: true
+    }),
+    stage: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    stageAll: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    unstage: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    unstageAll: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    discard: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    discardAll: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    commit: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    branches: async () => ({ current: null, isDetached: false, branches: [] }),
+    checkout: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    pull: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    push: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    fetch: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    autoFetch: async (workspacePath): Promise<GitAutoFetchResult> => ({
+      status: await defaults.status(workspacePath),
+      skipped: 'no-remote'
+    }),
+    sync: async (workspacePath) => ({
+      status: createEmptyGitStatus(true, workspacePath),
+      pulled: true,
+      pushed: true,
+      summary: '동기화 완료'
+    }),
+    log: async () => ({ commits: [], hasMore: false }),
+    commitDetail: async (_workspacePath, commitHash) => ({
+      hash: commitHash,
+      shortHash: commitHash.slice(0, 7),
+      parents: [],
+      subject: '',
+      body: '',
+      authorName: '',
+      authorEmail: '',
+      committedAt: '',
+      files: []
+    }),
+    diff: async (_workspacePath, request) => ({
+      path: request.path,
+      ...(request.origPath ? { origPath: request.origPath } : {}),
+      status: request.status,
+      isBinary: false,
+      isTruncated: false,
+      existsInWorkspace: true,
+      rawPatch: ''
+    }),
+    diffContents: async () => ({
+      oldContent: null,
+      newContent: null,
+      oldLabel: 'HEAD',
+      newLabel: 'Working Tree',
+      isBinary: false,
+      isTruncated: false
+    }),
+    readBlobSnapshot: async (_workspacePath, request) => ({
+      path: request.path,
+      scope: request.scope,
+      isBinary: false,
+      isTruncated: false,
+      existsInWorkspace: true,
+      encoding: 'utf-8',
+      content: ''
+    }),
+    compareRefs: async () => ({
+      defaultBaseRef: null,
+      currentRef: null,
+      worktrees: [],
+      localBranches: [],
+      remoteBranches: []
+    }),
+    compareSummary: async (_workspacePath, request) => ({
+      baseRef: request.baseRef,
+      compareRef: request.compareRef,
+      mode: request.mode,
+      mergeBaseHash: null,
+      totalAdditions: 0,
+      totalDeletions: 0,
+      files: [],
+      commits: []
+    }),
+    stashList: async () => [],
+    stashDetail: async (_workspacePath, stashRef) => ({
+      ref: stashRef,
+      hash: '0000000000000000000000000000000000000000',
+      branch: null,
+      message: '',
+      createdAt: '',
+      files: []
+    }),
+    stashCreate: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    stashApply: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    stashPop: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
+    stashDrop: async () => [],
+    stashClear: async () => [],
+    ...overrides
+  }
+  return defaults as unknown as GitService
+}
+
+function createInMemoryLogService(rendererLog?: WikiLogApi): LogService {
+  const noop = async (): Promise<void> => {}
+  return {
+    write: async (entry: Record<string, unknown>) => {
+      if (entry.process === 'renderer' && rendererLog) {
+        const payload: RendererLogPayload = {
+          level: entry.level as RendererLogPayload['level'],
+          category: entry.category as RendererLogPayload['category'],
+          message: entry.message as string,
+          ...(entry.data !== undefined ? { data: entry.data as Record<string, unknown> } : {}),
+          ...(entry.error !== undefined ? { error: entry.error as RendererLogPayload['error'] } : {})
+        }
+        await rendererLog.write(payload)
+      }
+    },
+    debug: noop,
+    info: noop,
+    warn: noop,
+    error: noop
+  } as unknown as LogService
+}
+
 /**
- * Creates a multi-window in-memory WikiApi test harness backed by `WindowSessionCoordinator`
- * for isolated per-main-window workspace sessions, shared buffer hubs, and global config broadcasts.
+ * Creates a multi-window in-memory WikiApi test harness that runs every IPC call through the
+ * production `createWikiApi` -> in-memory IPC loopback -> `registerMainIpc` -> backing adapters
+ * seam, including real session, workspace-root, and protocol security guards.
  */
 export function createMultiWindowWikiHarness(
   initialOverrides: Partial<AppConfig> = {},
   fsOptions: VirtualFsOptions = {}
 ): MultiWindowWikiHarness {
-  let state: AppConfig = {
+  const loopback = createInMemoryIpcLoopback()
+  const configPath = 'C:\\Users\\test\\AppData\\Roaming\\wiki-editor\\config.json'
+  let configState: AppConfig = {
     ...cloneAppConfig(DEFAULT_APP_CONFIG),
     ...initialOverrides
   }
   const configListeners = new Set<(config: AppConfig) => void>()
-  const configPath = 'C:\\Users\\test\\AppData\\Roaming\\wiki-editor\\config.json'
 
   const dirs = new Set<string>()
   const files = new Map<string, string>()
   const fileEncodings = new Map<string, TextEncoding>()
   const readDirCalls: string[] = []
   const copiedTexts: string[] = []
+
   const terminalSessions = new Map<string, TerminalSessionInfo>()
   const terminalClosedIds: string[] = []
   const terminalWrites: Array<{ sessionId: string; data: string }> = []
   const terminalResizes: Array<{ sessionId: string; cols: number; rows: number }> = []
-  const terminalDataListeners = new Set<(event: TerminalDataEvent) => void>()
-  const terminalExitListeners = new Set<(event: TerminalExitEvent) => void>()
+  const terminalServices = new Set<InMemoryTerminalService>()
+  let nextTerminalSessionSeq = 1
+
   const updateListeners = new Set<(status: AppUpdateStatus) => void>()
   let currentUpdateStatus: AppUpdateStatus = { state: 'idle' }
-  let nextTerminalSessionSeq = 1
-  const defaultProfiles: TerminalShellProfile[] = [
-    { id: 'pwsh', label: 'PowerShell', executable: 'pwsh.exe', args: ['-NoLogo'], isDefault: true },
-    { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: [], isDefault: false }
-  ]
+
   const seededWorkspaces: Record<string, PersistedWorkspaceState> = {}
   for (const [rawKey, partial] of Object.entries(fsOptions.workspaceStates ?? {})) {
     const rootPath = partial.rootPath ?? rawKey
@@ -396,11 +580,14 @@ export function createMultiWindowWikiHarness(
   let workspaceStateDoc: WorkspaceStateDocument = fsOptions.workspaceStates
     ? normalizeWorkspaceStateDocument({ version: 1, workspaces: seededWorkspaces })
     : createDefaultWorkspaceStateDocument()
+
   const selectedFolder: string | null = fsOptions.selectedFolder ?? null
   let nextWindowId = 1
   const mainHandles: InMemoryWindowHandle[] = []
   const auxiliaryHandles: InMemoryWindowHandle[] = []
   const handlesByWindowId = new Map<number, InMemoryWindowHandle>()
+  const renderersByWindowId = new Map<number, InMemoryLoopbackRenderer>()
+  const windowIdsBySender = new WeakMap<object, number>()
   const allServicesById = new Map<number, InMemorySessionServices>()
   const screen: ScreenLike = fsOptions.screen ?? {
     getDisplayNearestPoint: () => ({
@@ -430,6 +617,84 @@ export function createMultiWindowWikiHarness(
       }
     }
   }
+
+  const applyAndBroadcastConfig = (nextState: AppConfig): AppConfig => {
+    configState = cloneAppConfig(nextState)
+    const snapshot = cloneAppConfig(configState)
+    for (const listener of configListeners) {
+      listener(snapshot)
+    }
+    return cloneAppConfig(snapshot)
+  }
+
+  const configService = {
+    get: async () => cloneAppConfig(configState),
+    update: async (patch: Partial<AppConfig>) =>
+      applyAndBroadcastConfig({ ...configState, ...patch, version: 1 }),
+    getConfigPath: () => configPath,
+    readRaw: async () => {
+      const readDefault = async (): Promise<string> => JSON.stringify(configState, null, 2)
+      return fsOptions.readConfigRaw ? fsOptions.readConfigRaw(readDefault) : readDefault()
+    },
+    saveRaw: async (raw: string) => applyAndBroadcastConfig(validateConfigRaw(raw)),
+    toggleFavoriteWorkspace: async (workspacePath: string, name?: string) =>
+      applyAndBroadcastConfig({
+        ...configState,
+        favoriteWorkspaces: toggleFavoriteWorkspace(
+          configState.favoriteWorkspaces,
+          workspacePath,
+          name
+        )
+      }),
+    removeFavoriteWorkspace: async (workspacePath: string) =>
+      applyAndBroadcastConfig({
+        ...configState,
+        favoriteWorkspaces: removeFavoriteWorkspace(configState.favoriteWorkspaces, workspacePath)
+      }),
+    recordRecentWorkspace: async (workspacePath: string) =>
+      applyAndBroadcastConfig({
+        ...configState,
+        recentWorkspaces: recordRecentWorkspace(configState.recentWorkspaces, workspacePath)
+      }),
+    onChanged: (listener: (config: AppConfig) => void) => {
+      configListeners.add(listener)
+      return () => {
+        configListeners.delete(listener)
+      }
+    }
+  } as unknown as ConfigService
+
+  const workspaceStateService = {
+    getWorkspaceState: async (rootPath: string) =>
+      findWorkspaceStateInDocument(workspaceStateDoc, rootPath),
+    saveWorkspaceState: async (
+      rootPath: string,
+      update: Parameters<typeof applyWorkspaceStateUpdate>[2]
+    ) => {
+      const { document: nextDoc, workspaceState } = applyWorkspaceStateUpdate(
+        workspaceStateDoc,
+        rootPath,
+        update
+      )
+      workspaceStateDoc = nextDoc
+      return clonePersistedWorkspaceState(workspaceState)
+    }
+  } as unknown as WorkspaceStateService
+
+  const updateService = {
+    checkForUpdates: async () => currentUpdateStatus,
+    getStatus: () => currentUpdateStatus,
+    quitAndInstall: async () => false,
+    onStatusChanged: (listener: (status: AppUpdateStatus) => void) => {
+      updateListeners.add(listener)
+      return () => {
+        updateListeners.delete(listener)
+      }
+    }
+  } as unknown as AutoUpdateService
+
+  const logService = createInMemoryLogService(fsOptions.log)
+  const gitService = createInMemoryGitService(fsOptions.git)
 
   const listSessionWorkspaceFiles = (
     session: InMemorySessionServices,
@@ -466,6 +731,33 @@ export function createMultiWindowWikiHarness(
   const notifySessionSchemaWatchers = (session: InMemorySessionServices): void => {
     for (const watcher of [...session.schemaWatchers]) {
       watcher()
+    }
+  }
+
+  const readVirtualFileEntry = (
+    session: InMemorySessionServices,
+    filePath: string
+  ): { normalized: string; content: string } => {
+    const normalized = resolveVirtualTargetInSession(session, filePath)
+    const content = files.get(normalized)
+    if (content === undefined) {
+      throw new Error(`파일을 찾을 수 없습니다: ${filePath}`)
+    }
+    return { normalized, content }
+  }
+
+  const dispatchTerminalEvent = (
+    sessionId: string,
+    notify: (service: InMemoryTerminalService) => void
+  ): void => {
+    for (const service of terminalServices) {
+      if (service.ownsSession(sessionId)) {
+        notify(service)
+        return
+      }
+    }
+    for (const service of terminalServices) {
+      notify(service)
     }
   }
 
@@ -572,24 +864,6 @@ export function createMultiWindowWikiHarness(
     }
   }
 
-  let coordinator!: WindowSessionCoordinator<InMemorySessionServices>
-
-  const applyAndBroadcast = (nextState: AppConfig): AppConfig => {
-    state = cloneAppConfig(nextState)
-    coordinator.forEachSession((session) => {
-      session.services.hub.setAutoSaveConfig({
-        autoSave: state.autoSave,
-        autoSaveDelayMs: state.autoSaveDelayMs
-      })
-      void session.services.hub.refreshCleanConfig().catch(() => undefined)
-    })
-    const snapshot = cloneAppConfig(state)
-    for (const listener of configListeners) {
-      listener(snapshot)
-    }
-    return cloneAppConfig(snapshot)
-  }
-
   const findVirtualDir = (rawPath: string): string | null => {
     const normalized = normalizePosix(rawPath)
     if (dirs.has(normalized)) {
@@ -619,6 +893,137 @@ export function createMultiWindowWikiHarness(
     return resolvedDir
   }
 
+  const resolveWindowIdFromSender = (sender: unknown): number | undefined => {
+    if (!sender || typeof sender !== 'object') {
+      return undefined
+    }
+    return windowIdsBySender.get(sender)
+  }
+
+  const getLiveRenderers = (
+    predicate?: (handle: InMemoryWindowHandle) => boolean
+  ): BufferWebContentsLike[] => {
+    const targets: BufferWebContentsLike[] = []
+    for (const [windowId, renderer] of renderersByWindowId) {
+      if (renderer.sender.isDestroyed()) continue
+      if (predicate) {
+        const handle = handlesByWindowId.get(windowId)
+        if (!handle || !predicate(handle)) continue
+      }
+      targets.push(renderer.sender)
+    }
+    return targets
+  }
+
+  const mapWindowIdsToTargets = (windowIds: number[]): WebContentsLike[] => {
+    const targets: WebContentsLike[] = []
+    for (const windowId of windowIds) {
+      const renderer = renderersByWindowId.get(windowId)
+      if (renderer && !renderer.sender.isDestroyed()) {
+        targets.push(renderer.sender)
+      }
+    }
+    return targets
+  }
+
+  const createInMemoryTerminalService = (
+    getActiveRoot: () => string | null
+  ): InMemoryTerminalService => {
+    const dataListeners = new Set<(event: TerminalDataEvent) => void>()
+    const exitListeners = new Set<(event: TerminalExitEvent) => void>()
+    const ownedSessionIds = new Set<string>()
+
+    const closeSingle = (sessionId: string): void => {
+      if (!ownedSessionIds.has(sessionId)) return
+      terminalClosedIds.push(sessionId)
+      const existing = terminalSessions.get(sessionId)
+      if (existing) {
+        terminalSessions.set(sessionId, { ...existing, isRunning: false })
+      }
+    }
+
+    const service = {
+      listProfiles: async () =>
+        DEFAULT_TERMINAL_PROFILES.map((profile) => ({ ...profile, args: [...profile.args] })),
+      createSession: async (request: TerminalCreateRequest) => {
+        const activeRoot = getActiveRoot()
+        if (!activeRoot) {
+          throw new Error('열린 워크스페이스가 없습니다.')
+        }
+        const profile =
+          DEFAULT_TERMINAL_PROFILES.find((candidate) => candidate.id === request.profileId) ??
+          DEFAULT_TERMINAL_PROFILES[0]
+        const id = `term-${nextTerminalSessionSeq++}`
+        const info: TerminalSessionInfo = {
+          id,
+          profileId: profile.id,
+          title: profile.label,
+          cwd: activeRoot,
+          pid: 1000 + nextTerminalSessionSeq,
+          isRunning: true
+        }
+        ownedSessionIds.add(id)
+        terminalSessions.set(id, info)
+        return { ...info }
+      },
+      write: (sessionId: string, data: string) => {
+        terminalWrites.push({ sessionId, data })
+      },
+      resize: (sessionId: string, cols: number, rows: number) => {
+        terminalResizes.push({ sessionId, cols, rows })
+      },
+      closeSession: (sessionId: string) => {
+        closeSingle(sessionId)
+      },
+      closeAllSessions: () => {
+        for (const id of [...ownedSessionIds]) {
+          closeSingle(id)
+        }
+      },
+      onData: (listener: (event: TerminalDataEvent) => void) => {
+        dataListeners.add(listener)
+        return () => {
+          dataListeners.delete(listener)
+        }
+      },
+      onExit: (listener: (event: TerminalExitEvent) => void) => {
+        exitListeners.add(listener)
+        return () => {
+          exitListeners.delete(listener)
+        }
+      }
+    } as unknown as TerminalService
+
+    const entry: InMemoryTerminalService = {
+      service,
+      emitData: (event) => {
+        for (const listener of [...dataListeners]) {
+          listener(event)
+        }
+      },
+      emitExit: (event) => {
+        const existing = terminalSessions.get(event.sessionId)
+        if (existing) {
+          terminalSessions.set(event.sessionId, { ...existing, isRunning: false })
+        }
+        for (const listener of [...exitListeners]) {
+          listener(event)
+        }
+      },
+      ownsSession: (sessionId) => ownedSessionIds.has(sessionId),
+      dispose: () => {
+        dataListeners.clear()
+        exitListeners.clear()
+        ownedSessionIds.clear()
+        terminalServices.delete(entry)
+      }
+    }
+    terminalServices.add(entry)
+    return entry
+  }
+
+  let coordinator!: WindowSessionCoordinator<InMemorySessionServices>
+
   coordinator = new WindowSessionCoordinator<InMemorySessionServices>({
     screen,
     resolveValidWorkspacePath: resolveVirtualWorkspacePath,
@@ -628,40 +1033,61 @@ export function createMultiWindowWikiHarness(
     },
     createSessionServices: (sessionId) => {
       let activeRoot: string | null = null
-      let primaryApi: WikiApi | null = null
       const workspaceListeners = new Set<(event: WorkspaceChangeEvent) => void>()
       const rootChangedListeners = new Set<(rootPath: string | null) => Promise<void> | void>()
       const schemaWatchers = new Set<() => void>()
-      const bufferListenerSets = new Set<Set<(event: SharedBufferHubEvent) => void>>()
-      const dragListenersByWindow = new Map<
-        number,
-        Set<(session: ActiveTabDragSession | null) => void>
-      >()
 
-      const hub = new SharedDocumentBufferHub({
-        initialAutoSaveConfig: {
-          autoSave: state.autoSave,
-          autoSaveDelayMs: state.autoSaveDelayMs
+      let session!: InMemorySessionServices
+
+      const workspaceService = {
+        getWorkspaceRoot: () => activeRoot,
+        readDir: async (dirPath?: string) => {
+          if (!activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
+          return listDir(session, dirPath ?? activeRoot)
         },
-        storage: {
-          readWorkspaceFile: (filePath) => primaryApi!.workspace.readFile(filePath),
-          readWorkspaceFileWithEncoding: async (filePath, forcedEncoding) => {
-            const content = await primaryApi!.workspace.readFile(filePath)
-            const normalized = normalizePosix(filePath)
+        listMarkdownFiles: async () =>
+          listSessionWorkspaceFiles(session, { filterFileName: isMarkdownFileName }),
+        readFile: async (filePath: string) => {
+          const readDefault = async (): Promise<string> =>
+            readVirtualFileEntry(session, filePath).content
+          return fsOptions.readFile ? fsOptions.readFile(filePath, readDefault) : readDefault()
+        },
+        readFileWithEncoding: async (filePath: string, forcedEncoding?: TextEncoding) => {
+          const readDefault = async (): Promise<{ content: string; encoding: TextEncoding }> => {
+            const { normalized, content } = readVirtualFileEntry(session, filePath)
             const storedEncoding = fileEncodings.get(normalized) ?? DEFAULT_TEXT_ENCODING
             if (!forcedEncoding || forcedEncoding === storedEncoding) {
               return { content, encoding: storedEncoding }
             }
             const rawBytes = encodeTextWithEncoding(content, storedEncoding, { allowLossy: true })
-            const redecoded = decodeTextWithEncoding(rawBytes, forcedEncoding)
-            return { content: redecoded, encoding: forcedEncoding }
-          },
-          writeWorkspaceFile: async (
-            filePath,
-            content,
-            options?: WriteFileWithEncodingOptions
-          ) => {
-            const normalized = normalizePosix(filePath)
+            return {
+              content: decodeTextWithEncoding(rawBytes, forcedEncoding),
+              encoding: forcedEncoding
+            }
+          }
+          if (!fsOptions.readFile) {
+            return readDefault()
+          }
+          let cachedEncoding: TextEncoding | undefined
+          const content = await fsOptions.readFile(filePath, async () => {
+            const result = await readDefault()
+            cachedEncoding = result.encoding
+            return result.content
+          })
+          const encoding =
+            cachedEncoding ??
+            forcedEncoding ??
+            fileEncodings.get(resolveVirtualTargetInSession(session, filePath)) ??
+            DEFAULT_TEXT_ENCODING
+          return { content, encoding }
+        },
+        writeFile: async (
+          filePath: string,
+          content: string,
+          options?: WriteFileWithEncodingOptions
+        ) => {
+          const writeDefault = async (): Promise<void> => {
+            const normalized = resolveVirtualTargetInSession(session, filePath)
             if (!files.has(normalized) && !dirs.has(parentDirOf(normalized))) {
               throw new Error(`경로를 찾을 수 없습니다: ${filePath}`)
             }
@@ -674,20 +1100,257 @@ export function createMultiWindowWikiHarness(
                 ? decodeTextWithEncoding(encodedBytes, 'euc-kr')
                 : content
             fileEncodings.set(normalized, encoding)
-            await primaryApi!.workspace.writeFile(filePath, persistedContent)
-          },
-          readWorkspaceDirectory: (dirPath) => primaryApi!.workspace.readDir(dirPath),
-          getConfigPath: () => primaryApi!.config.getConfigPath(),
-          readConfigRaw: () => primaryApi!.config.readRaw(),
-          saveConfigRaw: (raw) => primaryApi!.config.saveRaw(raw)
-        }
-      })
-
-      const unsubscribeHubForward = hub.subscribe((event) => {
-        for (const listenerSet of bufferListenerSets) {
-          for (const listener of listenerSet) {
-            listener(event)
+            files.set(normalized, persistedContent)
+            if (
+              activeRoot &&
+              normalized === `${activeRoot}/${FRONTMATTER_SCHEMA_RELATIVE_PATH}`
+            ) {
+              notifySessionSchemaWatchers(session)
+            }
           }
+          if (fsOptions.writeFile) {
+            await fsOptions.writeFile(filePath, content, writeDefault)
+            return
+          }
+          await writeDefault()
+        },
+        createEntry: async (
+          parentDirPath: string,
+          name: string,
+          kind: WorkspaceEntryKind,
+          initialContent = ''
+        ) => {
+          if (!activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
+          const parent = resolveVirtualTargetInSession(
+            session,
+            parentDirPath === '.' ? activeRoot : parentDirPath
+          )
+          const target = resolveVirtualTargetInSession(session, `${parent}/${name}`)
+          if (dirs.has(target) || files.has(target)) {
+            throw new Error(`이미 존재하는 파일 또는 폴더입니다: ${name}`)
+          }
+          if (kind === 'directory') {
+            dirs.add(target)
+          } else {
+            files.set(target, initialContent)
+          }
+          return {
+            name,
+            path: target,
+            relativePath: target.slice(activeRoot.length + 1),
+            kind
+          }
+        },
+        renameEntry: async (targetPath: string, newName: string) => {
+          if (!activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
+          const target = resolveVirtualTargetInSession(session, targetPath)
+          const next = resolveVirtualTargetInSession(session, `${parentDirOf(target)}/${newName}`)
+          if (dirs.has(next) || files.has(next)) {
+            throw new Error(`이미 존재하는 이름입니다: ${newName}`)
+          }
+          if (files.has(target)) {
+            return relocateVirtualEntry(session, target, next, 'file')
+          }
+          if (dirs.has(target)) {
+            return relocateVirtualEntry(session, target, next, 'directory')
+          }
+          throw new Error(`경로를 찾을 수 없습니다: ${targetPath}`)
+        },
+        moveEntries: async (
+          sourcePaths: string[],
+          targetDirPath: string
+        ): Promise<WorkspaceMovedEntry[]> => {
+          if (!activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
+          const targetDir = resolveVirtualTargetInSession(
+            session,
+            targetDirPath === '.' ? activeRoot : targetDirPath
+          )
+          if (!dirs.has(targetDir)) {
+            throw new Error(`폴더를 찾을 수 없습니다: ${targetDirPath}`)
+          }
+          if (sourcePaths.length === 0) return []
+
+          const resolved: Array<{ path: string; kind: WorkspaceEntryKind }> = []
+          for (const rawSource of sourcePaths) {
+            const source = resolveVirtualTargetInSession(
+              session,
+              rawSource === '.' ? activeRoot : rawSource
+            )
+            if (source === activeRoot) {
+              throw new Error('워크스페이스 루트 폴더는 이동할 수 없습니다.')
+            }
+            if (dirs.has(source)) {
+              resolved.push({ path: source, kind: 'directory' })
+            } else if (files.has(source)) {
+              resolved.push({ path: source, kind: 'file' })
+            } else {
+              throw new Error(`경로를 찾을 수 없습니다: ${rawSource}`)
+            }
+          }
+
+          const topLevel = filterTopLevelWorkspaceItems(
+            resolved,
+            (item) => item.path,
+            (item) => item.kind === 'directory'
+          )
+
+          const plannedKeys = new Set<string>()
+          const existingKeys = new Set(
+            [...dirs, ...files.keys()].map((item) => getWorkspacePathKey(item))
+          )
+          const plans: Array<{ oldPath: string; nextPath: string; kind: WorkspaceEntryKind }> = []
+
+          for (const item of topLevel) {
+            if (
+              item.kind === 'directory' &&
+              isNestedOrSameWorkspacePath(targetDir, item.path)
+            ) {
+              throw new Error('폴더를 자기 자신이나 하위 폴더로 이동할 수 없습니다.')
+            }
+            if (parentDirOf(item.path) === targetDir) {
+              continue
+            }
+            const name = baseNameOf(item.path)
+            const nextPath = `${targetDir}/${name}`
+            const nextKey = getWorkspacePathKey(nextPath)
+            if (plannedKeys.has(nextKey) || existingKeys.has(nextKey)) {
+              throw new Error(`이미 존재하는 이름입니다: ${name}`)
+            }
+            plannedKeys.add(nextKey)
+            plans.push({ oldPath: item.path, nextPath, kind: item.kind })
+          }
+
+          const moved: WorkspaceMovedEntry[] = []
+          for (const plan of plans) {
+            moved.push({
+              oldPath: plan.oldPath,
+              entry: relocateVirtualEntry(session, plan.oldPath, plan.nextPath, plan.kind)
+            })
+          }
+          return moved
+        },
+        deleteEntry: async (targetPath: string) => {
+          const target = resolveVirtualTargetInSession(session, targetPath)
+          if (files.has(target)) {
+            files.delete(target)
+            notifySessionSchemaWatchers(session)
+            return
+          }
+          if (dirs.has(target)) {
+            for (const d of [...dirs]) {
+              if (d === target || d.startsWith(`${target}/`)) dirs.delete(d)
+            }
+            for (const f of [...files.keys()]) {
+              if (f.startsWith(`${target}/`)) files.delete(f)
+            }
+            notifySessionSchemaWatchers(session)
+            return
+          }
+          throw new Error(`경로를 찾을 수 없습니다: ${targetPath}`)
+        },
+        ingestImage: async (
+          input: WorkspaceImageIngestInput
+        ): Promise<WorkspaceImageIngestResult> => {
+          if (fsOptions.ingestImage) {
+            return fsOptions.ingestImage(input)
+          }
+          if (!activeRoot) {
+            throw new Error('열린 워크스페이스가 없습니다.')
+          }
+          const docPosix = normalizePosix(input.documentPath)
+          const docDir = parentDirOf(docPosix)
+
+          const saveAsset = (stem: string, ext: string): WorkspaceImageIngestResult => {
+            const assetsDir = `${docDir}/assets`
+            dirs.add(assetsDir)
+            for (let index = 0; index < 100; index += 1) {
+              const nextStem = index === 0 ? stem : `${stem}-${index}`
+              const fileName = `${nextStem}${ext}`
+              const savedPath = `${assetsDir}/${fileName}`
+              if (!files.has(savedPath)) {
+                files.set(savedPath, `<binary:${fileName}>`)
+                return {
+                  markdownPath: toMarkdownRelativeImagePath(`assets/${fileName}`),
+                  altText: nextStem,
+                  savedPath
+                }
+              }
+            }
+            throw new Error('collision limit')
+          }
+
+          if (input.source.kind === 'clipboard') {
+            const ext = getImageExtensionForMimeType(input.source.mimeType)
+            if (!ext) {
+              throw new Error(`지원하지 않는 이미지 형식입니다: ${input.source.mimeType}`)
+            }
+            const docName = baseNameOf(docPosix)
+            const docStem = docName.replace(/\.[^.]+$/, '') || 'image'
+            return saveAsset(`${docStem}-20260402-090507`, ext)
+          }
+
+          if (input.source.kind === 'fileBytes') {
+            const base = baseNameOf(input.source.fileName)
+            if (!isSupportedImageFile(base)) {
+              throw new Error(`지원하지 않는 이미지 파일입니다: ${base}`)
+            }
+            const dot = base.lastIndexOf('.')
+            return saveAsset(base.slice(0, dot), base.slice(dot).toLowerCase())
+          }
+
+          const candidate = normalizePosix(input.source.filePath)
+          if (!isSupportedImageFile(candidate)) {
+            throw new Error(`지원하지 않는 이미지 파일입니다: ${candidate}`)
+          }
+          if (isPathInsideRoot(activeRoot, candidate)) {
+            const docParts = docDir.split('/').filter(Boolean)
+            const targetParts = candidate.split('/').filter(Boolean)
+            let common = 0
+            while (
+              common < docParts.length &&
+              common < targetParts.length &&
+              docParts[common].toLowerCase() === targetParts[common].toLowerCase()
+            ) {
+              common += 1
+            }
+            const relParts = [
+              ...Array(docParts.length - common).fill('..'),
+              ...targetParts.slice(common)
+            ]
+            const base = baseNameOf(candidate)
+            const dot = base.lastIndexOf('.')
+            return {
+              markdownPath: toMarkdownRelativeImagePath(relParts.join('/')),
+              altText: dot > 0 ? base.slice(0, dot) : base,
+              savedPath: candidate
+            }
+          }
+          const base = baseNameOf(candidate)
+          const dot = base.lastIndexOf('.')
+          return saveAsset(base.slice(0, dot), base.slice(dot).toLowerCase())
+        },
+        watch: (listener: (event: WorkspaceChangeEvent) => void) => {
+          workspaceListeners.add(listener)
+          session.watchActive = true
+          session.watchCalls += 1
+          return () => {
+            workspaceListeners.delete(listener)
+          }
+        },
+        unwatch: () => {
+          session.watchActive = false
+          session.unwatchCalls += 1
+          workspaceListeners.clear()
+        }
+      } as unknown as WorkspaceFsService
+
+      const hub = createSharedDocumentBufferHub({
+        workspaceService,
+        configService,
+        logService,
+        initialAutoSaveConfig: {
+          autoSave: configState.autoSave,
+          autoSaveDelayMs: configState.autoSaveDelayMs
         }
       })
 
@@ -740,17 +1403,42 @@ export function createMultiWindowWikiHarness(
         }
       })
 
-      const session: InMemorySessionServices = {
+      const terminalService = createInMemoryTerminalService(() => activeRoot)
+
+      const getSessionTargets = (): BufferWebContentsLike[] =>
+        getLiveRenderers((handle) => handle.sessionId === sessionId)
+
+      const ipcSession: MainIpcSession & { getTargets: () => BufferWebContentsLike[] } = {
+        hub,
+        queryAndSchemaHub,
+        workspaceService,
+        terminalService: terminalService.service,
+        getTargets: getSessionTargets,
+        resolveWindowId: (sender) => resolveWindowIdFromSender(sender),
+        syncWindowTabs: (windowId, bufferKeys, options) =>
+          coordinator.syncWindowTabs(windowId, bufferKeys, options),
+        getWorkspaceRoot: () => activeRoot,
+        onWorkspaceRootChanged: (listener) => {
+          rootChangedListeners.add(listener)
+          return () => {
+            rootChangedListeners.delete(listener)
+          }
+        },
+        isMainWindow: (sender) => coordinator.isMainWindow(resolveWindowIdFromSender(sender)),
+        getMainWindowTarget: () =>
+          getLiveRenderers(
+            (handle) => handle.sessionId === sessionId && handle.role === 'main'
+          )[0]
+      }
+
+      session = {
         sessionId,
         bufferHub: hub,
         hub,
         queryAndSchemaHub,
-        get primaryApi() {
-          return primaryApi
-        },
-        set primaryApi(api: WikiApi | null) {
-          primaryApi = api
-        },
+        workspaceService,
+        terminalService,
+        ipcSession,
         get activeRoot() {
           return activeRoot
         },
@@ -760,8 +1448,6 @@ export function createMultiWindowWikiHarness(
         workspaceListeners,
         rootChangedListeners,
         schemaWatchers,
-        bufferListenerSets,
-        dragListenersByWindow,
         auxiliaryHandles: [],
         watchActive: false,
         watchCalls: 0,
@@ -782,14 +1468,12 @@ export function createMultiWindowWikiHarness(
         },
         cancelActiveWorkspaceScans: () => queryAndSchemaHub.cancelActiveScans(),
         dispose: () => {
-          unsubscribeHubForward()
+          terminalService.dispose()
           queryAndSchemaHub.dispose()
           hub.dispose()
           workspaceListeners.clear()
           rootChangedListeners.clear()
           schemaWatchers.clear()
-          bufferListenerSets.clear()
-          dragListenersByWindow.clear()
         }
       }
 
@@ -818,666 +1502,23 @@ export function createMultiWindowWikiHarness(
       let focusCount = 0
       let restoreCount = 0
 
-      const menuListeners = new Set<(command: AppMenuCommand) => void>()
-      const bufferListeners = new Set<(event: SharedBufferHubEvent) => void>()
-      const dragListeners = new Set<(dragSession: ActiveTabDragSession | null) => void>()
-      const closeRequestedListeners = new Set<() => void>()
-      const windowConfigListeners = new Set<(config: AppConfig) => void>()
-      const windowWorkspaceListeners = new Set<(event: WorkspaceChangeEvent) => void>()
-      const windowSchemaUnsubscribers = new Set<() => void>()
+      const renderer = loopback.createRenderer({ id: windowId })
+      renderersByWindowId.set(windowId, renderer)
+      windowIdsBySender.set(renderer.sender, windowId)
 
-      session.bufferListenerSets.add(bufferListeners)
-      session.dragListenersByWindow.set(windowId, dragListeners)
-
-      const cleanupWindowResources = (): void => {
-        menuListeners.clear()
-        bufferListeners.clear()
-        session.bufferListenerSets.delete(bufferListeners)
-        dragListeners.clear()
-        session.dragListenersByWindow.delete(windowId)
-        closeRequestedListeners.clear()
-        for (const listener of windowConfigListeners) {
-          configListeners.delete(listener)
-        }
-        windowConfigListeners.clear()
-        for (const listener of windowWorkspaceListeners) {
-          session.workspaceListeners.delete(listener)
-        }
-        windowWorkspaceListeners.clear()
-        for (const unsubscribe of [...windowSchemaUnsubscribers]) {
-          unsubscribe()
-        }
-        windowSchemaUnsubscribers.clear()
-      }
+      const api = createWikiApi(
+        renderer.ipcRenderer,
+        {
+          getPathForFile: fsOptions.getPathForFile
+        },
+        `?${WINDOW_ROLE_QUERY_PARAM}=${role}`
+      )
 
       const closeWindow = (): void => {
         if (destroyed) return
         destroyed = true
-        cleanupWindowResources()
+        renderer.destroy()
         callbacks.onClosed()
-      }
-
-      const api: WikiApi = {
-        config: {
-          async get() {
-            return cloneAppConfig(state)
-          },
-          async update(patch) {
-            return applyAndBroadcast({ ...state, ...patch, version: 1 })
-          },
-          async getConfigPath() {
-            return configPath
-          },
-          async readRaw() {
-            return JSON.stringify(state, null, 2)
-          },
-          async saveRaw(raw) {
-            const validated = validateConfigRaw(raw)
-            return applyAndBroadcast(validated)
-          },
-          async toggleFavoriteWorkspace(workspacePath, name) {
-            return applyAndBroadcast({
-              ...state,
-              favoriteWorkspaces: toggleFavoriteWorkspace(
-                state.favoriteWorkspaces,
-                workspacePath,
-                name
-              )
-            })
-          },
-          async removeFavoriteWorkspace(workspacePath) {
-            return applyAndBroadcast({
-              ...state,
-              favoriteWorkspaces: removeFavoriteWorkspace(state.favoriteWorkspaces, workspacePath)
-            })
-          },
-          onChanged(listener) {
-            configListeners.add(listener)
-            windowConfigListeners.add(listener)
-            return () => {
-              configListeners.delete(listener)
-              windowConfigListeners.delete(listener)
-            }
-          }
-        },
-        workspace: {
-          async selectFolder() {
-            return selectedFolder
-          },
-          async open(rootPath) {
-            const info = await coordinator.openWorkspaceInSession(windowId, rootPath)
-            applyAndBroadcast({
-              ...state,
-              recentWorkspaces: recordRecentWorkspace(state.recentWorkspaces, rootPath)
-            })
-            return info
-          },
-          async openInNewWindow(rootPath) {
-            return coordinator.openWorkspaceInNewWindow(windowId, rootPath)
-          },
-          async focusIfOpen(rootPath) {
-            return coordinator.focusWorkspaceIfOpen(windowId, rootPath)
-          },
-          async readDir(dirPath) {
-            if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            return listDir(session, dirPath ?? session.activeRoot)
-          },
-          async listMarkdownFiles() {
-            return listSessionWorkspaceFiles(session, { filterFileName: isMarkdownFileName })
-          },
-          search(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResponse> {
-            return session.queryAndSchemaHub.search(request)
-          },
-          searchSymbols(request: SymbolQueryRequest): Promise<SymbolCandidateMatch[]> {
-            return session.queryAndSchemaHub.searchSymbols(request)
-          },
-          async readFile(filePath) {
-            const normalized = resolveVirtualTargetInSession(session, filePath)
-            const content = files.get(normalized)
-            if (content === undefined) {
-              throw new Error(`파일을 찾을 수 없습니다: ${filePath}`)
-            }
-            return content
-          },
-          async writeFile(filePath, content) {
-            const normalized = resolveVirtualTargetInSession(session, filePath)
-            if (!files.has(normalized) && !dirs.has(parentDirOf(normalized))) {
-              throw new Error(`경로를 찾을 수 없습니다: ${filePath}`)
-            }
-            files.set(normalized, content)
-            if (
-              session.activeRoot &&
-              normalized === `${session.activeRoot}/${FRONTMATTER_SCHEMA_RELATIVE_PATH}`
-            ) {
-              notifySessionSchemaWatchers(session)
-            }
-          },
-          async createEntry(parentDirPath, name, kind: WorkspaceEntryKind, initialContent = '') {
-            if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            const parent = resolveVirtualTargetInSession(
-              session,
-              parentDirPath === '.' ? session.activeRoot : parentDirPath
-            )
-            const target = resolveVirtualTargetInSession(session, `${parent}/${name}`)
-            if (dirs.has(target) || files.has(target)) {
-              throw new Error(`이미 존재하는 파일 또는 폴더입니다: ${name}`)
-            }
-            if (kind === 'directory') {
-              dirs.add(target)
-            } else {
-              files.set(target, initialContent)
-            }
-            return {
-              name,
-              path: target,
-              relativePath: target.slice(session.activeRoot.length + 1),
-              kind
-            }
-          },
-          async renameEntry(targetPath, newName) {
-            if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            const target = resolveVirtualTargetInSession(session, targetPath)
-            const next = resolveVirtualTargetInSession(session, `${parentDirOf(target)}/${newName}`)
-            if (dirs.has(next) || files.has(next)) {
-              throw new Error(`이미 존재하는 이름입니다: ${newName}`)
-            }
-            if (files.has(target)) {
-              return relocateVirtualEntry(session, target, next, 'file')
-            }
-            if (dirs.has(target)) {
-              return relocateVirtualEntry(session, target, next, 'directory')
-            }
-            throw new Error(`경로를 찾을 수 없습니다: ${targetPath}`)
-          },
-          async moveEntries(sourcePaths, targetDirPath): Promise<WorkspaceMovedEntry[]> {
-            if (!session.activeRoot) throw new Error('열린 워크스페이스가 없습니다.')
-            const targetDir = resolveVirtualTargetInSession(
-              session,
-              targetDirPath === '.' ? session.activeRoot : targetDirPath
-            )
-            if (!dirs.has(targetDir)) {
-              throw new Error(`폴더를 찾을 수 없습니다: ${targetDirPath}`)
-            }
-            if (sourcePaths.length === 0) return []
-
-            const resolved: Array<{ path: string; kind: WorkspaceEntryKind }> = []
-            for (const rawSource of sourcePaths) {
-              const source = resolveVirtualTargetInSession(
-                session,
-                rawSource === '.' ? session.activeRoot : rawSource
-              )
-              if (source === session.activeRoot) {
-                throw new Error('워크스페이스 루트 폴더는 이동할 수 없습니다.')
-              }
-              if (dirs.has(source)) {
-                resolved.push({ path: source, kind: 'directory' })
-              } else if (files.has(source)) {
-                resolved.push({ path: source, kind: 'file' })
-              } else {
-                throw new Error(`경로를 찾을 수 없습니다: ${rawSource}`)
-              }
-            }
-
-            const topLevel = filterTopLevelWorkspaceItems(
-              resolved,
-              (item) => item.path,
-              (item) => item.kind === 'directory'
-            )
-
-            const plannedKeys = new Set<string>()
-            const existingKeys = new Set(
-              [...dirs, ...files.keys()].map((item) => getWorkspacePathKey(item))
-            )
-            const plans: Array<{ oldPath: string; nextPath: string; kind: WorkspaceEntryKind }> = []
-
-            for (const item of topLevel) {
-              if (
-                item.kind === 'directory' &&
-                isNestedOrSameWorkspacePath(targetDir, item.path)
-              ) {
-                throw new Error('폴더를 자기 자신이나 하위 폴더로 이동할 수 없습니다.')
-              }
-              if (parentDirOf(item.path) === targetDir) {
-                continue
-              }
-              const name = baseNameOf(item.path)
-              const nextPath = `${targetDir}/${name}`
-              const nextKey = getWorkspacePathKey(nextPath)
-              if (plannedKeys.has(nextKey) || existingKeys.has(nextKey)) {
-                throw new Error(`이미 존재하는 이름입니다: ${name}`)
-              }
-              plannedKeys.add(nextKey)
-              plans.push({ oldPath: item.path, nextPath, kind: item.kind })
-            }
-
-            const moved: WorkspaceMovedEntry[] = []
-            for (const plan of plans) {
-              moved.push({
-                oldPath: plan.oldPath,
-                entry: relocateVirtualEntry(session, plan.oldPath, plan.nextPath, plan.kind)
-              })
-            }
-            return moved
-          },
-          async deleteEntry(targetPath) {
-            const target = resolveVirtualTargetInSession(session, targetPath)
-            if (files.has(target)) {
-              files.delete(target)
-              notifySessionSchemaWatchers(session)
-              return
-            }
-            if (dirs.has(target)) {
-              for (const d of [...dirs]) {
-                if (d === target || d.startsWith(`${target}/`)) dirs.delete(d)
-              }
-              for (const f of [...files.keys()]) {
-                if (f.startsWith(`${target}/`)) files.delete(f)
-              }
-              notifySessionSchemaWatchers(session)
-              return
-            }
-            throw new Error(`경로를 찾을 수 없습니다: ${targetPath}`)
-          },
-          async ingestImage(input: WorkspaceImageIngestInput): Promise<WorkspaceImageIngestResult> {
-            if (fsOptions.ingestImage) {
-              return fsOptions.ingestImage(input)
-            }
-            if (!session.activeRoot) {
-              throw new Error('열린 워크스페이스가 없습니다.')
-            }
-            const docPosix = normalizePosix(input.documentPath)
-            const docDir = parentDirOf(docPosix)
-
-            const saveAsset = (stem: string, ext: string): WorkspaceImageIngestResult => {
-              const assetsDir = `${docDir}/assets`
-              dirs.add(assetsDir)
-              for (let index = 0; index < 100; index += 1) {
-                const nextStem = index === 0 ? stem : `${stem}-${index}`
-                const fileName = `${nextStem}${ext}`
-                const savedPath = `${assetsDir}/${fileName}`
-                if (!files.has(savedPath)) {
-                  files.set(savedPath, `<binary:${fileName}>`)
-                  return {
-                    markdownPath: toMarkdownRelativeImagePath(`assets/${fileName}`),
-                    altText: nextStem,
-                    savedPath
-                  }
-                }
-              }
-              throw new Error('collision limit')
-            }
-
-            if (input.source.kind === 'clipboard') {
-              const ext = getImageExtensionForMimeType(input.source.mimeType)
-              if (!ext) {
-                throw new Error(`지원하지 않는 이미지 형식입니다: ${input.source.mimeType}`)
-              }
-              const docName = baseNameOf(docPosix)
-              const docStem = docName.replace(/\.[^.]+$/, '') || 'image'
-              return saveAsset(`${docStem}-20260402-090507`, ext)
-            }
-
-            if (input.source.kind === 'fileBytes') {
-              const base = baseNameOf(input.source.fileName)
-              if (!isSupportedImageFile(base)) {
-                throw new Error(`지원하지 않는 이미지 파일입니다: ${base}`)
-              }
-              const dot = base.lastIndexOf('.')
-              return saveAsset(base.slice(0, dot), base.slice(dot).toLowerCase())
-            }
-
-            const candidate = normalizePosix(input.source.filePath)
-            if (!isSupportedImageFile(candidate)) {
-              throw new Error(`지원하지 않는 이미지 파일입니다: ${candidate}`)
-            }
-            if (isPathInsideRoot(session.activeRoot, candidate)) {
-              const docParts = docDir.split('/').filter(Boolean)
-              const targetParts = candidate.split('/').filter(Boolean)
-              let common = 0
-              while (
-                common < docParts.length &&
-                common < targetParts.length &&
-                docParts[common].toLowerCase() === targetParts[common].toLowerCase()
-              ) {
-                common += 1
-              }
-              const relParts = [
-                ...Array(docParts.length - common).fill('..'),
-                ...targetParts.slice(common)
-              ]
-              const base = baseNameOf(candidate)
-              const dot = base.lastIndexOf('.')
-              return {
-                markdownPath: toMarkdownRelativeImagePath(relParts.join('/')),
-                altText: dot > 0 ? base.slice(0, dot) : base,
-                savedPath: candidate
-              }
-            }
-            const base = baseNameOf(candidate)
-            const dot = base.lastIndexOf('.')
-            return saveAsset(base.slice(0, dot), base.slice(dot).toLowerCase())
-          },
-          getPathForFile(file: File): string {
-            return fsOptions.getPathForFile?.(file) ?? ''
-          },
-          async watch() {
-            session.watchCalls += 1
-            if (role === 'main') {
-              session.watchActive = true
-            } else {
-              session.auxWatchCalls += 1
-            }
-          },
-          async unwatch() {
-            session.unwatchCalls += 1
-            if (role === 'main') {
-              session.watchActive = false
-            } else {
-              session.auxUnwatchCalls += 1
-            }
-          },
-          onChanged(listener) {
-            session.workspaceListeners.add(listener)
-            windowWorkspaceListeners.add(listener)
-            return () => {
-              session.workspaceListeners.delete(listener)
-              windowWorkspaceListeners.delete(listener)
-            }
-          }
-        },
-        workspaceState: {
-          async get(rootPath) {
-            if (role !== 'main') {
-              throw new Error('Only the main window can access workspace state')
-            }
-            return findWorkspaceStateInDocument(workspaceStateDoc, rootPath)
-          },
-          async save(rootPath, update) {
-            if (role !== 'main') {
-              throw new Error('Only the main window can access workspace state')
-            }
-            const { document: nextDoc, workspaceState } = applyWorkspaceStateUpdate(
-              workspaceStateDoc,
-              rootPath,
-              update
-            )
-            workspaceStateDoc = nextDoc
-            return clonePersistedWorkspaceState(workspaceState)
-          }
-        },
-        frontmatter: {
-          getSchema: () => session.queryAndSchemaHub.getSchema(),
-          createDefaultSchema: () => session.queryAndSchemaHub.createDefaultSchema(),
-          saveSchema: (rawSchema) => session.queryAndSchemaHub.saveSchema(rawSchema),
-          getFieldValues: (fieldKeys?: string[]) =>
-            session.queryAndSchemaHub.collectFieldValues(fieldKeys),
-          onSchemaChanged(listener) {
-            if (destroyed) {
-              return () => undefined
-            }
-            const unsubscribe = session.queryAndSchemaHub.onSchemaChanged(listener)
-            const cleanup = (): void => {
-              windowSchemaUnsubscribers.delete(cleanup)
-              unsubscribe()
-            }
-            windowSchemaUnsubscribers.add(cleanup)
-            return cleanup
-          }
-        },
-        git: {
-          status: async (workspacePath) => createEmptyGitStatus(false, workspacePath),
-          init: async (workspacePath) => ({
-            ...createEmptyGitStatus(true, workspacePath),
-            branch: 'main',
-            isUnborn: true
-          }),
-          stage: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          stageAll: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          unstage: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          unstageAll: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          discard: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          discardAll: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          commit: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          branches: async () => ({ current: null, isDetached: false, branches: [] }),
-          checkout: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          pull: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          push: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          fetch: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          autoFetch: async (workspacePath): Promise<GitAutoFetchResult> => ({
-            status: await api.git.status(workspacePath),
-            skipped: 'no-remote'
-          }),
-          sync: async (workspacePath) => ({
-            status: createEmptyGitStatus(true, workspacePath),
-            pulled: true,
-            pushed: true,
-            summary: '동기화 완료'
-          }),
-          log: async () => ({ commits: [], hasMore: false }),
-          commitDetail: async (_workspacePath, commitHash) => ({
-            hash: commitHash,
-            shortHash: commitHash.slice(0, 7),
-            parents: [],
-            subject: '',
-            body: '',
-            authorName: '',
-            authorEmail: '',
-            committedAt: '',
-            files: []
-          }),
-          diff: async (_workspacePath, request) => ({
-            path: request.path,
-            ...(request.origPath ? { origPath: request.origPath } : {}),
-            status: request.status,
-            isBinary: false,
-            isTruncated: false,
-            existsInWorkspace: true,
-            rawPatch: ''
-          }),
-          diffContents: async () => ({
-            oldContent: null,
-            newContent: null,
-            oldLabel: 'HEAD',
-            newLabel: 'Working Tree',
-            isBinary: false,
-            isTruncated: false
-          }),
-          readBlobSnapshot: async (_workspacePath, request) => ({
-            path: request.path,
-            scope: request.scope,
-            isBinary: false,
-            isTruncated: false,
-            existsInWorkspace: true,
-            encoding: 'utf-8',
-            content: ''
-          }),
-          compareRefs: async () => ({
-            defaultBaseRef: null,
-            currentRef: null,
-            worktrees: [],
-            localBranches: [],
-            remoteBranches: []
-          }),
-          compareSummary: async (_workspacePath, request) => ({
-            baseRef: request.baseRef,
-            compareRef: request.compareRef,
-            mode: request.mode,
-            mergeBaseHash: null,
-            totalAdditions: 0,
-            totalDeletions: 0,
-            files: [],
-            commits: []
-          }),
-          stashList: async () => [],
-          stashDetail: async (_workspacePath, stashRef) => ({
-            ref: stashRef,
-            hash: '0000000000000000000000000000000000000000',
-            branch: null,
-            message: '',
-            createdAt: '',
-            files: []
-          }),
-          stashCreate: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          stashApply: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          stashPop: async (workspacePath) => createEmptyGitStatus(true, workspacePath),
-          stashDrop: async () => [],
-          stashClear: async () => [],
-          ...fsOptions.git
-        },
-        menu: {
-          onCommand(listener) {
-            menuListeners.add(listener)
-            return () => {
-              menuListeners.delete(listener)
-            }
-          },
-          async runAction() {}
-        },
-        buffer: createHubBufferApi(
-          session.hub,
-          windowId,
-          bufferListeners,
-          () => destroyed,
-          (bufferKeys, options) => coordinator.syncWindowTabs(windowId, bufferKeys, options)
-        ),
-        diagram: {
-          copyText: vi.fn(async () => {}),
-          copyImage: vi.fn(async () => {}),
-          saveFile: vi.fn(async () => ({ canceled: true })),
-          ...fsOptions.diagram
-        },
-        clipboard: {
-          async writeText(text: string) {
-            copiedTexts.push(text)
-          },
-          ...fsOptions.clipboard
-        },
-        shell: {
-          async openExternalUrl() {
-            return true
-          }
-        },
-        window: {
-          role,
-          async getInitContext() {
-            return coordinator.getWindowInitContext(windowId)
-          },
-          async detachTabToNewWindow(payload) {
-            return coordinator.detachTabToNewWindow(windowId, payload)
-          },
-          async startTabDrag(input) {
-            return coordinator.startTabDrag(windowId, input)
-          },
-          async updateTabDragOutcome(dragSessionId, outcome) {
-            return coordinator.updateTabDragOutcome(windowId, dragSessionId, outcome)
-          },
-          async acceptTabDragDrop(input) {
-            return coordinator.acceptTabDragDrop(windowId, input)
-          },
-          async endTabDrag(input) {
-            return coordinator.endTabDrag(windowId, input)
-          },
-          onTabDragStateChanged(listener) {
-            dragListeners.add(listener)
-            return () => {
-              dragListeners.delete(listener)
-            }
-          },
-          async closeCurrent() {
-            coordinator.closeCurrentWindow(windowId)
-          },
-          onCloseRequested(listener) {
-            closeRequestedListeners.add(listener)
-            return () => {
-              closeRequestedListeners.delete(listener)
-            }
-          },
-          async resolveCloseRequest(approved) {
-            coordinator.resolveCloseRequest(windowId, approved)
-          },
-          async setCloseFlushEnabled(enabled) {
-            coordinator.setCloseFlushEnabled(windowId, enabled)
-          }
-        },
-        log: fsOptions.log ?? {
-          async write() {}
-        },
-        terminal: {
-          async listProfiles() {
-            return defaultProfiles.map((profile) => ({ ...profile, args: [...profile.args] }))
-          },
-          async createSession(request) {
-            if (role !== 'main') {
-              throw new Error('보조 창에서는 터미널을 사용할 수 없습니다.')
-            }
-            if (!session.activeRoot) {
-              throw new Error('열린 워크스페이스가 없습니다.')
-            }
-            const profile =
-              defaultProfiles.find((candidate) => candidate.id === request.profileId) ??
-              defaultProfiles[0]
-            const id = `term-${nextTerminalSessionSeq++}`
-            const info: TerminalSessionInfo = {
-              id,
-              profileId: profile.id,
-              title: profile.label,
-              cwd: session.activeRoot,
-              pid: 1000 + nextTerminalSessionSeq,
-              isRunning: true
-            }
-            terminalSessions.set(id, info)
-            return { ...info }
-          },
-          async write(sessionId, data) {
-            terminalWrites.push({ sessionId, data })
-          },
-          async resize(sessionId, cols, rows) {
-            terminalResizes.push({ sessionId, cols, rows })
-          },
-          async closeSession(sessionId) {
-            terminalClosedIds.push(sessionId)
-            const existing = terminalSessions.get(sessionId)
-            if (existing) {
-              terminalSessions.set(sessionId, { ...existing, isRunning: false })
-            }
-          },
-          async openExternalUrl() {
-            return true
-          },
-          onData(listener) {
-            terminalDataListeners.add(listener)
-            return () => {
-              terminalDataListeners.delete(listener)
-            }
-          },
-          onExit(listener) {
-            terminalExitListeners.add(listener)
-            return () => {
-              terminalExitListeners.delete(listener)
-            }
-          }
-        },
-        update: {
-          async checkForUpdates() {
-            return currentUpdateStatus
-          },
-          async getStatus() {
-            return currentUpdateStatus
-          },
-          async quitAndInstall() {
-            return false
-          },
-          onStatusChanged(listener) {
-            updateListeners.add(listener)
-            return () => {
-              updateListeners.delete(listener)
-            }
-          }
-        }
-      }
-
-      if (!session.primaryApi) {
-        session.primaryApi = api
       }
 
       const handle: InMemoryWindowHandle = {
@@ -1488,9 +1529,7 @@ export function createMultiWindowWikiHarness(
         hub: session.hub,
         emitMenuCommand(command) {
           if (destroyed || role !== 'main') return
-          for (const listener of menuListeners) {
-            listener(command)
-          }
+          renderer.sender.send(MENU_IPC_CHANNELS.command, command)
         },
         emitBeforeInput(input) {
           if (destroyed) return
@@ -1503,7 +1542,7 @@ export function createMultiWindowWikiHarness(
           }
         },
         getBounds: () => ({ ...windowBounds }),
-        getMenuListenerCount: () => menuListeners.size,
+        getMenuListenerCount: () => renderer.getListenerCount(MENU_IPC_CHANNELS.command),
         getFocusCount: () => focusCount,
         getRestoreCount: () => restoreCount,
         isMinimized: () => minimized,
@@ -1542,28 +1581,104 @@ export function createMultiWindowWikiHarness(
         },
         close: closeWindow,
         sendCloseRequested: () => {
-          for (const listener of closeRequestedListeners) {
-            listener()
-          }
+          renderer.sender.send(WINDOW_IPC_CHANNELS.closeRequested)
         },
-        dispose: cleanupWindowResources
+        dispose: () => {
+          renderer.destroy()
+        }
       }
     }
   })
 
-  const unsubscribeDragBroadcast = coordinator.onTabDragStateChanged(
-    (dragSession, targetWindowIds) => {
-      for (const windowId of targetWindowIds) {
-        const win = handlesByWindowId.get(windowId)
-        if (!win) continue
-        const listeners = allServicesById.get(win.sessionId)?.dragListenersByWindow.get(windowId)
-        if (!listeners) continue
-        for (const listener of listeners) {
-          listener(dragSession)
+  const windowManagerHost: MainIpcWindowHost = {
+    resolveSession: (sender) =>
+      coordinator.resolveSessionForWindow(resolveWindowIdFromSender(sender))?.services.ipcSession,
+    forEachSession: (visitor) => {
+      coordinator.forEachSession((session) => visitor(session.services.ipcSession))
+    },
+    onSessionCreated: (listener) =>
+      coordinator.onSessionCreated((session) => listener(session.services.ipcSession)),
+    onSessionDisposed: (listener) =>
+      coordinator.onSessionDisposed((session) => listener(session.services.ipcSession)),
+    openWorkspaceInSession: (sender, rootPath) =>
+      coordinator.openWorkspaceInSession(resolveWindowIdFromSender(sender), rootPath),
+    openWorkspaceInNewWindow: (sender, rootPath) =>
+      coordinator.openWorkspaceInNewWindow(resolveWindowIdFromSender(sender), rootPath),
+    focusWorkspaceIfOpen: (sender, rootPath) =>
+      coordinator.focusWorkspaceIfOpen(resolveWindowIdFromSender(sender), rootPath),
+    onTabDragStateChanged: (listener) =>
+      coordinator.onTabDragStateChanged((dragSession, targetWindowIds) => {
+        listener(dragSession, mapWindowIdsToTargets(targetWindowIds))
+      }),
+    getWebContentsTargets: () => getLiveRenderers(),
+    getMainWebContentsTargets: () => getLiveRenderers((handle) => handle.role === 'main'),
+    getWorkspaceServiceForSender: (sender) =>
+      coordinator.resolveSessionForWindow(resolveWindowIdFromSender(sender))?.services
+        .workspaceService,
+    isMainWebContents: (sender) => coordinator.isMainWindow(resolveWindowIdFromSender(sender)),
+    getWindowInitContext: (sender) =>
+      coordinator.getWindowInitContext(resolveWindowIdFromSender(sender)),
+    detachTabToNewWindow: (sender, payload) =>
+      coordinator.detachTabToNewWindow(resolveWindowIdFromSender(sender), payload),
+    startTabDrag: (sender, input) =>
+      coordinator.startTabDrag(resolveWindowIdFromSender(sender), input),
+    updateTabDragOutcome: (sender, dragSessionId, outcome) =>
+      coordinator.updateTabDragOutcome(resolveWindowIdFromSender(sender), dragSessionId, outcome),
+    acceptTabDragDrop: (sender, input) =>
+      coordinator.acceptTabDragDrop(resolveWindowIdFromSender(sender), input),
+    endTabDrag: (sender, input) =>
+      coordinator.endTabDrag(resolveWindowIdFromSender(sender), input),
+    closeCurrentWindow: (sender) =>
+      coordinator.closeCurrentWindow(resolveWindowIdFromSender(sender)),
+    resolveCloseRequest: (sender, approved) =>
+      coordinator.resolveCloseRequest(resolveWindowIdFromSender(sender), approved),
+    setCloseFlushEnabled: (sender, enabled) =>
+      coordinator.setCloseFlushEnabled(resolveWindowIdFromSender(sender), enabled)
+  }
+
+  const disposeMainIpc = registerMainIpc<InMemoryDiagramImage>({
+    ipcMain: loopback.ipcMain,
+    logService,
+    configService,
+    workspaceStateService,
+    gitService,
+    windowManager: windowManagerHost,
+    updateService,
+    clipboard: {
+      writeText: (text) => {
+        if (fsOptions.clipboard?.writeText) {
+          return fsOptions.clipboard.writeText(text)
+        }
+        copiedTexts.push(text)
+      },
+      writeImage: async (image) => {
+        if (fsOptions.diagram?.copyImage) {
+          await fsOptions.diagram.copyImage(image.bytes)
         }
       }
+    },
+    shell: {
+      openExternal: async () => {}
+    },
+    diagram: {
+      createImageFromBuffer: (buffer) => ({
+        isEmpty: () => false,
+        bytes: new Uint8Array(buffer)
+      }),
+      showSaveDialog: fsOptions.diagram?.showSaveDialog ?? (async () => ({ canceled: true })),
+      writeFile: fsOptions.diagram?.writeFile ?? (async () => {})
+    },
+    workspace: {
+      selectDirectory: async () => selectedFolder
+    },
+    menu: {
+      onQuit: vi.fn(),
+      onCopyBugReport: vi.fn(),
+      onOpenLogFolder: vi.fn(),
+      onShowVersion: vi.fn(),
+      onCheckForUpdates: vi.fn()
     }
-  )
+  })
 
   const initialSession = coordinator.createSession()
   let defaultSessionId = initialSession.sessionId
@@ -1606,7 +1721,7 @@ export function createMultiWindowWikiHarness(
       auxUnwatchCalls: latestDefaultServices.auxUnwatchCalls
     }),
     emitExternalChange(patch) {
-      applyAndBroadcast({ ...state, ...patch, version: 1 })
+      applyAndBroadcastConfig({ ...configState, ...patch, version: 1 })
     },
     emitWorkspaceChange(event) {
       const liveServices: InMemorySessionServices[] = []
@@ -1614,7 +1729,7 @@ export function createMultiWindowWikiHarness(
         liveServices.push(session.services)
       })
       if (liveServices.length === 1) {
-        for (const listener of liveServices[0].workspaceListeners) {
+        for (const listener of [...liveServices[0].workspaceListeners]) {
           listener(event)
         }
         notifySessionSchemaWatchers(liveServices[0])
@@ -1622,35 +1737,33 @@ export function createMultiWindowWikiHarness(
       }
       for (const session of liveServices) {
         if (session.activeRoot && isSameWorkspacePath(session.activeRoot, event.rootPath)) {
-          for (const listener of session.workspaceListeners) {
+          for (const listener of [...session.workspaceListeners]) {
             listener(event)
           }
           notifySessionSchemaWatchers(session)
         }
       }
     },
-    getListenerCount: () => configListeners.size,
+    getListenerCount: () => {
+      let total = 0
+      for (const renderer of renderersByWindowId.values()) {
+        total += renderer.getListenerCount(CONFIG_IPC_CHANNELS.changed)
+      }
+      return total
+    },
     getFilesSnapshot: () => new Map(files),
     getFileEncoding: (filePath) => fileEncodings.get(normalizePosix(filePath)) ?? DEFAULT_TEXT_ENCODING,
     readDirCalls,
     copiedTexts,
     emitTerminalData(sessionId, data) {
-      for (const listener of terminalDataListeners) {
-        listener({ sessionId, data })
-      }
+      dispatchTerminalEvent(sessionId, (service) => service.emitData({ sessionId, data }))
     },
     emitTerminalExit(sessionId, exitCode, signal) {
-      const existing = terminalSessions.get(sessionId)
-      if (existing) {
-        terminalSessions.set(sessionId, { ...existing, isRunning: false })
-      }
-      for (const listener of terminalExitListeners) {
-        listener({ sessionId, exitCode, signal })
-      }
+      dispatchTerminalEvent(sessionId, (service) => service.emitExit({ sessionId, exitCode, signal }))
     },
     emitUpdateStatus(status) {
       currentUpdateStatus = status
-      for (const listener of updateListeners) {
+      for (const listener of [...updateListeners]) {
         listener(status)
       }
     },
@@ -1662,12 +1775,15 @@ export function createMultiWindowWikiHarness(
       return latestDefaultServices.hub
     },
     dispose() {
-      unsubscribeDragBroadcast()
+      disposeMainIpc()
       coordinator.dispose()
+      loopback.dispose()
       handlesByWindowId.clear()
+      renderersByWindowId.clear()
       allServicesById.clear()
       configListeners.clear()
       updateListeners.clear()
+      terminalServices.clear()
     }
   }
 }

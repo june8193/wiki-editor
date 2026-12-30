@@ -198,11 +198,24 @@ export function registerBufferIpc({
       const releasePending = Boolean(
         options && typeof options === 'object' && options.releasePending
       )
+      const nonBufferTabCount =
+        options &&
+        typeof options === 'object' &&
+        typeof options.nonBufferTabCount === 'number' &&
+        Number.isFinite(options.nonBufferTabCount)
+          ? Math.max(0, Math.floor(options.nonBufferTabCount))
+          : undefined
       if (ctx.windowId === undefined) {
         return ctx.session.hub.getSnapshot()
       }
       const bufferKeyList = Array.isArray(bufferKeys) ? bufferKeys : []
-      const syncOptions = releasePending ? { releasePending: true } : undefined
+      const syncOptions: SyncWindowTabsOptions | undefined =
+        releasePending || nonBufferTabCount !== undefined
+          ? {
+              ...(releasePending ? { releasePending: true } : {}),
+              ...(nonBufferTabCount !== undefined ? { nonBufferTabCount } : {})
+            }
+          : undefined
       return ctx.session.syncWindowTabs
         ? ctx.session.syncWindowTabs(ctx.windowId, bufferKeyList, syncOptions)
         : ctx.session.hub.syncWindowTabs(ctx.windowId, bufferKeyList, syncOptions)

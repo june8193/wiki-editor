@@ -216,10 +216,14 @@ describe('App shell, theme persistence, and settings panel', () => {
 
   it('shows an error banner when reading raw config fails', async () => {
     const user = userEvent.setup()
-    const { api, emitMenuCommand } = createInMemoryWikiApi({ theme: 'light' })
-    api.config.readRaw = async () => {
-      throw new Error('읽기 권한 없음')
-    }
+    const { api, emitMenuCommand } = createInMemoryWikiApi(
+      { theme: 'light' },
+      {
+        readConfigRaw: async () => {
+          throw new Error('읽기 권한 없음')
+        }
+      }
+    )
     window.wikiApi = api
 
     render(<App />)
@@ -734,12 +738,12 @@ describe('Renderer error logging & UI breadcrumbs', () => {
             throw new Error('Remote auth failed')
           })
         },
-        log: { write: writeSpy }
+        log: { write: writeSpy },
+        writeFile: async () => {
+          throw new Error('Disk full')
+        }
       }
     )
-    api.workspace.writeFile = async () => {
-      throw new Error('Disk full')
-    }
     window.wikiApi = api
 
     render(<App />)
@@ -1830,6 +1834,9 @@ describe('Settings Panel centered modal', () => {
 
   it('disables editor save and mode-switch shortcuts while Settings Panel is open', async () => {
     const user = userEvent.setup()
+    const writeSpy = vi.fn(async (_filePath: string, _content: string, next: () => Promise<void>) =>
+      next()
+    )
     const { api, emitMenuCommand } = createInMemoryWikiApi(
       { autoSave: false },
       {
@@ -1838,10 +1845,10 @@ describe('Settings Panel centered modal', () => {
           'C:\\wiki\\modal-shortcuts': {
             'note.md': '# Note'
           }
-        }
+        },
+        writeFile: writeSpy
       }
     )
-    const writeSpy = vi.spyOn(api.workspace, 'writeFile')
     window.wikiApi = api
 
     render(<App />)

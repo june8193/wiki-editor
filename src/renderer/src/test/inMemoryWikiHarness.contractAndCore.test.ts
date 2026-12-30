@@ -113,4 +113,95 @@ describe('inMemoryWikiHarness shared core & IPC contract alignment', () => {
       win.api.log.write({ level: 'info', category: 'ipc', message: 'contract check' })
     ).resolves.toBeUndefined()
   })
+
+  it('enforces real main IPC session, workspace-root, and protocol security guards', async () => {
+    const harness = createMultiWindowWikiHarness(
+      { autoSave: false },
+      {
+        workspaces: {
+          '/workspace': {
+            'note.md': '# Main'
+          },
+          '/other': {
+            'other.md': '# Other'
+          }
+        }
+      }
+    )
+
+    try {
+      const mainWin = harness.createWindow({ role: 'main' })
+
+      // assertActiveWorkspaceRoot blocks git calls before a workspace is opened
+      await expect(mainWin.api.git.status('/workspace')).rejects.toThrow(
+        '열린 워크스페이스가 없습니다.'
+      )
+
+      // terminal createSession blocks main window when no workspace is open
+      await expect(mainWin.api.terminal.createSession({ cols: 80, rows: 24 })).rejects.toThrow(
+        '열린 워크스페이스가 없습니다.'
+      )
+
+      await mainWin.api.workspace.open('/workspace')
+
+      // assertActiveWorkspaceRoot blocks git calls targeting a non-active workspace root
+      await expect(mainWin.api.git.status('/other')).rejects.toThrow(
+        '요청한 경로가 현재 활성 워크스페이스 경로와 일치하지 않습니다.'
+      )
+
+      // shell.openExternalUrl enforces http/https allowlist via registerShellIpc
+      await expect(mainWin.api.shell.openExternalUrl('file:///etc/passwd')).resolves.toBe(false)
+      await expect(mainWin.api.shell.openExternalUrl('javascript:alert(1)')).resolves.toBe(false)
+      await expect(mainWin.api.shell.openExternalUrl('https://example.com')).resolves.toBe(true)
+
+      // menu.runAction enforces MainMenuAction allowlist via registerMenuIpc
+      await expect(
+        mainWin.api.menu.runAction('invalid-action' as Parameters<WikiApi['menu']['runAction']>[0])
+      ).rejects.toThrow('지원하지 않는 메뉴 작업입니다.')
+
+      // Attach an auxiliary window to the same session and verify requireMainSession guards
+      const buf = await mainWin.api.buffer.openWorkspaceFile('/workspace/note.md', 'note.md')
+      await mainWin.api.buffer.syncWindowTabs([buf.key])
+      const { windowId: auxId } = await mainWin.api.window.detachTabToNewWindow({
+        bufferKey: buf.key,
+        mode: 'raw',
+        cursor: { selectionStart: 0, selectionEnd: 0 },
+        scrollTop: 0,
+        splitPreviewRatio: 0.5
+      })
+      const auxWin = harness.getAuxiliaryWindows(mainWin.windowId).find((w) => w.windowId === auxId)!
+
+      // requireMainSession blocks workspace.open, openInNewWindow, focusIfOpen on auxiliary windows
+      await expect(auxWin.api.workspace.open('/other')).rejects.toThrow(
+        'Only the main window can open a workspace'
+      )
+      await expect(auxWin.api.workspace.openInNewWindow('/other')).rejects.toThrow(
+        'Only the main window can open a workspace'
+      )
+      await expect(auxWin.api.workspace.focusIfOpen('/other')).rejects.toThrow(
+        'Only the main window can open a workspace'
+      )
+
+      // workspaceState main-only guard via registerWorkspaceStateIpc
+      await expect(auxWin.api.workspaceState.get('/workspace')).rejects.toThrow(
+        'Only the main window can access workspace state'
+      )
+      await expect(auxWin.api.workspaceState.save('/workspace', {})).rejects.toThrow(
+        'Only the main window can access workspace state'
+      )
+
+      // terminal main-only guard via registerTerminalIpc
+      await expect(auxWin.api.terminal.listProfiles()).rejects.toThrow(
+        'Only the main window can access the terminal'
+      )
+      await expect(auxWin.api.terminal.createSession({ cols: 80, rows: 24 })).rejects.toThrow(
+        'Only the main window can access the terminal'
+      )
+      await expect(auxWin.api.terminal.openExternalUrl('https://example.com')).rejects.toThrow(
+        'Only the main window can access the terminal'
+      )
+    } finally {
+      harness.dispose()
+    }
+  })
 })

@@ -613,21 +613,20 @@ describe('Workspace folder tree, favorites, editing, and saving', () => {
             'nested/inner.md': '# Inner',
             'other.md': '# Other'
           }
+        },
+        writeFile: async (_filePath, _content, next) => {
+          writeCount += 1
+          if (writeCount === 1) {
+            return new Promise<void>((resolve) => {
+              resolveWrite = () => {
+                void next().then(resolve)
+              }
+            })
+          }
+          return next()
         }
       }
     )
-    const origWriteFile = api.workspace.writeFile
-    api.workspace.writeFile = async (filePath, content) => {
-      writeCount += 1
-      if (writeCount === 1) {
-        return new Promise<void>((resolve) => {
-          resolveWrite = () => {
-            void origWriteFile(filePath, content).then(resolve)
-          }
-        })
-      }
-      return origWriteFile(filePath, content)
-    }
     window.wikiApi = api
 
     render(<App />)
@@ -702,21 +701,20 @@ describe('Workspace folder tree, favorites, editing, and saving', () => {
           'C:\\wiki\\inflight-next': {
             'next.md': '# Next'
           }
+        },
+        writeFile: async (_filePath, _content, next) => {
+          callNum += 1
+          if (callNum === 1) {
+            return new Promise<void>((resolve) => {
+              releaseFirstSave = () => {
+                void next().then(resolve)
+              }
+            })
+          }
+          return next()
         }
       }
     )
-    const origWrite = api.workspace.writeFile
-    api.workspace.writeFile = async (filePath, content) => {
-      callNum += 1
-      if (callNum === 1) {
-        return new Promise<void>((resolve) => {
-          releaseFirstSave = () => {
-            void origWrite(filePath, content).then(resolve)
-          }
-        })
-      }
-      return origWrite(filePath, content)
-    }
     window.wikiApi = api
 
     render(<App />)

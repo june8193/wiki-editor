@@ -406,7 +406,7 @@ describe('Mermaid rendering, Outline TOC, and hybrid heading auto-numbering', ()
             'actions.md': docContent
           }
         },
-        diagram: { copyText },
+        clipboard: { writeText: copyText },
         log: {
           write: vi.fn(async (payload: RendererLogPayload) => {
             logEntries.push(payload)
@@ -796,12 +796,19 @@ describe('Mermaid rendering, Outline TOC, and hybrid heading auto-numbering', ()
       if (nextSaveOutcome === 'fail') {
         throw new Error('App diagram file save failed')
       }
+      return {
+        canceled: false,
+        filePath: `C:\\exports\\${request.suggestedName}`
+      }
+    })
+
+    const showSaveDialog = vi.fn(async (options: { defaultPath: string }) => {
       if (nextSaveOutcome === 'cancel') {
         return { canceled: true }
       }
       return {
         canceled: false,
-        filePath: `C:\\exports\\${request.suggestedName}`
+        filePath: `C:\\exports\\${options.defaultPath}`
       }
     })
 
@@ -814,7 +821,18 @@ describe('Mermaid rendering, Outline TOC, and hybrid heading auto-numbering', ()
             '아키텍처<설계>-v1.md': docContent
           }
         },
-        diagram: { saveFile },
+        diagram: {
+          showSaveDialog,
+          writeFile: async (filePath, data) => {
+            const suggestedName = filePath.split('\\').pop() ?? filePath
+            const format = suggestedName.endsWith('.svg') ? 'svg' : 'png'
+            await saveFile({
+              format,
+              suggestedName,
+              data: typeof data === 'string' ? data : new Uint8Array(data)
+            })
+          }
+        },
         log: {
           write: vi.fn(async (payload: RendererLogPayload) => {
             logEntries.push(payload)
@@ -910,7 +928,8 @@ describe('Mermaid rendering, Outline TOC, and hybrid heading auto-numbering', ()
       nextSaveOutcome = 'cancel'
       await user.click(previewSavePngBtn)
       await waitFor(() => {
-        expect(saveFile).toHaveBeenCalledTimes(3)
+        expect(showSaveDialog).toHaveBeenCalledTimes(3)
+        expect(saveFile).toHaveBeenCalledTimes(2)
         expect(previewSavePngBtn).toBeEnabled()
       })
       expect(previewSavePngBtn).not.toHaveTextContent('저장됨')
@@ -936,10 +955,10 @@ describe('Mermaid rendering, Outline TOC, and hybrid heading auto-numbering', ()
       await user.hover(splitBlocks[0])
       await user.click(splitSaveSvgBtn)
       await waitFor(() => {
-        expect(saveFile).toHaveBeenCalledTimes(4)
+        expect(saveFile).toHaveBeenCalledTimes(3)
       })
-      expect(savedRequests[3].format).toBe('svg')
-      expect(savedRequests[3].suggestedName).toBe('아키텍처설계-v1-diagram.svg')
+      expect(savedRequests[2].format).toBe('svg')
+      expect(savedRequests[2].suggestedName).toBe('아키텍처설계-v1-diagram.svg')
 
       const splitRawEditor = document.querySelector('.editor-split-region.is-raw') as HTMLElement
       setRawEditorText(
@@ -1009,10 +1028,10 @@ describe('Mermaid rendering, Outline TOC, and hybrid heading auto-numbering', ()
 
       await user.click(wysiwygSavePngBtn)
       await waitFor(() => {
-        expect(saveFile).toHaveBeenCalledTimes(6)
+        expect(saveFile).toHaveBeenCalledTimes(5)
       })
-      expect(savedRequests[4].suggestedName).toBe('아키텍처설계-v1-diagram.svg')
-      expect(savedRequests[5].suggestedName).toBe('아키텍처설계-v1-diagram.png')
+      expect(savedRequests[3].suggestedName).toBe('아키텍처설계-v1-diagram.svg')
+      expect(savedRequests[4].suggestedName).toBe('아키텍처설계-v1-diagram.png')
 
       const saveFailureLogs = logEntries.filter(
         (entry) =>

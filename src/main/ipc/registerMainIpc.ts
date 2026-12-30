@@ -60,7 +60,7 @@ export interface RegisterMainIpcOptions<TImage extends NativeImageLike = NativeI
   windowManager: MainIpcWindowHost
   updateService: AutoUpdateService
   clipboard: {
-    writeText: (text: string) => void
+    writeText: (text: string) => void | Promise<void>
     writeImage: (image: TImage) => void | Promise<void>
   }
   shell: {

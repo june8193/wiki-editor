@@ -533,6 +533,14 @@ describe('Multi-tab and 2-pane Split View layout', () => {
 
   it('stops auto-save retries after a write failure until the next edit', async () => {
     const user = userEvent.setup()
+    let failNextWrite = true
+    const writeSpy = vi.fn(async (_filePath: string, _content: string, next: () => Promise<void>) => {
+      if (failNextWrite) {
+        failNextWrite = false
+        throw new Error('Disk full')
+      }
+      await next()
+    })
     const { api, emitMenuCommand } = createInMemoryWikiApi(
       { autoSave: true, autoSaveDelayMs: 40 },
       {
@@ -541,12 +549,10 @@ describe('Multi-tab and 2-pane Split View layout', () => {
           'C:\\wiki\\ws1': {
             'fail.md': '# Start'
           }
-        }
+        },
+        writeFile: writeSpy
       }
     )
-    const writeSpy = vi
-      .spyOn(api.workspace, 'writeFile')
-      .mockRejectedValueOnce(new Error('Disk full'))
     window.wikiApi = api
 
     render(<App />)
@@ -607,6 +613,8 @@ describe('Multi-tab and 2-pane Split View layout', () => {
 
   it('clears saving state cleanly when renaming a file while a save is in flight', async () => {
     const user = userEvent.setup()
+    let resolveWrite!: () => void
+    let firstWrite = true
     const { api, emitMenuCommand } = createInMemoryWikiApi(
       { autoSave: false },
       {
@@ -615,14 +623,20 @@ describe('Multi-tab and 2-pane Split View layout', () => {
           'C:\\wiki\\ws1': {
             'slow.md': '# Slow'
           }
+        },
+        writeFile: async (_filePath, _content, next) => {
+          if (firstWrite) {
+            firstWrite = false
+            await new Promise<void>((resolve) => {
+              resolveWrite = () => {
+                void next().then(resolve)
+              }
+            })
+            return
+          }
+          await next()
         }
       }
-    )
-    let resolveWrite!: () => void
-    vi.spyOn(api.workspace, 'writeFile').mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        resolveWrite = resolve
-      })
     )
     window.wikiApi = api
 
@@ -704,6 +718,10 @@ describe('Multi-tab and 2-pane Split View layout', () => {
 
 describe('Read-only image preview tabs', () => {
   it('opens supported image files from the folder tree as read-only preview tabs without UTF-8 reads or writes', async () => {
+    const readFileSpy = vi.fn(async (_filePath: string, next: () => Promise<string>) => next())
+    const writeFileSpy = vi.fn(async (_filePath: string, _content: string, next: () => Promise<void>) =>
+      next()
+    )
     const { api, emitMenuCommand } = createInMemoryWikiApi(
       { autoSave: true, autoSaveDelayMs: 40 },
       {
@@ -720,11 +738,11 @@ describe('Read-only image preview tabs', () => {
             'assets/icon.bmp': '<binary-bmp>',
             'assets/modern.AVIF': '<binary-avif>'
           }
-        }
+        },
+        readFile: readFileSpy,
+        writeFile: writeFileSpy
       }
     )
-    const readFileSpy = vi.spyOn(api.workspace, 'readFile')
-    const writeFileSpy = vi.spyOn(api.workspace, 'writeFile')
     window.wikiApi = api
 
     const { rootEl, cleanup } = mountThemeStylesAndRoot()
@@ -738,7 +756,10 @@ describe('Read-only image preview tabs', () => {
       await user.click(within(docsTreeItem).getByText('docs'))
       await user.click(await within(explorer).findByText('guide.md'))
       expect(readFileSpy).toHaveBeenCalledTimes(1)
-      expect(readFileSpy).toHaveBeenCalledWith('C:/wiki/img-preview/docs/guide.md')
+      expect(readFileSpy).toHaveBeenCalledWith(
+        'C:/wiki/img-preview/docs/guide.md',
+        expect.any(Function)
+      )
 
       // Expand assets and click diagram.png -> opens read-only image preview WITHOUT readFile
       const assetsTreeItem = await within(explorer).findByRole('treeitem', { name: 'assets' })

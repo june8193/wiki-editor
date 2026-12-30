@@ -711,4 +711,47 @@ describe('registerBufferIpc', () => {
 
     dispose()
   })
+
+  it('forwards nonBufferTabCount and releasePending options to syncWindowTabs', async () => {
+    const ipcMain = createFakeIpcMain()
+    const configService = new ConfigService(join(tempDir, 'config.json'))
+    const workspaceService = new WorkspaceFsService()
+    const hub = createSharedDocumentBufferHub({ workspaceService, configService })
+    const syncWindowTabs = vi.fn((windowId: number, keys: readonly string[], options?: unknown) => {
+      void windowId
+      void keys
+      void options
+      return hub.getSnapshot()
+    })
+    const win = createFakeWindowWebContents(42)
+
+    const dispose = registerBufferIpc({
+      ipcMain,
+      configService,
+      sessionSource: createSingleIpcSessionSource<BufferIpcSession, BufferWebContentsLike>({
+        hub,
+        getTargets: () => [win],
+        syncWindowTabs
+      })
+    })
+
+    await ipcMain.invokeFrom(win, BUFFER_IPC_CHANNELS.syncWindowTabs, [], {
+      nonBufferTabCount: 2,
+      releasePending: true
+    })
+    expect(syncWindowTabs).toHaveBeenCalledWith(42, [], {
+      nonBufferTabCount: 2,
+      releasePending: true
+    })
+
+    await ipcMain.invokeFrom(win, BUFFER_IPC_CHANNELS.syncWindowTabs, ['a.md'], {
+      nonBufferTabCount: 0
+    })
+    expect(syncWindowTabs).toHaveBeenLastCalledWith(42, ['a.md'], {
+      nonBufferTabCount: 0
+    })
+
+    dispose()
+    hub.dispose()
+  })
 })

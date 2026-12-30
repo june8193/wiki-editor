@@ -303,6 +303,9 @@ describe('Multi-window shared document buffer integration (<App />)', () => {
 
   it('performs a single deduplicated autoSave write when a dirty document is open in multiple windows', async () => {
     const user = userEvent.setup()
+    const writeSpy = vi.fn(async (_filePath: string, _content: string, next: () => Promise<void>) =>
+      next()
+    )
     const harness = createHarness(
       { autoSave: true, autoSaveDelayMs: 50, theme: 'light' },
       {
@@ -311,13 +314,13 @@ describe('Multi-window shared document buffer integration (<App />)', () => {
           'C:\\wiki\\docs': {
             'auto.md': '# Initial'
           }
-        }
+        },
+        writeFile: writeSpy
       }
     )
 
     const win1 = harness.createWindow()
     const win2 = harness.createWindow()
-    const writeSpy = vi.spyOn(win1.api.workspace, 'writeFile')
 
     const rendered1 = render(<App wikiApi={win1.api} />)
     const rendered2 = render(<App wikiApi={win2.api} />)

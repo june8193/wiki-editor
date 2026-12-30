@@ -1848,6 +1848,7 @@ describe('Git Diff viewer tab and Changes section integration', () => {
             'two.md': '# Two'
           }
         },
+        writeFile: writeFileSpy,
         git: {
           status: async (workspacePath) => ({
             ...createEmptyGitStatus(true, workspacePath),
@@ -1879,7 +1880,6 @@ describe('Git Diff viewer tab and Changes section integration', () => {
       }
     )
     api.workspace.selectFolder = async () => folders.selected
-    api.workspace.writeFile = writeFileSpy
     window.wikiApi = api
 
     render(<App />)

@@ -2252,7 +2252,8 @@ describe('Multi-window workspaceState exclusion and close flush (<App />)', () =
       expect(mainWin.isClosed()).toBe(true)
     })
     expect(mainSaveSpy).toHaveBeenCalledTimes(savesBeforeSub + 1)
-    const saved = await mainWin.api.workspaceState!.get('C:/wiki/docs')
+    const reopened = harness.createWindow({ role: 'main' })
+    const saved = await reopened.api.workspaceState.get('C:/wiki/docs')
     expect(saved?.expandedDirs).toEqual(['C:\\wiki\\docs\\sub'])
     expect(saved?.layout.panes.primary.tabs.map((tab) => tab.path)).toEqual([
       'C:\\wiki\\docs\\extra.md'
@@ -2296,7 +2297,8 @@ describe('Multi-window workspaceState exclusion and close flush (<App />)', () =
       expect(mainWin.isClosed()).toBe(true)
     })
     expect(mainSaveSpy).toHaveBeenCalledTimes(1)
-    const saved = await mainWin.api.workspaceState!.get('C:/wiki/docs')
+    const reopened = harness.createWindow({ role: 'main' })
+    const saved = await reopened.api.workspaceState.get('C:/wiki/docs')
     expect(saved?.expandedDirs).toEqual(['C:\\wiki\\docs\\sub'])
   })
 

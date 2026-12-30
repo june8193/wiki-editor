@@ -5,7 +5,7 @@ import type { IpcMainLike } from './ipcHelpers'
 
 export interface RegisterClipboardIpcOptions {
   ipcMain: IpcMainLike
-  writeClipboardText: (text: string) => void
+  writeClipboardText: (text: string) => void | Promise<void>
   logService?: LogService
 }
 
@@ -21,11 +21,11 @@ export function registerClipboardIpc({
     ipcMain,
     WIKI_IPC_CONTRACT.clipboard,
     {
-      writeText: (_sender, text) => {
+      writeText: async (_sender, text) => {
         if (typeof text !== 'string') {
           throw new Error('클립보드에 복사할 텍스트가 올바르지 않습니다.')
         }
-        writeClipboardText(text)
+        await writeClipboardText(text)
       }
     },
     { logService }
