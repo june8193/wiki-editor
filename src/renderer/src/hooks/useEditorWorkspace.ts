@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { TEXT_ENCODING_LABELS, type TextEncoding } from '@shared/encoding'
+import { type TextEncoding } from '@shared/encoding'
 import { toErrorMessage } from '@shared/errors'
 import { canDetachTabFromWindow, type WindowInitContext } from '@shared/window'
 import type { ConfirmActionDialogRequest } from '../utils/confirmPrompts'
@@ -87,7 +87,14 @@ export function useEditorWorkspace({
         callbacksRef.current.onConfirmAction?.(request) ?? Promise.resolve(false)
     })
   }
-  const { bufferStore, tabStore, syncClient, tabDragController, navigation } = storesRef.current
+  const {
+    bufferStore,
+    tabStore,
+    syncClient,
+    tabDragController,
+    navigation,
+    reopenBufferWithEncoding
+  } = storesRef.current
 
   const buffers = useSyncExternalStore(bufferStore.subscribe, bufferStore.getSnapshot)
   const layout = useSyncExternalStore(tabStore.subscribe, tabStore.getSnapshot)
@@ -139,27 +146,7 @@ export function useEditorWorkspace({
         })
       },
       onReopenWithEncoding: (bufferKey: string, targetEncoding: TextEncoding) => {
-        void (async () => {
-          const buffer = bufferStore.getBuffer(bufferKey)
-          if (!buffer) return
-          if (buffer.isDirty && callbacksRef.current.onConfirmAction) {
-            const label = TEXT_ENCODING_LABELS[targetEncoding]
-            const confirmed = await callbacksRef.current.onConfirmAction({
-              title: '인코딩으로 다시 열기',
-              message: `"${buffer.name}"에 저장하지 않은 변경 사항이 있습니다. ${label} 인코딩으로 다시 열면 변경 사항이 사라집니다. 계속할까요?`,
-              confirmLabel: '다시 열기',
-              confirmTone: 'danger'
-            })
-            if (!confirmed) return
-          }
-          callbacksRef.current.onError(null)
-          await syncClient.reopenWithEncoding(bufferKey, targetEncoding)
-        })().catch((error: unknown) => {
-          callbacksRef.current.onError(
-            toErrorMessage(error, '인코딩으로 다시 열기에 실패했습니다.'),
-            error
-          )
-        })
+        void reopenBufferWithEncoding(bufferKey, targetEncoding)
       },
       onUpdateTabViewState: tabStore.updateTabViewState,
       onChangeDiffViewMode: tabStore.updateDiffTabViewMode,
@@ -167,7 +154,7 @@ export function useEditorWorkspace({
       onOpenSnapshotTab: tabStore.openSnapshotTab,
       onUpdateSnapshotScrollTop: tabStore.updateSnapshotTabScrollTop
     }),
-    [bufferStore, canDetachToNewWindow, syncClient, tabDragController, tabStore]
+    [canDetachToNewWindow, reopenBufferWithEncoding, syncClient, tabDragController, tabStore]
   )
 
   useEffect(() => {

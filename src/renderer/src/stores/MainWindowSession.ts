@@ -1,11 +1,10 @@
 import type { AppConfig } from '@shared/config'
+import type { GitDiffRequest } from '@shared/git'
 import type { WikiApi } from '@shared/ipc'
 import type { WindowInitContext } from '@shared/window'
 import type { ConfirmActionDialogRequest, ConfirmUnsavedChangesFn } from '../utils/confirmPrompts'
-import {
-  createEditorWorkspaceStores,
-  type EditorWorkspaceStores
-} from './EditorWorkspaceStores'
+import { CoreWindowSession } from './CoreWindowSession'
+import { type EditorWorkspaceStores } from './EditorWorkspaceStores'
 import { GitSession } from './GitSession'
 import { MainWindowWorkspaceLifecycle } from './MainWindowWorkspaceLifecycle'
 import type { DirtyTabClosePrompt } from './RendererBufferSyncClient'
@@ -33,6 +32,7 @@ export interface MainWindowSessionOptions {
   >
   confirm: MainWindowSessionConfirmCollaborator
   ui: MainWindowSessionUiCollaborator
+  getActiveDiffChangedFiles?: (request: GitDiffRequest) => ReadonlySet<string> | undefined
   debounceMs?: number
 }
 
@@ -48,20 +48,19 @@ export interface MainWindowSessionSnapshot {
  */
 export class MainWindowSession {
   readonly loadInitContext: () => Promise<WindowInitContext | null>
+  private readonly core: CoreWindowSession
   readonly editorStores: EditorWorkspaceStores
   readonly virtualTabs: VirtualTabRuntime
   readonly tree: WorkspaceTreeStore
   readonly git: GitSession
   readonly workspaceLifecycle: MainWindowWorkspaceLifecycle
 
-  private readonly bufferApi: WikiApi['buffer']
   private readonly confirm: MainWindowSessionConfirmCollaborator
   private removeRecentWorkspaceHandler?: (workspacePath: string) => void
 
   private frameDialogOpen = false
   private lastWorkspaceRoot: string | null = null
   private lastRepoRoot: string | null = null
-  private lastSentAutoSavePaused: boolean | null = null
   private pendingVirtualTabContextSync = false
   private snapshot: MainWindowSessionSnapshot = {
     isAutoSavePaused: false,
@@ -73,32 +72,25 @@ export class MainWindowSession {
 
   constructor(options: MainWindowSessionOptions) {
     const { wikiApi, confirm, ui, debounceMs } = options
-    this.bufferApi = wikiApi.buffer
     this.confirm = confirm
     this.removeRecentWorkspaceHandler = ui.removeRecentWorkspace
     this.loadInitContext = () => this.workspaceLifecycle.loadInitContext()
 
-    this.editorStores = createEditorWorkspaceStores({
+    this.core = new CoreWindowSession({
       wikiApi,
       loadInitContext: this.loadInitContext,
+      getWorkspaceRootPath: () => this.tree.getSnapshot().workspace?.rootPath ?? null,
+      getActiveDiffChangedFiles: options.getActiveDiffChangedFiles,
       onWorkspaceSaved: () => void this.git.actions.refreshStatus(),
       onError: ui.reportError,
       onConfirmCloseDirtyTab: confirm.confirmCloseDirtyTab,
       onConfirmAction: confirm.confirmAction
     })
 
-    const { bufferStore, tabStore, syncClient, navigation } = this.editorStores
+    this.editorStores = this.core.editorStores
+    this.virtualTabs = this.core.virtualTabs
 
-    this.virtualTabs = new VirtualTabRuntime({
-      git: wikiApi.git,
-      workspace: {
-        openWorkspaceFile: syncClient.openWorkspaceFile
-      },
-      tabs: {
-        getLayout: tabStore.getSnapshot,
-        subscribe: tabStore.subscribe
-      }
-    })
+    const { bufferStore, tabStore, syncClient } = this.editorStores
 
     this.tree = new WorkspaceTreeStore({
       workspaceApi: wikiApi.workspace,
@@ -186,8 +178,7 @@ export class MainWindowSession {
       }
     })
 
-    // Keep navigation in scope for workspace switch reset.
-    void navigation
+    // Tree, git, and workspace lifecycle are wired in-process above.
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -225,9 +216,8 @@ export class MainWindowSession {
   refreshCleanConfig = (): Promise<void> => this.editorStores.syncClient.refreshCleanConfig()
 
   readonly closeGuard = {
-    getDirtySummary: (): string | null => this.editorStores.syncClient.getDirtyCloseSummary(),
-    saveDirtyBuffers: (): Promise<boolean> =>
-      this.editorStores.syncClient.ensureCloseBuffersSaved(),
+    getDirtySummary: (): string | null => this.core.closeGuard.getDirtySummary(),
+    saveDirtyBuffers: (): Promise<boolean> => this.core.closeGuard.saveDirtyBuffers(),
     onBeforeShowDialog: (): void => {
       this.git.actions.closeStashDialog()
     },
@@ -242,10 +232,7 @@ export class MainWindowSession {
       gitSnapshot.panelState.stashDialogScope !== null ||
       gitSnapshot.isMutating
 
-    if (this.lastSentAutoSavePaused !== nextPaused) {
-      this.lastSentAutoSavePaused = nextPaused
-      void this.bufferApi.setAutoSavePaused(nextPaused).catch(() => undefined)
-    }
+    this.core.syncAutoSavePaused(nextPaused)
 
     if (this.snapshot.isAutoSavePaused !== nextPaused) {
       this.snapshot = { ...this.snapshot, isAutoSavePaused: nextPaused }
@@ -296,9 +283,7 @@ export class MainWindowSession {
       }
     }
 
-    const stopSync = this.editorStores.syncClient.start()
-    const stopDrag = this.editorStores.tabDragController.start()
-    const stopVirtualTabs = this.virtualTabs.start()
+    const stopCore = this.core.start()
     const stopTree = this.tree.start()
     const stopGit = this.git.start()
     const stopLifecycle = this.workspaceLifecycle.start()
@@ -329,10 +314,7 @@ export class MainWindowSession {
       stopLifecycle()
       stopGit()
       stopTree()
-      stopVirtualTabs()
-      this.editorStores.navigation.dispose()
-      stopDrag()
-      stopSync()
+      stopCore()
       this.stopSubRuntimes = null
     }
 

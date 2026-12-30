@@ -13,7 +13,6 @@ import {
 import { ListTree } from 'lucide-react'
 import { toErrorMessage } from '@shared/errors'
 import { FRONTMATTER_SCHEMA_FILE } from '@shared/frontmatter'
-import type { GitDiffRequest } from '@shared/git'
 import { useConfirmDialog, type ConfirmDialogState } from '../hooks/useConfirmDialog'
 import {
   ImageTransferContext,
@@ -217,7 +216,6 @@ export interface EditorWindowFrameProps {
   onToggleHeadingNumbers: () => void
   workspaceRootPath?: string | null
   activeDocumentKey?: string | null
-  getActiveDiffChangedFiles?: (request: GitDiffRequest) => ReadonlySet<string> | undefined
   imageTransferContextValue?: ImageTransferContextValue
   initialRightSidebarCollapsed?: boolean
   isExternalModalOpen?: boolean
@@ -245,7 +243,6 @@ export function EditorWindowFrame({
   onToggleHeadingNumbers,
   workspaceRootPath = null,
   activeDocumentKey = null,
-  getActiveDiffChangedFiles,
   imageTransferContextValue,
   initialRightSidebarCollapsed = false,
   isExternalModalOpen = false,
@@ -395,25 +392,13 @@ export function EditorWindowFrame({
 
   const navState = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot)
   const virtualTabs = useVirtualTabRuntimeContext()
+  const lastReferencesRevealSeqRef = useRef(navState.referencesRevealSeq)
 
   useEffect(() => {
-    navigation.setRuntimeContext({
-      workspaceRootPath,
-      diffTabsByKey: virtualTabs.diffTabsByKey,
-      snapshotsByKey: virtualTabs.snapshotsByKey,
-      openSnapshotTab: paneWorkspaceProps.actions.onOpenSnapshotTab,
-      getActiveDiffChangedFiles,
-      onRevealReferencesSection: handleEnsureReferencesVisible
-    })
-  }, [
-    getActiveDiffChangedFiles,
-    handleEnsureReferencesVisible,
-    navigation,
-    paneWorkspaceProps.actions.onOpenSnapshotTab,
-    virtualTabs.diffTabsByKey,
-    virtualTabs.snapshotsByKey,
-    workspaceRootPath
-  ])
+    if (navState.referencesRevealSeq === lastReferencesRevealSeqRef.current) return
+    lastReferencesRevealSeqRef.current = navState.referencesRevealSeq
+    handleEnsureReferencesVisible()
+  }, [handleEnsureReferencesVisible, navState.referencesRevealSeq])
 
   useEffect(() => {
     if (!navState.notFoundTooltip) return

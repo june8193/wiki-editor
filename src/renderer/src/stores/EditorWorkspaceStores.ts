@@ -1,10 +1,14 @@
 import { DocumentBufferStore } from '@shared/documentBufferStore'
-import { TEXT_ENCODING_LABELS } from '@shared/encoding'
+import { TEXT_ENCODING_LABELS, type TextEncoding, type UnencodableCharsInfo } from '@shared/encoding'
+import { toErrorMessage } from '@shared/errors'
 import type { WikiApi } from '@shared/ipc'
 import type { WindowInitContext } from '@shared/window'
 import { logRendererInfo } from '../logging/rendererLogger'
 import type { ConfirmActionDialogRequest } from '../utils/confirmPrompts'
-import { PaneNavigationCoordinator } from './PaneNavigationCoordinator'
+import {
+  PaneNavigationCoordinator,
+  type PaneNavigationRuntimeSource
+} from './PaneNavigationCoordinator'
 import { PaneTabStore, type PaneTabTransition, type TabItem } from './PaneTabStore'
 import {
   type DirtyTabClosePrompt,
@@ -88,12 +92,48 @@ export function logPaneTabTransition(
   }
 }
 
+async function confirmLossySaveDialog(
+  onConfirmAction: ((request: ConfirmActionDialogRequest) => Promise<boolean>) | undefined,
+  bufferName: string,
+  encoding: TextEncoding,
+  unencodableChars: UnencodableCharsInfo
+): Promise<boolean> {
+  if (!onConfirmAction) return false
+  const label = TEXT_ENCODING_LABELS[encoding]
+  const samplePreview = unencodableChars.samples.join(' ')
+  return onConfirmAction({
+    title: '표현할 수 없는 문자 포함',
+    message:
+      `"${bufferName}"에 ${label} 인코딩으로 표현할 수 없는 문자 ${unencodableChars.count}개` +
+      (samplePreview ? `(${samplePreview})` : '') +
+      `가 포함되어 있습니다. 그대로 저장하면 해당 문자가 '?'로 대체됩니다. 계속 저장할까요?`,
+    confirmLabel: "'?'로 대체하여 저장",
+    confirmTone: 'danger'
+  })
+}
+
+async function confirmReopenWithEncodingDialog(
+  onConfirmAction: ((request: ConfirmActionDialogRequest) => Promise<boolean>) | undefined,
+  bufferName: string,
+  targetEncoding: TextEncoding
+): Promise<boolean> {
+  if (!onConfirmAction) return false
+  const label = TEXT_ENCODING_LABELS[targetEncoding]
+  return onConfirmAction({
+    title: '인코딩으로 다시 열기',
+    message: `"${bufferName}"에 저장하지 않은 변경 사항이 있습니다. ${label} 인코딩으로 다시 열면 변경 사항이 사라집니다. 계속할까요?`,
+    confirmLabel: '다시 열기',
+    confirmTone: 'danger'
+  })
+}
+
 export interface EditorWorkspaceStores {
   bufferStore: DocumentBufferStore
   tabStore: PaneTabStore
   syncClient: RendererBufferSyncClient
   tabDragController: RendererTabDragController
   navigation: PaneNavigationCoordinator
+  reopenBufferWithEncoding: (bufferKey: string, targetEncoding: TextEncoding) => Promise<boolean>
 }
 
 export interface CreateEditorWorkspaceStoresOptions {
@@ -103,6 +143,7 @@ export interface CreateEditorWorkspaceStoresOptions {
   onError: (message: string | null, error?: unknown) => void
   onConfirmCloseDirtyTab: (request: DirtyTabClosePrompt) => void
   onConfirmAction?: (request: ConfirmActionDialogRequest) => Promise<boolean>
+  navigationRuntime?: PaneNavigationRuntimeSource
 }
 
 /**
@@ -114,7 +155,8 @@ export function createEditorWorkspaceStores({
   onWorkspaceSaved,
   onError,
   onConfirmCloseDirtyTab,
-  onConfirmAction
+  onConfirmAction,
+  navigationRuntime
 }: CreateEditorWorkspaceStoresOptions): EditorWorkspaceStores {
   const bufferStore = new DocumentBufferStore()
   const tabStore = new PaneTabStore({
@@ -129,21 +171,32 @@ export function createEditorWorkspaceStores({
     onWorkspaceSaved,
     onError,
     onConfirmCloseDirtyTab,
-    onConfirmLossySave: async ({ bufferName, encoding, unencodableChars }) => {
-      if (!onConfirmAction) return false
-      const label = TEXT_ENCODING_LABELS[encoding]
-      const samplePreview = unencodableChars.samples.join(' ')
-      return onConfirmAction({
-        title: '표현할 수 없는 문자 포함',
-        message:
-          `"${bufferName}"에 ${label} 인코딩으로 표현할 수 없는 문자 ${unencodableChars.count}개` +
-          (samplePreview ? `(${samplePreview})` : '') +
-          `가 포함되어 있습니다. 그대로 저장하면 해당 문자가 '?'로 대체됩니다. 계속 저장할까요?`,
-        confirmLabel: "'?'로 대체하여 저장",
-        confirmTone: 'danger'
-      })
-    }
+    onConfirmLossySave: ({ bufferName, encoding, unencodableChars }) =>
+      confirmLossySaveDialog(onConfirmAction, bufferName, encoding, unencodableChars)
   })
+  const reopenBufferWithEncoding = async (
+    bufferKey: string,
+    targetEncoding: TextEncoding
+  ): Promise<boolean> => {
+    try {
+      const buffer = bufferStore.getBuffer(bufferKey)
+      if (!buffer) return false
+      if (buffer.isDirty) {
+        const confirmed = await confirmReopenWithEncodingDialog(
+          onConfirmAction,
+          buffer.name,
+          targetEncoding
+        )
+        if (!confirmed) return false
+      }
+      onError(null)
+      await syncClient.reopenWithEncoding(bufferKey, targetEncoding)
+      return true
+    } catch (error: unknown) {
+      onError(toErrorMessage(error, '인코딩으로 다시 열기에 실패했습니다.'), error)
+      return false
+    }
+  }
   const tabDragController = new RendererTabDragController({
     tabStore,
     bufferSync: syncClient,
@@ -162,7 +215,8 @@ export function createEditorWorkspaceStores({
       wikiApi.shell?.openExternalUrl
         ? wikiApi.shell.openExternalUrl(url)
         : Promise.resolve(false),
-    reportErrorBanner: onError
+    reportErrorBanner: onError,
+    runtime: navigationRuntime
   })
 
   return {
@@ -170,6 +224,7 @@ export function createEditorWorkspaceStores({
     tabStore,
     syncClient,
     tabDragController,
-    navigation
+    navigation,
+    reopenBufferWithEncoding
   }
 }

@@ -51,11 +51,9 @@ import {
   type EditorMode,
   formatGitSnapshotTabKey,
   getPaneActiveTab,
-  type OpenSnapshotTabOptions,
   type PaneId,
   type PaneTabStore,
-  type PaneTabTransition,
-  type SnapshotTabItem
+  type PaneTabTransition
 } from './PaneTabStore'
 import type { OpenedWorkspaceDocument } from './RendererBufferSyncClient'
 import { describeTab } from './tabDescriptor'
@@ -141,16 +139,11 @@ export interface SymbolPaletteScopeInfo {
   workspaceRootPath: string | null
 }
 
-export interface PaneNavigationRuntimeContext {
-  workspaceRootPath?: string | null
-  diffTabsByKey?: Readonly<Record<string, ResolvedDiffTabState>>
-  snapshotsByKey?: Readonly<Record<string, SnapshotContentState>>
-  openSnapshotTab?: (
-    request: GitBlobSnapshotRequest,
-    options?: OpenSnapshotTabOptions
-  ) => SnapshotTabItem
+export interface PaneNavigationRuntimeSource {
+  getWorkspaceRootPath?: () => string | null
+  getDiffTabsByKey?: () => Readonly<Record<string, ResolvedDiffTabState>>
+  getSnapshotsByKey?: () => Readonly<Record<string, SnapshotContentState>>
   getActiveDiffChangedFiles?: (request: GitDiffRequest) => ReadonlySet<string> | undefined
-  onRevealReferencesSection?: () => void
 }
 
 export interface CapturePaneEntryOptions {
@@ -197,6 +190,7 @@ export interface PaneNavigationSnapshot {
   notFoundTooltip: SymbolNotFoundTooltipState | null
   contextMenu: SymbolContextMenuViewState | null
   referencesState: ReferencesSearchState
+  referencesRevealSeq: number
 }
 
 export interface DocumentJumpHighlights {
@@ -223,6 +217,7 @@ export interface PaneNavigationCoordinatorOptions {
   getParserForPath?: (filePath: string) => ReturnType<typeof loadDiffLanguageParser>
   openExternalUrl?: (url: string) => Promise<boolean>
   reportErrorBanner?: (message: string | null, error?: unknown) => void
+  runtime?: PaneNavigationRuntimeSource
 }
 
 interface NavigationTargetBase {
@@ -451,7 +446,7 @@ export class PaneNavigationCoordinator {
   private readonly unsubscribes: Array<() => void> = []
   private disposed = false
 
-  private runtimeContext: PaneNavigationRuntimeContext = {}
+  private readonly runtimeSource: PaneNavigationRuntimeSource
 
   private searchJumpSeq = 0
   private inFlightJump: InFlightJumpRecord | null = null
@@ -483,6 +478,7 @@ export class PaneNavigationCoordinator {
   private notFoundTooltipState: SymbolNotFoundTooltipState | null = null
   private contextMenuState: SymbolContextMenuInternalState | null = null
   private referencesSearchState: ReferencesSearchState = IDLE_REFERENCES_STATE
+  private referencesRevealSeq = 0
 
   private cachedSnapshot: PaneNavigationSnapshot
 
@@ -496,6 +492,7 @@ export class PaneNavigationCoordinator {
     this.getParserForPathFn = options.getParserForPath ?? loadDiffLanguageParser
     this.openExternalUrlFn = options.openExternalUrl
     this.reportErrorBannerFn = options.reportErrorBanner
+    this.runtimeSource = options.runtime ?? {}
 
     this.cachedSnapshot = {
       jumpTargetByPane: {
@@ -510,18 +507,20 @@ export class PaneNavigationCoordinator {
       candidatePopover: null,
       notFoundTooltip: null,
       contextMenu: null,
-      referencesState: IDLE_REFERENCES_STATE
+      referencesState: IDLE_REFERENCES_STATE,
+      referencesRevealSeq: 0
     }
 
-    this.unsubscribes.push(
-      this.tabStore.subscribeTransitions(this.handleTabTransition),
-      this.tabStore.subscribe(this.handleLayoutUpdate),
-      this.bufferStore.subscribe(this.handleBufferUpdate)
-    )
+    this.start()
   }
 
-  setRuntimeContext = (context: PaneNavigationRuntimeContext): void => {
-    this.runtimeContext = { ...this.runtimeContext, ...context }
+  private getWorkspaceRootPath(): string | null {
+    return this.runtimeSource.getWorkspaceRootPath?.() ?? null
+  }
+
+  private revealReferencesSection(): void {
+    this.referencesRevealSeq += 1
+    this.syncSnapshot()
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -532,6 +531,18 @@ export class PaneNavigationCoordinator {
   }
 
   getSnapshot = (): PaneNavigationSnapshot => this.cachedSnapshot
+
+  start = (): (() => void) => {
+    this.disposed = false
+    if (this.unsubscribes.length === 0) {
+      this.unsubscribes.push(
+        this.tabStore.subscribeTransitions(this.handleTabTransition),
+        this.tabStore.subscribe(this.handleLayoutUpdate),
+        this.bufferStore.subscribe(this.handleBufferUpdate)
+      )
+    }
+    return this.dispose
+  }
 
   private clearTransientState(): void {
     this.searchJumpSeq += 1
@@ -555,7 +566,6 @@ export class PaneNavigationCoordinator {
       unsub()
     }
     this.unsubscribes.length = 0
-    this.listeners.clear()
   }
 
   resetForWorkspaceSwitch = (): void => {
@@ -751,7 +761,7 @@ export class PaneNavigationCoordinator {
       return options.fallbackOrigin
     }
 
-    const fallbackRoot = options?.workspaceRootPath ?? this.runtimeContext.workspaceRootPath ?? undefined
+    const fallbackRoot = options?.workspaceRootPath ?? this.getWorkspaceRootPath() ?? undefined
 
     if (targetTab.kind === 'diff') {
       const remembered = this.lastLocationByTabId.get(targetTab.id)
@@ -1288,7 +1298,7 @@ export class PaneNavigationCoordinator {
       return
     }
 
-    const originWorkspaceRoot = this.runtimeContext.workspaceRootPath ?? null
+    const originWorkspaceRoot = this.getWorkspaceRootPath()
     const resolved = resolveMarkdownLinkTarget(href, {
       workspaceRootPath: originWorkspaceRoot,
       activeFilePath: sourceBuffer.kind === 'workspace' ? sourceBuffer.path : null
@@ -1360,7 +1370,7 @@ export class PaneNavigationCoordinator {
     const isCancelled = (): boolean =>
       this.disposed ||
       this.linkNavigationSeq !== navSeq ||
-      (this.runtimeContext.workspaceRootPath ?? null) !== originWorkspaceRoot
+      this.getWorkspaceRootPath() !== originWorkspaceRoot
 
     void (async () => {
       const opened = await this.openWorkspaceFileFn(
@@ -1520,12 +1530,12 @@ export class PaneNavigationCoordinator {
 
   private resolveDiffTabScopeDetails(tab: DiffTabItem, side: 'old' | 'new') {
     const scope = resolveDiffLineScope(tab.diff.request, side)
-    const extraChanged = this.runtimeContext.getActiveDiffChangedFiles?.(tab.diff.request)
+    const extraChanged = this.runtimeSource.getActiveDiffChangedFiles?.(tab.diff.request)
     const changedFilePaths = new Set<string>([
       normalizeRepoPath(tab.diff.request.path),
       ...(extraChanged ? Array.from(extraChanged, normalizeRepoPath) : [])
     ])
-    const diffState = this.runtimeContext.diffTabsByKey?.[formatGitDiffTabKey(tab.diff.request)]?.patch
+    const diffState = this.runtimeSource.getDiffTabsByKey?.()[formatGitDiffTabKey(tab.diff.request)]?.patch
     const isInCurrentDiffHunk =
       diffState?.status === 'loaded' && !diffState.diff.isBinary
         ? buildHunkLineChecker(diffState.diff.rawPatch, tab.diff.request.path, side)
@@ -1542,7 +1552,7 @@ export class PaneNavigationCoordinator {
     const layout = this.tabStore.getSnapshot()
     const activePaneId = layout.activePaneId
     const activeTab = getPaneActiveTab(layout.panes[activePaneId])
-    const propRootPath = this.runtimeContext.workspaceRootPath ?? null
+    const propRootPath = this.getWorkspaceRootPath()
 
     if (activeTab?.kind === 'diff') {
       const side: 'old' | 'new' = 'new'
@@ -1685,7 +1695,7 @@ export class PaneNavigationCoordinator {
     if (!tab) return null
 
     const rootPath =
-      this.runtimeContext.workspaceRootPath ?? describeTab(tab).workspaceRootPath ?? null
+      this.getWorkspaceRootPath() ?? describeTab(tab).workspaceRootPath ?? null
     if (!rootPath) return null
 
     let originPath = ''
@@ -1717,7 +1727,7 @@ export class PaneNavigationCoordinator {
       stashHash = tab.snapshot.request.stashHash
       originPath = tab.snapshot.request.path
       const snapState =
-        this.runtimeContext.snapshotsByKey?.[formatGitSnapshotTabKey(tab.snapshot.request)]
+        this.runtimeSource.getSnapshotsByKey?.()[formatGitSnapshotTabKey(tab.snapshot.request)]
       if (snapState?.status === 'loaded' && !snapState.snapshot.isBinary) {
         originContent = snapState.snapshot.content
       }
@@ -1779,8 +1789,7 @@ export class PaneNavigationCoordinator {
         matches: [],
         onSelectMatch: this.selectReferenceMatch
       }
-      this.syncSnapshot()
-      this.runtimeContext.onRevealReferencesSection?.()
+      this.revealReferencesSection()
     }
 
     const callbacks = this.createSymbolSearchCallbacks(resolved.rootPath, resolved.stashHash)
@@ -1827,9 +1836,10 @@ export class PaneNavigationCoordinator {
           activeMatchKey: null,
           onSelectMatch: this.selectReferenceMatch
         }
-        this.syncSnapshot()
         if (fallbackNoticeBuilder) {
-          this.runtimeContext.onRevealReferencesSection?.()
+          this.revealReferencesSection()
+        } else {
+          this.syncSnapshot()
         }
       })
       .catch((error: unknown) => {
@@ -1857,7 +1867,7 @@ export class PaneNavigationCoordinator {
     const layout = this.tabStore.getSnapshot()
     const { paneId, originEntry, scope, stashHash, pinned } = ctx
     const effectiveRootPath =
-      this.runtimeContext.workspaceRootPath ??
+      this.getWorkspaceRootPath() ??
       (originEntry.kind !== 'document' ? originEntry.workspaceRootPath : undefined) ??
       null
     if (!effectiveRootPath) return
@@ -1887,9 +1897,7 @@ export class PaneNavigationCoordinator {
       return
     }
 
-    const openSnap = this.runtimeContext.openSnapshotTab
-    if (!openSnap) return
-    const snapTab = openSnap(
+    const snapTab = this.tabStore.openSnapshotTab(
       {
         path: candidate.path,
         scope,
@@ -1933,6 +1941,7 @@ export class PaneNavigationCoordinator {
     const nextNotFoundTooltip = this.notFoundTooltipState
     const nextContextMenu = this.contextMenuState?.view ?? null
     const nextReferencesState = this.referencesSearchState
+    const nextReferencesRevealSeq = this.referencesRevealSeq
     const prevHistory = this.cachedSnapshot.historyByPane
 
     if (
@@ -1943,6 +1952,7 @@ export class PaneNavigationCoordinator {
       this.cachedSnapshot.notFoundTooltip === nextNotFoundTooltip &&
       this.cachedSnapshot.contextMenu === nextContextMenu &&
       this.cachedSnapshot.referencesState === nextReferencesState &&
+      this.cachedSnapshot.referencesRevealSeq === nextReferencesRevealSeq &&
       prevHistory.primary.canGoBack === nextPrimaryBack &&
       prevHistory.primary.canGoForward === nextPrimaryForward &&
       prevHistory.secondary.canGoBack === nextSecondaryBack &&
@@ -1964,7 +1974,8 @@ export class PaneNavigationCoordinator {
       candidatePopover: nextCandidatePopover,
       notFoundTooltip: nextNotFoundTooltip,
       contextMenu: nextContextMenu,
-      referencesState: nextReferencesState
+      referencesState: nextReferencesState,
+      referencesRevealSeq: nextReferencesRevealSeq
     }
     for (const listener of this.listeners) {
       listener()

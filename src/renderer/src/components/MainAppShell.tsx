@@ -144,6 +144,9 @@ function MainAppShellContent() {
   const searchFocusNonceRef = useRef<number>(0)
   const leftSidebarRef = useRef<LeftSidebarState>(leftSidebar)
   leftSidebarRef.current = leftSidebar
+  const getActiveDiffChangedFilesRef = useRef<
+    ((request: GitDiffRequest) => ReadonlySet<string> | undefined) | undefined
+  >(undefined)
 
   const sessionRef = useRef<MainWindowSession | null>(null)
   if (!sessionRef.current) {
@@ -164,7 +167,8 @@ function MainAppShellContent() {
               : transitionWorkspaceSidebarToExplorer(prev)
           )
         }
-      }
+      },
+      getActiveDiffChangedFiles: (request) => getActiveDiffChangedFilesRef.current?.(request)
     })
   }
   const session = sessionRef.current
@@ -393,6 +397,35 @@ function MainAppShellContent() {
       reconcileBranchCompareDiffTabs: editor.reconcileBranchCompareDiffTabs
     }
   })
+
+  getActiveDiffChangedFilesRef.current = (request) => {
+    if (request.kind === 'branch-compare' && compare.state.summary) {
+      return new Set(compare.state.summary.files.map((f) => f.path))
+    }
+    const commitDetail = git.panelState.graphState.commitDetail
+    if (
+      request.kind === 'commit' &&
+      commitDetail.status === 'loaded' &&
+      commitDetail.detail.hash === request.commitHash
+    ) {
+      return new Set(commitDetail.detail.files.map((f) => f.path))
+    }
+    const stashDetail = git.panelState.stashDetail
+    if (
+      request.kind === 'stash' &&
+      stashDetail.status === 'loaded' &&
+      stashDetail.detail.hash === request.stashHash
+    ) {
+      return new Set(stashDetail.detail.files.map((f) => f.path))
+    }
+    if (request.kind === 'unstaged' && git.panelState.status) {
+      return new Set(git.panelState.status.unstaged.map((f) => f.path))
+    }
+    if (request.kind === 'staged' && git.panelState.status) {
+      return new Set(git.panelState.status.staged.map((f) => f.path))
+    }
+    return undefined
+  }
 
   const closeGuard = session.closeGuard
 
@@ -895,34 +928,6 @@ function MainAppShellContent() {
         }}
         workspaceRootPath={workspace?.rootPath ?? null}
         activeDocumentKey={editor.activeBuffer?.key ?? null}
-        getActiveDiffChangedFiles={(request) => {
-          if (request.kind === 'branch-compare' && compare.state.summary) {
-            return new Set(compare.state.summary.files.map((f) => f.path))
-          }
-          const commitDetail = git.panelState.graphState.commitDetail
-          if (
-            request.kind === 'commit' &&
-            commitDetail.status === 'loaded' &&
-            commitDetail.detail.hash === request.commitHash
-          ) {
-            return new Set(commitDetail.detail.files.map((f) => f.path))
-          }
-          const stashDetail = git.panelState.stashDetail
-          if (
-            request.kind === 'stash' &&
-            stashDetail.status === 'loaded' &&
-            stashDetail.detail.hash === request.stashHash
-          ) {
-            return new Set(stashDetail.detail.files.map((f) => f.path))
-          }
-          if (request.kind === 'unstaged' && git.panelState.status) {
-            return new Set(git.panelState.status.unstaged.map((f) => f.path))
-          }
-          if (request.kind === 'staged' && git.panelState.status) {
-            return new Set(git.panelState.status.staged.map((f) => f.path))
-          }
-          return undefined
-        }}
         openWorkspaceFile={openWorkspaceFile}
         imageTransferContextValue={imageTransferContextValue}
         paneWorkspaceProps={{

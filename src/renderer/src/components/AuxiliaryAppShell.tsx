@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import { createWindowInitContextLoader } from '@shared/window'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { getWorkspaceDisplayName } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
-import { useVirtualTabRuntime, VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
+import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
 import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowTitle } from '../hooks/useWindowTitle'
+import { AuxiliaryWindowSession } from '../stores/AuxiliaryWindowSession'
 import { getPaneActiveTab } from '../stores/PaneTabStore'
-import { describeTab, resolveActiveTabContext } from '../stores/tabDescriptor'
+import { resolveActiveTabContext } from '../stores/tabDescriptor'
 import { EditorWindowFrame, useWindowFrame, WindowFrameProvider } from './EditorWindowFrame'
 import { TitleBar } from './TitleBar'
 
@@ -31,75 +31,80 @@ function AuxiliaryAppShellContent() {
     onError: frame.reportErrorBanner
   })
   const { config } = configSnapshot
-  const loadInitContext = useMemo(
-    () => createWindowInitContextLoader(wikiApi.window),
-    [wikiApi.window]
-  )
-  const [initWorkspaceRootPath, setInitWorkspaceRootPath] = useState<string | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    void loadInitContext().then((context) => {
-      if (!cancelled && context?.initialWorkspacePath) {
-        setInitWorkspaceRootPath(context.initialWorkspacePath)
+
+  const sessionRef = useRef<AuxiliaryWindowSession | null>(null)
+  if (!sessionRef.current) {
+    sessionRef.current = new AuxiliaryWindowSession({
+      wikiApi,
+      confirm: {
+        confirmAction: frame.requestConfirm,
+        confirmCloseDirtyTab: frame.confirmCloseDirtyTab,
+        isDialogOpen: () => frame.isDialogOpenRef.current
+      },
+      ui: {
+        reportError: frame.reportErrorBanner
       }
     })
-    return () => {
-      cancelled = true
-    }
-  }, [loadInitContext])
+  }
+  const session = sessionRef.current
+
+  const sessionSnapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot
+  )
+  const virtualTabsSnapshot = useSyncExternalStore(
+    session.virtualTabs.subscribe,
+    session.virtualTabs.getSnapshot,
+    session.virtualTabs.getSnapshot
+  )
+
+  useEffect(() => {
+    session.setFrameDialogOpen(frame.isDialogOpen)
+  }, [frame.isDialogOpen, session])
+
+  useEffect(() => session.start(), [session])
 
   const editor = useEditorWorkspace({
-    isAutoSavePaused: frame.isDialogOpen,
+    existingStores: session.editorStores,
+    isAutoSavePaused: sessionSnapshot.isAutoSavePaused,
     isShortcutDisabled: frame.isFrameModalOpen,
-    loadInitContext,
     onError: frame.reportErrorBanner,
-    onConfirmCloseDirtyTab: frame.confirmCloseDirtyTab,
-    onConfirmAction: frame.requestConfirm
+    onConfirmCloseDirtyTab: frame.confirmCloseDirtyTab
   })
+
+  const virtualTabs = useMemo(
+    () => ({
+      diffTabsByKey: virtualTabsSnapshot.diffTabsByKey,
+      snapshotsByKey: virtualTabsSnapshot.snapshotsByKey,
+      openDiffTargetFile: session.virtualTabs.openDiffTargetFile,
+      openSnapshotTargetFile: session.virtualTabs.openSnapshotTargetFile
+    }),
+    [
+      session.virtualTabs,
+      virtualTabsSnapshot.diffTabsByKey,
+      virtualTabsSnapshot.snapshotsByKey
+    ]
+  )
 
   const activeTab = getPaneActiveTab(editor.layout.panes[editor.layout.activePaneId])
-  const auxiliaryWorkspaceRootPath = useMemo(() => {
-    if (activeTab) {
-      const activeRoot = describeTab(activeTab).workspaceRootPath
-      if (activeRoot) return activeRoot
-    }
-    for (const pane of [editor.layout.panes.primary, editor.layout.panes.secondary]) {
-      for (const tab of pane.tabs) {
-        const root = describeTab(tab).workspaceRootPath
-        if (root) return root
-      }
-    }
-    return null
-  }, [activeTab, editor.layout.panes.primary, editor.layout.panes.secondary])
-
-  const virtualTabs = useVirtualTabRuntime({
-    gitApi: wikiApi.git,
-    openWorkspaceFile: editor.openWorkspaceFile,
-    getLayout: () => editor.getLayoutSnapshot().layout,
-    subscribeLayout: editor.subscribeLayout
-  })
-
   const activeTitleName = resolveActiveTabContext(activeTab, {
     buffers: editor.buffers
   }).windowTitleContribution
 
-  const titleWorkspaceRootPath = initWorkspaceRootPath ?? auxiliaryWorkspaceRootPath
-  const workspaceName = titleWorkspaceRootPath
-    ? getWorkspaceDisplayName(titleWorkspaceRootPath)
+  const workspaceName = sessionSnapshot.titleWorkspaceRootPath
+    ? getWorkspaceDisplayName(sessionSnapshot.titleWorkspaceRootPath)
     : null
-  const windowTitle = useWindowTitle(loadInitContext, activeTitleName, workspaceName)
+  const windowTitle = useWindowTitle(session.loadInitContext, activeTitleName, workspaceName)
 
   return (
     <VirtualTabRuntimeProvider value={virtualTabs}>
       <EditorWindowFrame
         initialRightSidebarCollapsed
-        workspaceRootPath={auxiliaryWorkspaceRootPath}
+        workspaceRootPath={sessionSnapshot.workspaceRootPath}
         activeDocumentKey={editor.activeBuffer?.key ?? null}
         titleBarSlot={<TitleBar title={windowTitle} />}
-        closeGuard={{
-          getDirtySummary: editor.getDirtyCloseSummary,
-          saveDirtyBuffers: editor.ensureCloseBuffersSaved
-        }}
+        closeGuard={session.closeGuard}
         showHeadingNumbers={config.showHeadingNumbers}
         onToggleHeadingNumbers={() => {
           const current = configStore.getSnapshot().config.showHeadingNumbers

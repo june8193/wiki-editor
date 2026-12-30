@@ -21,7 +21,9 @@ const DETAILS_HEADING: MarkdownHeading = {
   hasExplicitNumber: false
 }
 
-function setupNavigation() {
+function setupNavigation(options?: {
+  runtime?: ConstructorParameters<typeof PaneNavigationCoordinator>[0]['runtime']
+}) {
   const bufferStore = new DocumentBufferStore()
   const tabStore = new PaneTabStore()
 
@@ -49,7 +51,8 @@ function setupNavigation() {
       const existing = bufferStore.getBuffer(filePath)
       const content = existing?.content ?? '# Title\nAlpha line\n## Section'
       return openDocument(filePath, content, targetPaneId)
-    }
+    },
+    runtime: options?.runtime
   })
 
   return { bufferStore, tabStore, coordinator, openDocument }
@@ -525,7 +528,6 @@ describe('PaneNavigationCoordinator', () => {
   it('resolves symbol definitions, candidate popover, references fallback, context menu, and diff/snapshot scope', async () => {
     const bufferStore = new DocumentBufferStore()
     const tabStore = new PaneTabStore()
-    const onRevealReferencesSection = vi.fn()
 
     const files = new Map<string, string>([
       ['C:/wiki/src/caller.ts', 'import { greet } from "./defs"\ngreet()\nunknownSym()\n'],
@@ -625,26 +627,23 @@ describe('PaneNavigationCoordinator', () => {
       readGitBlobSnapshot: async (_root, req) => ({
         content: files.get(`C:/wiki/${req.path}`) ?? '',
         isBinary: false
-      })
-    })
-
-    coordinator.setRuntimeContext({
-      workspaceRootPath: 'C:/wiki',
-      diffTabsByKey: {
-        'commit:abc1234::src/caller.ts': {
-          patch: {
-            status: 'loaded',
-            diff: {
-              path: 'src/caller.ts',
-              isBinary: false,
-              rawPatch: '@@ -1,2 +1,3 @@\n import { greet } from "./defs"\n+greet()\n'
-            } as never
+      }),
+      runtime: {
+        getWorkspaceRootPath: () => 'C:/wiki',
+        getDiffTabsByKey: () => ({
+          'commit:abc1234::src/caller.ts': {
+            patch: {
+              status: 'loaded',
+              diff: {
+                path: 'src/caller.ts',
+                isBinary: false,
+                rawPatch: '@@ -1,2 +1,3 @@\n import { greet } from "./defs"\n+greet()\n'
+              } as never
+            }
           }
-        }
-      },
-      snapshotsByKey: {},
-      openSnapshotTab: (request, options) => tabStore.openSnapshotTab(request, options),
-      onRevealReferencesSection
+        }),
+        getSnapshotsByKey: () => ({})
+      }
     })
 
     const caller = openDocument('C:/wiki/src/caller.ts', files.get('C:/wiki/src/caller.ts')!)
@@ -702,7 +701,7 @@ describe('PaneNavigationCoordinator', () => {
       expect(coordinator.getSnapshot().referencesState.status).toBe('loaded')
     })
     expect(coordinator.getSnapshot().referencesState.fallbackNotice).toContain('참조')
-    expect(onRevealReferencesSection).toHaveBeenCalled()
+    expect(coordinator.getSnapshot().referencesRevealSeq).toBeGreaterThan(0)
 
     // Clicking a reference match jumps and updates activeMatchKey while keeping list open
     const refMatch = coordinator.getSnapshot().referencesState.matches[0]
@@ -788,7 +787,6 @@ describe('PaneNavigationCoordinator', () => {
   })
 
   it('resolves active palette scope and jumps to palette matches across working-tree, diff, and snapshot tabs', async () => {
-    const { coordinator, tabStore, openDocument } = setupNavigation()
     const commitDiffReq = {
       kind: 'commit' as const,
       commitHash: 'abc1234',
@@ -796,22 +794,23 @@ describe('PaneNavigationCoordinator', () => {
       path: 'src/a.ts',
       status: 'M' as const
     }
-    coordinator.setRuntimeContext({
-      workspaceRootPath: 'C:/wiki',
-      diffTabsByKey: {
-        [formatGitDiffTabKey(commitDiffReq)]: {
-          patch: {
-            status: 'loaded',
-            diff: {
-              path: 'src/a.ts',
-              isBinary: false,
-              rawPatch: '@@ -1,1 +1,2 @@\n const x = 1\n+const y = 2\n'
-            } as never
+    const { coordinator, tabStore, openDocument } = setupNavigation({
+      runtime: {
+        getWorkspaceRootPath: () => 'C:/wiki',
+        getDiffTabsByKey: () => ({
+          [formatGitDiffTabKey(commitDiffReq)]: {
+            patch: {
+              status: 'loaded',
+              diff: {
+                path: 'src/a.ts',
+                isBinary: false,
+                rawPatch: '@@ -1,1 +1,2 @@\n const x = 1\n+const y = 2\n'
+              } as never
+            }
           }
-        }
-      },
-      openSnapshotTab: (request, options) => tabStore.openSnapshotTab(request, options),
-      getActiveDiffChangedFiles: () => new Set(['src/b.ts'])
+        }),
+        getActiveDiffChangedFiles: () => new Set(['src/b.ts'])
+      }
     })
 
     openDocument('C:/wiki/src/a.ts', 'const x = 1\n')
@@ -928,9 +927,11 @@ describe('PaneNavigationCoordinator', () => {
         return openDoc(filePath, '# Other\n\n## Target\nBody', targetPaneId)
       },
       openExternalUrl,
-      reportErrorBanner
+      reportErrorBanner,
+      runtime: {
+        getWorkspaceRootPath: () => 'C:/wiki'
+      }
     })
-    coordinator.setRuntimeContext({ workspaceRootPath: 'C:/wiki' })
 
     const mainDoc = openDoc('C:/wiki/guide.md', '# Intro\n\n## Details\nBody')
 
