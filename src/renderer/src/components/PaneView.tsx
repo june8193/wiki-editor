@@ -13,7 +13,7 @@ import {
   SplitMode
 } from '../stores/PaneTabStore'
 import { getTabIdentityKey } from '../stores/tabDescriptor'
-import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
+import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntimeContext'
 import type { PaneFindControl } from '../hooks/usePaneFindSession'
 import { DocumentEditor } from './DocumentEditor'
 import {

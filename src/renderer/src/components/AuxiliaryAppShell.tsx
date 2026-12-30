@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { getWorkspaceDisplayName } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
-import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
+import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntimeContext'
 import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowTitle } from '../hooks/useWindowTitle'
 import { AuxiliaryWindowSession } from '../stores/AuxiliaryWindowSession'
@@ -53,6 +53,7 @@ function AuxiliaryAppShellContent() {
     session.getSnapshot,
     session.getSnapshot
   )
+
   const virtualTabsSnapshot = useSyncExternalStore(
     session.virtualTabs.subscribe,
     session.virtualTabs.getSnapshot,
@@ -66,11 +67,9 @@ function AuxiliaryAppShellContent() {
   useEffect(() => session.start(), [session])
 
   const editor = useEditorWorkspace({
-    existingStores: session.editorStores,
-    isAutoSavePaused: sessionSnapshot.isAutoSavePaused,
+    stores: session.editorStores,
     isShortcutDisabled: frame.isFrameModalOpen,
-    onError: frame.reportErrorBanner,
-    onConfirmCloseDirtyTab: frame.confirmCloseDirtyTab
+    onError: frame.reportErrorBanner
   })
 
   const virtualTabs = useMemo(
@@ -110,16 +109,16 @@ function AuxiliaryAppShellContent() {
           const current = configStore.getSnapshot().config.showHeadingNumbers
           void configStore.update({ showHeadingNumbers: !current })
         }}
-        openWorkspaceFile={editor.openWorkspaceFile}
-        navigation={editor.navigation}
+        openWorkspaceFile={session.editorStores.syncClient.openWorkspaceFile}
+        navigation={session.editorStores.navigation}
         paneWorkspaceProps={{
           layout: editor.layout,
           buffers: editor.buffers,
           theme: config.theme,
           autoSave: config.autoSave,
           dragState: editor.dragState,
-          onSetSplitRatio: editor.setSplitRatio,
-          onSplitWithTab: editor.splitWithTab,
+          onSetSplitRatio: session.editorStores.tabStore.setSplitRatio,
+          onSplitWithTab: session.editorStores.tabStore.splitWithTab,
           actions: editor.paneActions
         }}
       />

@@ -1,107 +1,54 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { type TextEncoding } from '@shared/encoding'
 import { toErrorMessage } from '@shared/errors'
-import { canDetachTabFromWindow, type WindowInitContext } from '@shared/window'
-import type { ConfirmActionDialogRequest } from '../utils/confirmPrompts'
+import { canDetachTabFromWindow } from '@shared/window'
 import type { PaneInteractionActions } from '../components/PaneTabBar'
 import {
   isImageDocument,
   resolveEditorShortcut,
   resolveEffectiveEditorMode
 } from '../editor/editorModes'
-import {
-  createEditorWorkspaceStores,
-  type EditorWorkspaceStores
-} from '../stores/EditorWorkspaceStores'
+import type { EditorWorkspaceStores } from '../stores/EditorWorkspaceStores'
 import {
   countLayoutTabs,
   extractLayoutBufferKeys,
   getPaneActiveTab
 } from '../stores/PaneTabStore'
-import {
-  type DirtyTabClosePrompt,
-  type OpenedWorkspaceDocument
-} from '../stores/RendererBufferSyncClient'
-import {
-  type RestoreWorkspaceLayoutOptions,
-  restoreWorkspacePaneLayout,
-  type WorkspaceLayoutSnapshot
-} from '../stores/workspaceLayoutPersistence'
 import { useWikiApi } from './useWikiApi'
 
-export type { OpenedWorkspaceDocument }
-
-export type DirtyTabCloseRequest = DirtyTabClosePrompt
-
 interface UseEditorWorkspaceOptions {
-  existingStores?: EditorWorkspaceStores
-  isAutoSavePaused: boolean
-  isShortcutDisabled?: boolean
-  loadInitContext?: () => Promise<WindowInitContext | null>
-  onWorkspaceSaved?: () => void
+  stores: EditorWorkspaceStores
+  isShortcutDisabled: boolean
   onError: (message: string | null, error?: unknown) => void
-  onConfirmCloseDirtyTab: (request: DirtyTabCloseRequest) => void
-  onConfirmAction?: (request: ConfirmActionDialogRequest) => Promise<boolean>
 }
 
 /**
- * Provides React-bound workspace buffer and 2-pane tab actions backed by the shared buffer hub.
+ * Thin React binding hook subscribing to session-owned `EditorWorkspaceStores`,
+ * memoizing pane interaction handlers, syncing window tab presence, and handling
+ * fallback editor shortcuts outside focused editors.
  */
 export function useEditorWorkspace({
-  existingStores,
-  isAutoSavePaused,
-  isShortcutDisabled = isAutoSavePaused,
-  loadInitContext,
-  onWorkspaceSaved,
-  onError,
-  onConfirmCloseDirtyTab,
-  onConfirmAction
+  stores,
+  isShortcutDisabled,
+  onError
 }: UseEditorWorkspaceOptions) {
   const wikiApi = useWikiApi()
-  const ownsLifecycle = !existingStores
   const isShortcutDisabledRef = useRef<boolean>(isShortcutDisabled)
-  const callbacksRef = useRef({
-    onWorkspaceSaved,
-    onError,
-    onConfirmCloseDirtyTab,
-    onConfirmAction
-  })
+  const onErrorRef = useRef(onError)
 
   isShortcutDisabledRef.current = isShortcutDisabled
-  callbacksRef.current = {
-    onWorkspaceSaved,
-    onError,
-    onConfirmCloseDirtyTab,
-    onConfirmAction
-  }
+  onErrorRef.current = onError
 
-  const storesRef = useRef<EditorWorkspaceStores | null>(existingStores ?? null)
-  if (!storesRef.current) {
-    storesRef.current = createEditorWorkspaceStores({
-      wikiApi,
-      loadInitContext,
-      onWorkspaceSaved: () => callbacksRef.current.onWorkspaceSaved?.(),
-      onError: (message, error) => callbacksRef.current.onError(message, error),
-      onConfirmCloseDirtyTab: (request) => callbacksRef.current.onConfirmCloseDirtyTab(request),
-      onConfirmAction: (request) =>
-        callbacksRef.current.onConfirmAction?.(request) ?? Promise.resolve(false)
-    })
-  }
   const {
     bufferStore,
     tabStore,
     syncClient,
     tabDragController,
-    navigation,
     reopenBufferWithEncoding
-  } = storesRef.current
+  } = stores
 
   const buffers = useSyncExternalStore(bufferStore.subscribe, bufferStore.getSnapshot)
   const layout = useSyncExternalStore(tabStore.subscribe, tabStore.getSnapshot)
-  const layoutSnapshot = useMemo<WorkspaceLayoutSnapshot>(
-    () => ({ layout, buffers }),
-    [buffers, layout]
-  )
   const dragState = useSyncExternalStore(
     tabDragController.subscribe,
     tabDragController.getSnapshot
@@ -137,9 +84,9 @@ export function useEditorWorkspace({
       onChangeContent: syncClient.updateBufferContent,
       onSaveBuffer: syncClient.saveBufferByKey,
       onChangeEncoding: (bufferKey: string, nextEncoding: TextEncoding) => {
-        callbacksRef.current.onError(null)
+        onErrorRef.current(null)
         void syncClient.setEncoding(bufferKey, nextEncoding).catch((error: unknown) => {
-          callbacksRef.current.onError(
+          onErrorRef.current(
             toErrorMessage(error, '인코딩 변경에 실패했습니다.'),
             error
           )
@@ -156,22 +103,6 @@ export function useEditorWorkspace({
     }),
     [canDetachToNewWindow, reopenBufferWithEncoding, syncClient, tabDragController, tabStore]
   )
-
-  useEffect(() => {
-    if (!ownsLifecycle) return
-    const stopSync = syncClient.start()
-    const stopDrag = tabDragController.start()
-    return () => {
-      navigation.dispose()
-      stopDrag()
-      stopSync()
-    }
-  }, [navigation, ownsLifecycle, syncClient, tabDragController])
-
-  useEffect(() => {
-    if (!ownsLifecycle) return
-    void wikiApi.buffer.setAutoSavePaused(isAutoSavePaused).catch(() => undefined)
-  }, [isAutoSavePaused, ownsLifecycle, wikiApi])
 
   useEffect(() => {
     const bufferKeys = extractLayoutBufferKeys(layout)
@@ -216,40 +147,6 @@ export function useEditorWorkspace({
     activeBuffer,
     activeFilePath,
     dragState,
-    paneActions,
-    navigation,
-    openWorkspaceFile: syncClient.openWorkspaceFile,
-    openConfigDocument: syncClient.openConfigDocument,
-    refreshCleanConfig: syncClient.refreshCleanConfig,
-    openCreatedFile: syncClient.openCreatedFile,
-    ensureAllWorkspaceBuffersSaved: syncClient.ensureAllWorkspaceBuffersSaved,
-    getDirtyWorkspaceSummary: syncClient.getDirtyWorkspaceSummary,
-    getDirtyCloseSummary: syncClient.getDirtyCloseSummary,
-    ensureCloseBuffersSaved: syncClient.ensureCloseBuffersSaved,
-    setSplitRatio: tabStore.setSplitRatio,
-    splitWithTab: tabStore.splitWithTab,
-    openDiffTab: tabStore.openDiffTab,
-    openSnapshotTab: tabStore.openSnapshotTab,
-    listOpenDiffRequests: tabStore.listOpenDiffRequests,
-    subscribeLayout: tabStore.subscribe,
-    closeUnstagedDiffTabsForPaths: tabStore.closeUnstagedDiffTabsForPaths,
-    closeUnstagedDiffTabsExcept: tabStore.closeUnstagedDiffTabsExcept,
-    closeStagedDiffTabsExcept: tabStore.closeStagedDiffTabsExcept,
-    closeAllUnstagedDiffTabs: tabStore.closeAllUnstagedDiffTabs,
-    reconcileStashDiffTabs: tabStore.reconcileStashDiffTabs,
-    reconcileBranchCompareDiffTabs: tabStore.reconcileBranchCompareDiffTabs,
-    prepareWorkspacePathsForDiscard: syncClient.prepareWorkspacePathsForDiscard,
-    finishWorkspacePathsDiscard: syncClient.finishWorkspacePathsDiscard,
-    clearWorkspaceBuffers: syncClient.clearWorkspaceBuffers,
-    restoreWorkspaceLayout: (options: RestoreWorkspaceLayoutOptions) =>
-      restoreWorkspacePaneLayout(syncClient, options),
-    layoutSnapshot,
-    getLayoutSnapshot: (): WorkspaceLayoutSnapshot => ({
-      layout: tabStore.getSnapshot(),
-      buffers: bufferStore.getSnapshot()
-    }),
-    syncRenamedPath: syncClient.syncRenamedPath,
-    syncDeletedPath: syncClient.syncDeletedPath,
-    reconcileWorkspaceBuffersWithDisk: syncClient.reconcileWorkspaceBuffersWithDisk
+    paneActions
   }
 }

@@ -10,8 +10,7 @@ import {
   type WorkspaceEntry
 } from '@shared/workspace'
 import { useConfigController } from '../hooks/useConfigController'
-import { useCompareSession } from '../hooks/useCompareSession'
-import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntime'
+import { VirtualTabRuntimeProvider } from '../hooks/useVirtualTabRuntimeContext'
 import { useWorkspaceImageTransfer } from '../hooks/useEditorImageTransfer'
 import { useEditorWorkspace } from '../hooks/useEditorWorkspace'
 import { MainWindowSession } from '../stores/MainWindowSession'
@@ -38,7 +37,6 @@ import {
   type SearchFocusRequest
 } from '../utils/workspaceSearch'
 import { ActivityBar, type LeftSidebarView } from './ActivityBar'
-import { getOrderedVisibleCompareFiles } from '../stores/CompareSession'
 import {
   EditorWindowFrame,
   useWindowFrame,
@@ -47,7 +45,6 @@ import {
 } from './EditorWindowFrame'
 import { CompareSidebarPanel } from './CompareSidebarPanel'
 import { formatGitRepoCopyPath, type GitCopyPathMode } from '../utils/gitFilePresentation'
-import type { GitDiffNavigationProps } from './GitDiffViewer'
 import { type EntryPathCopyMode, FolderTreeSidebar } from './FolderTreeSidebar'
 import { FrontmatterFilterBar } from './FrontmatterFilterBar'
 import { GitSidebarPanel } from './GitSidebarPanel'
@@ -125,6 +122,7 @@ function MainAppShellContent() {
     reportErrorBanner,
     setPendingDialog,
     isDialogOpenRef,
+    subscribeDialogOpen,
     confirmCloseDirtyTab,
     requestUnsavedChanges,
     requestConfirm,
@@ -144,11 +142,16 @@ function MainAppShellContent() {
   const searchFocusNonceRef = useRef<number>(0)
   const leftSidebarRef = useRef<LeftSidebarState>(leftSidebar)
   leftSidebarRef.current = leftSidebar
-  const getActiveDiffChangedFilesRef = useRef<
-    ((request: GitDiffRequest) => ReadonlySet<string> | undefined) | undefined
-  >(undefined)
 
   const sessionRef = useRef<MainWindowSession | null>(null)
+  const { store: configStore, snapshot: configSnapshot } = useConfigController({
+    onError: reportErrorBanner,
+    onExternalConfigCommitted: () => sessionRef.current?.refreshCleanConfig(),
+    onInitialConfigLoaded: (loadedConfig) =>
+      sessionRef.current?.handleInitialConfigLoaded(loadedConfig)
+  })
+  const { config } = configSnapshot
+
   if (!sessionRef.current) {
     sessionRef.current = new MainWindowSession({
       wikiApi,
@@ -156,7 +159,8 @@ function MainAppShellContent() {
         confirmAction: requestConfirm,
         confirmUnsavedChanges: requestUnsavedChanges,
         confirmCloseDirtyTab,
-        isDialogOpen: () => isDialogOpenRef.current
+        isDialogOpen: () => isDialogOpenRef.current,
+        subscribeDialogOpen
       },
       ui: {
         reportError: reportErrorBanner,
@@ -168,7 +172,7 @@ function MainAppShellContent() {
           )
         }
       },
-      getActiveDiffChangedFiles: (request) => getActiveDiffChangedFilesRef.current?.(request)
+      config: configStore
     })
   }
   const session = sessionRef.current
@@ -179,81 +183,23 @@ function MainAppShellContent() {
     session.getSnapshot,
     session.getSnapshot
   )
-  const gitSnapshot = useSyncExternalStore(
-    session.git.subscribe,
-    session.git.getSnapshot,
-    session.git.getSnapshot
-  )
-  const virtualTabsSnapshot = useSyncExternalStore(
-    session.virtualTabs.subscribe,
-    session.virtualTabs.getSnapshot,
-    session.virtualTabs.getSnapshot
-  )
-  const git = useMemo(
-    () => ({
-      panelState: gitSnapshot.panelState,
-      isMutating: gitSnapshot.isMutating,
-      actions: session.git.actions
-    }),
-    [gitSnapshot.isMutating, gitSnapshot.panelState, session.git.actions]
-  )
+  const gitPanelState = sessionSnapshot.git.panelState
+  const compareState = sessionSnapshot.compare
   const closeStashDialog = session.git.actions.closeStashDialog
-  const hasActiveModalDialog = isDialogOpen || git.panelState.stashDialogScope !== null
+  const hasActiveModalDialog = isDialogOpen || gitPanelState.stashDialogScope !== null
   const isAnyDialogOpen = session.isAnyDialogOpen
-
-  const { store: configStore, snapshot: configSnapshot } = useConfigController({
-    onError: reportErrorBanner,
-    onExternalConfigCommitted: session.refreshCleanConfig,
-    onInitialConfigLoaded: session.handleInitialConfigLoaded
-  })
-  const { config } = configSnapshot
-
-  useEffect(() => {
-    session.setRemoveRecentWorkspace(configStore.removeRecentWorkspace)
-  }, [configStore, session])
-
-  useEffect(() => {
-    session.setFrameDialogOpen(isDialogOpen)
-  }, [isDialogOpen, session])
 
   useEffect(() => session.start(), [session])
 
-  useEffect(() => {
-    session.git.setAutoFetchConfig({
-      enabled: config.gitAutoFetch,
-      intervalMs: config.gitAutoFetchIntervalMs
-    })
-  }, [config.gitAutoFetch, config.gitAutoFetchIntervalMs, session])
-
-  useEffect(() => {
-    const syncVisibility = () => {
-      session.git.setWindowVisible(document.visibilityState !== 'hidden')
-    }
-    const handleFocus = () => {
-      session.git.onWindowFocus()
-    }
-    syncVisibility()
-    document.addEventListener('visibilitychange', syncVisibility)
-    window.addEventListener('focus', handleFocus)
-    return () => {
-      document.removeEventListener('visibilitychange', syncVisibility)
-      window.removeEventListener('focus', handleFocus)
-    }
-  }, [session])
-
   const hasExternalModalOpen =
-    git.panelState.stashDialogScope !== null || isSettingsOpen || isManualOpen
+    gitPanelState.stashDialogScope !== null || isSettingsOpen || isManualOpen
   const isEditorShortcutDisabled = isFrameModalOpen || hasExternalModalOpen
   const isEditorShortcutDisabledRef = useRef<boolean>(isEditorShortcutDisabled)
   isEditorShortcutDisabledRef.current = isEditorShortcutDisabled
   const editor = useEditorWorkspace({
-    existingStores: session.editorStores,
-    isAutoSavePaused: sessionSnapshot.isAutoSavePaused,
+    stores: session.editorStores,
     isShortcutDisabled: isEditorShortcutDisabled,
-    loadInitContext: session.loadInitContext,
-    onError: reportErrorBanner,
-    onConfirmCloseDirtyTab: confirmCloseDirtyTab,
-    onConfirmAction: requestConfirm
+    onError: reportErrorBanner
   })
 
   const { width: windowWidth, height: windowHeight } = useViewportSize()
@@ -385,64 +331,31 @@ function MainAppShellContent() {
   const terminalActionsRef = useRef(terminal.actions)
   terminalActionsRef.current = terminal.actions
 
-  const activeGitStatus =
-    git.panelState.workspaceRootPath === activeWorkspaceRoot ? git.panelState.status : null
-  const activeGitIsRepo = activeGitStatus?.isRepo ?? null
-
-  const compare = useCompareSession({
-    workspaceRootPath: activeWorkspaceRoot,
-    isRepo: activeGitIsRepo,
-    diffTabs: {
-      openDiffTab: git.actions.openFileDiff,
-      reconcileBranchCompareDiffTabs: editor.reconcileBranchCompareDiffTabs
-    }
-  })
-
-  getActiveDiffChangedFilesRef.current = (request) => {
-    if (request.kind === 'branch-compare' && compare.state.summary) {
-      return new Set(compare.state.summary.files.map((f) => f.path))
-    }
-    const commitDetail = git.panelState.graphState.commitDetail
-    if (
-      request.kind === 'commit' &&
-      commitDetail.status === 'loaded' &&
-      commitDetail.detail.hash === request.commitHash
-    ) {
-      return new Set(commitDetail.detail.files.map((f) => f.path))
-    }
-    const stashDetail = git.panelState.stashDetail
-    if (
-      request.kind === 'stash' &&
-      stashDetail.status === 'loaded' &&
-      stashDetail.detail.hash === request.stashHash
-    ) {
-      return new Set(stashDetail.detail.files.map((f) => f.path))
-    }
-    if (request.kind === 'unstaged' && git.panelState.status) {
-      return new Set(git.panelState.status.unstaged.map((f) => f.path))
-    }
-    if (request.kind === 'staged' && git.panelState.status) {
-      return new Set(git.panelState.status.staged.map((f) => f.path))
-    }
-    return undefined
-  }
-
+  const activeGitStatus = sessionSnapshot.activeGitStatus
+  const activeGitIsRepo = sessionSnapshot.activeGitIsRepo
   const closeGuard = session.closeGuard
+  const { openWorkspaceFile, openConfigDocument } = session.editorStores.syncClient
 
-  const { openWorkspaceFile, openConfigDocument } = editor
+  const getDiffNavigation = useCallback(
+    (request: GitDiffRequest) => session.getDiffNavigation(request),
+    [
+      session,
+      compareState.summary,
+      compareState.fileFilter,
+      compareState.baseRef,
+      compareState.compareRef,
+      compareState.mode
+    ]
+  )
 
   const virtualTabs = useMemo(
     () => ({
-      diffTabsByKey: virtualTabsSnapshot.diffTabsByKey,
-      snapshotsByKey: virtualTabsSnapshot.snapshotsByKey,
+      diffTabsByKey: sessionSnapshot.virtualTabs.diffTabsByKey,
+      snapshotsByKey: sessionSnapshot.virtualTabs.snapshotsByKey,
       openDiffTargetFile: session.virtualTabs.openDiffTargetFile,
       openSnapshotTargetFile: session.virtualTabs.openSnapshotTargetFile
     }),
-    [
-      session.virtualTabs,
-      virtualTabsSnapshot.diffTabsByKey,
-      virtualTabsSnapshot.snapshotsByKey
-    ]
+    [session.virtualTabs, sessionSnapshot.virtualTabs]
   )
 
   const handleOpenFile = useCallback(
@@ -543,14 +456,14 @@ function MainAppShellContent() {
       const textToCopy = formatGitRepoCopyPath(
         repoRelativePath,
         mode,
-        git.panelState.status?.repoRoot ?? null,
+        gitPanelState.status?.repoRoot ?? null,
         workspace?.rootPath ?? null
       )
       void writeTextToClipboard(wikiApi, textToCopy).catch((error: unknown) => {
         reportErrorBanner(toErrorMessage(error, '경로를 클립보드에 복사하지 못했습니다.'), error)
       })
     },
-    [git.panelState.status?.repoRoot, reportErrorBanner, wikiApi, workspace?.rootPath]
+    [gitPanelState.status?.repoRoot, reportErrorBanner, wikiApi, workspace?.rootPath]
   )
 
   const handleReportImageError = useCallback(
@@ -567,76 +480,11 @@ function MainAppShellContent() {
     imageTransferContextValue
   } = useWorkspaceImageTransfer(handleReportImageError)
 
-  const orderedCompareFiles = useMemo(
-    () =>
-      compare.state.summary
-        ? getOrderedVisibleCompareFiles(compare.state.summary.files, compare.state.fileFilter)
-        : [],
-    [compare.state.summary, compare.state.fileFilter]
-  )
-  const orderedCompareFilesRef = useRef(orderedCompareFiles)
-  orderedCompareFilesRef.current = orderedCompareFiles
-  const openCompareFileDiffRef = useRef(compare.actions.openCompareFileDiff)
-  openCompareFileDiffRef.current = compare.actions.openCompareFileDiff
-  const diffNavigationCacheRef = useRef<Map<string, GitDiffNavigationProps>>(new Map())
-
-  const getDiffNavigation = useCallback(
-    (request: GitDiffRequest): GitDiffNavigationProps | undefined => {
-      if (
-        request.kind !== 'branch-compare' ||
-        !compare.state.summary ||
-        compare.state.baseRef !== request.baseRef ||
-        compare.state.compareRef !== request.compareRef ||
-        compare.state.mode !== request.mode
-      ) {
-        return undefined
-      }
-      const index = orderedCompareFiles.findIndex(
-        (file) => file.path === request.path && file.origPath === request.origPath
-      )
-      if (index < 0) {
-        return undefined
-      }
-      const currentIndex = index + 1
-      const totalCount = orderedCompareFiles.length
-      const cacheKey = `${currentIndex}:${totalCount}`
-      const cached = diffNavigationCacheRef.current.get(cacheKey)
-      if (cached) {
-        return cached
-      }
-      const nav: GitDiffNavigationProps = {
-        currentIndex,
-        totalCount,
-        onPrevFile: () => {
-          const prev = orderedCompareFilesRef.current[index - 1]
-          if (prev) {
-            openCompareFileDiffRef.current(prev)
-          }
-        },
-        onNextFile: () => {
-          const next = orderedCompareFilesRef.current[index + 1]
-          if (next) {
-            openCompareFileDiffRef.current(next)
-          }
-        }
-      }
-      diffNavigationCacheRef.current.set(cacheKey, nav)
-      return nav
-    },
-    [
-      orderedCompareFiles,
-      compare.state.summary,
-      compare.state.baseRef,
-      compare.state.compareRef,
-      compare.state.mode
-    ]
-  )
-
   const isCurrentWorkspaceFavorite =
     workspace !== null && isFavoriteWorkspacePath(config.favoriteWorkspaces, workspace.rootPath)
-  const gitChangedCount = workspace?.rootPath ? getGitChangedCount(git.panelState.status) : 0
+  const gitChangedCount = workspace?.rootPath ? getGitChangedCount(gitPanelState.status) : 0
   const gitBehindCount =
-    workspace?.rootPath && git.panelState.status?.isRepo ? git.panelState.status.behind : 0
+    workspace?.rootPath && gitPanelState.status?.isRepo ? gitPanelState.status.behind : 0
 
   const nonSearchViewSlot =
     leftSidebar.isCollapsed || leftSidebar.activeView === 'search'
@@ -688,17 +536,17 @@ function MainAppShellContent() {
           : leftSidebar.activeView === 'git'
             ? (
                 <GitSidebarPanel
-                  state={git.panelState}
-                  actions={git.actions}
+                  state={gitPanelState}
+                  actions={session.git.actions}
                   onCopyPath={handleCopyGitRepoPath}
                 />
               )
             : (
                 <CompareSidebarPanel
-                  state={compare.state}
+                  state={compareState}
                   isRepo={activeGitIsRepo}
-                  actions={compare.actions}
-                  repoRoot={git.panelState.status?.repoRoot ?? null}
+                  actions={session.compare.actions}
+                  repoRoot={gitPanelState.status?.repoRoot ?? null}
                   onCopyPath={handleCopyGitRepoPath}
                 />
               )
@@ -720,7 +568,7 @@ function MainAppShellContent() {
       onResizeLeftSidebar={handleResizeLeftSidebar}
       onOpenSearchResultFile={handleOpenSearchResultFile}
       onOpenSearchLineMatch={(file, line, query, resultOptions) =>
-        void editor.navigation.openSearchLineMatch(file, line, query, resultOptions)
+        void session.editorStores.navigation.openSearchLineMatch(file, line, query, resultOptions)
       }
       nonSearchViewSlot={nonSearchViewSlot}
     />
@@ -890,7 +738,7 @@ function MainAppShellContent() {
         void wikiApi.terminal?.openExternalUrl(url).catch(() => undefined)
       }}
       onOpenWorkspaceFile={(filePath, lineNumber, column) => {
-        void editor.navigation.openFileAtLine(filePath, lineNumber, column)
+        void session.editorStores.navigation.openFileAtLine(filePath, lineNumber, column)
       }}
     />
   )
@@ -938,8 +786,8 @@ function MainAppShellContent() {
           autoSave: config.autoSave,
           workspaceMarkdownFiles: markdownFiles,
           dragState: editor.dragState,
-          onSetSplitRatio: editor.setSplitRatio,
-          onSplitWithTab: editor.splitWithTab,
+          onSetSplitRatio: session.editorStores.tabStore.setSplitRatio,
+          onSplitWithTab: session.editorStores.tabStore.splitWithTab,
           actions: editor.paneActions
         }}
         leftSidebarSlot={renderLeftSidebarSlot}
@@ -947,9 +795,9 @@ function MainAppShellContent() {
         settingsPanelSlot={settingsPanelSlot}
         manualModalSlot={manualModalSlot}
         isExternalModalOpen={hasExternalModalOpen}
-        isSchemaModalDismissDisabled={git.panelState.stashDialogScope !== null}
+        isSchemaModalDismissDisabled={gitPanelState.stashDialogScope !== null}
         onBeforeOpenSchemaModal={handleBeforeOpenSchemaModal}
-        navigation={editor.navigation}
+        navigation={session.editorStores.navigation}
       />
     </VirtualTabRuntimeProvider>
   )

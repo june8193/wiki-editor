@@ -18,12 +18,12 @@ import {
   ImageTransferContext,
   type ImageTransferContextValue
 } from '../hooks/useEditorImageTransfer'
-import type { OpenedWorkspaceDocument } from '../hooks/useEditorWorkspace'
+import type { OpenedWorkspaceDocument } from '../stores/RendererBufferSyncClient'
 import { useErrorBanner } from '../hooks/useErrorBanner'
 import { useFrontmatterFieldValues } from '../hooks/useFrontmatterFieldValues'
 import { useFrontmatterSchema } from '../hooks/useFrontmatterSchema'
 import { usePaneDocumentFind } from '../hooks/usePaneDocumentFind'
-import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntime'
+import { useVirtualTabRuntimeContext } from '../hooks/useVirtualTabRuntimeContext'
 import { useWikiApi } from '../hooks/useWikiApi'
 import { useWindowCloseGuard } from '../hooks/useWindowCloseGuard'
 import { clampToBounds, type RangeBounds } from '../hooks/useViewportBounds'
@@ -98,6 +98,7 @@ interface WindowFrameContextValue {
   setPendingDialog: ReturnType<typeof useConfirmDialog>['setPendingDialog']
   dismissDialog: ReturnType<typeof useConfirmDialog>['dismissDialog']
   isDialogOpenRef: ReturnType<typeof useConfirmDialog>['isDialogOpenRef']
+  subscribeDialogOpen: ReturnType<typeof useConfirmDialog>['subscribeDialogOpen']
   confirmCloseDirtyTab: ReturnType<typeof useConfirmDialog>['confirmCloseDirtyTab']
   confirmUnsavedChanges: ReturnType<typeof useConfirmDialog>['confirmUnsavedChanges']
   requestUnsavedChanges: ReturnType<typeof useConfirmDialog>['requestUnsavedChanges']
@@ -125,6 +126,7 @@ export function WindowFrameProvider({ children }: { children: ReactNode }) {
     setPendingDialog,
     dismissDialog,
     isDialogOpenRef,
+    subscribeDialogOpen,
     confirmCloseDirtyTab,
     confirmUnsavedChanges,
     requestUnsavedChanges,
@@ -159,6 +161,7 @@ export function WindowFrameProvider({ children }: { children: ReactNode }) {
       setPendingDialog,
       dismissDialog,
       isDialogOpenRef,
+      subscribeDialogOpen,
       confirmCloseDirtyTab,
       confirmUnsavedChanges,
       requestUnsavedChanges,
@@ -179,6 +182,7 @@ export function WindowFrameProvider({ children }: { children: ReactNode }) {
       errorMessage,
       isDialogOpen,
       isDialogOpenRef,
+      subscribeDialogOpen,
       isFrameModalOpen,
       isSchemaModalOpen,
       isSymbolPaletteOpen,

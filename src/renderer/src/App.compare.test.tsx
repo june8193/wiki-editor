@@ -646,12 +646,23 @@ describe('Compare view shell, ref picker, and single-file diff navigation', () =
     })
     expect(within(primaryPane).getByRole('button', { name: '다음 파일' })).toBeDisabled()
 
-    // Navigate back to docs/a.md and click 파일 열기
+    // Navigate back to docs/a.md and verify live filter update refreshes open Diff tab counter
     await user.click(within(primaryPane).getByRole('button', { name: '이전 파일' }))
     await user.click(within(primaryPane).getByRole('button', { name: '이전 파일' }))
     await waitFor(() => {
       expect(within(primaryPane).getByText('1 / 3')).toBeInTheDocument()
     })
+    const filterInput = within(comparePanel).getByRole('textbox', { name: '변경 파일 필터' })
+    await user.type(filterInput, 'a.md')
+    await waitFor(() => {
+      expect(within(primaryPane).getByText('1 / 1')).toBeInTheDocument()
+    })
+    await user.clear(filterInput)
+    await waitFor(() => {
+      expect(within(primaryPane).getByText('1 / 3')).toBeInTheDocument()
+    })
+
+    // Click 파일 열기
     await user.click(within(primaryPane).getByRole('button', { name: '파일 열기' }))
     await waitFor(() => {
       expect(within(primaryPane).getByRole('tab', { name: 'a.md' })).toBeInTheDocument()

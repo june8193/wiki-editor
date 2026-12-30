@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cloneAppConfig, DEFAULT_APP_CONFIG } from '@shared/config'
 import type { DocumentBuffer } from '@shared/documentBuffer'
-import type { GitStatus } from '@shared/git'
+import type {
+  GitCommitDetail,
+  GitCompareChangedFile,
+  GitCompareRefList,
+  GitCompareSummary,
+  GitStashDetail,
+  GitStatus
+} from '@shared/git'
 import type { WikiApi } from '@shared/ipc'
 import type { WindowInitContext } from '@shared/window'
 import type { WorkspaceEntry } from '@shared/workspace'
@@ -42,6 +49,10 @@ interface HarnessOptions {
       entries: Record<string, WorkspaceEntry[]>
       files?: Record<string, string>
       gitStatus?: GitStatus
+      compareRefs?: GitCompareRefList
+      compareSummary?: GitCompareSummary
+      commitDetail?: GitCommitDetail
+      stashDetail?: GitStashDetail
     }
   >
   workspaceStates?: Record<
@@ -253,16 +264,74 @@ function createSessionHarness(options: HarnessOptions = {}) {
       stashPop: vi.fn(async () => undefined),
       stashDrop: vi.fn(async () => undefined),
       stashClear: vi.fn(async () => undefined),
-      commitDetail: vi.fn(async () => null),
-      stashDetail: vi.fn(async () => null)
+      commitDetail: vi.fn(async (rootPath: string) => workspaces[rootPath]?.commitDetail ?? null),
+      stashDetail: vi.fn(async (rootPath: string) => workspaces[rootPath]?.stashDetail ?? null),
+      compareRefs: vi.fn(async (rootPath: string) => {
+        return (
+          workspaces[rootPath]?.compareRefs ?? {
+            defaultBaseRef: 'main',
+            currentRef: 'HEAD',
+            worktrees: [],
+            localBranches: [],
+            remoteBranches: []
+          }
+        )
+      }),
+      compareSummary: vi.fn(async (rootPath: string, req: { baseRef: string; compareRef: string; mode: 'three-dot' | 'two-dot' }) => {
+        return (
+          workspaces[rootPath]?.compareSummary ?? {
+            baseRef: req.baseRef,
+            compareRef: req.compareRef,
+            mode: req.mode,
+            mergeBaseHash: 'mergebase1',
+            totalAdditions: 0,
+            totalDeletions: 0,
+            files: [],
+            commits: []
+          }
+        )
+      })
     }
   } as unknown as WikiApi
+
+  let frameDialogOpen = false
+  const dialogOpenListeners = new Set<() => void>()
+  const setFrameDialogOpen = (open: boolean) => {
+    if (frameDialogOpen === open) return
+    frameDialogOpen = open
+    for (const listener of dialogOpenListeners) listener()
+  }
 
   const confirm = {
     confirmAction: vi.fn(async () => true),
     confirmUnsavedChanges: vi.fn(async () => true),
     confirmCloseDirtyTab: vi.fn(),
-    isDialogOpen: vi.fn(() => false)
+    isDialogOpen: vi.fn(() => frameDialogOpen),
+    subscribeDialogOpen: vi.fn((listener: () => void) => {
+      dialogOpenListeners.add(listener)
+      return () => {
+        dialogOpenListeners.delete(listener)
+      }
+    })
+  }
+
+  const configListeners = new Set<() => void>()
+  let currentConfig = {
+    ...cloneAppConfig(DEFAULT_APP_CONFIG),
+    gitAutoFetch: true,
+    gitAutoFetchIntervalMs: 60_000
+  }
+  const config = {
+    getSnapshot: () => ({ config: currentConfig }),
+    subscribe: (listener: () => void) => {
+      configListeners.add(listener)
+      return () => {
+        configListeners.delete(listener)
+      }
+    },
+    removeRecentWorkspace: (workspacePath: string) => {
+      removedRecentWorkspaces.push(workspacePath)
+    }
   }
 
   const session = new MainWindowSession({
@@ -272,13 +341,11 @@ function createSessionHarness(options: HarnessOptions = {}) {
       reportError: (message) => {
         if (message) reportedErrors.push(message)
       },
-      removeRecentWorkspace: (workspacePath) => {
-        removedRecentWorkspaces.push(workspacePath)
-      },
       onEnterExplorerView: (reason) => {
         enterExplorerCalls.push(reason)
       }
     },
+    config,
     debounceMs: 20
   })
 
@@ -286,6 +353,12 @@ function createSessionHarness(options: HarnessOptions = {}) {
     session,
     wikiApi,
     confirm,
+    setFrameDialogOpen,
+    configListeners,
+    setConfig: (next: typeof currentConfig) => {
+      currentConfig = next
+      for (const listener of configListeners) listener()
+    },
     autoSavePausedCalls,
     enterExplorerCalls,
     reportedErrors,
@@ -301,6 +374,7 @@ describe('MainWindowSession', () => {
     while (sessions.length > 0) {
       sessions.pop()?.dispose()
     }
+    vi.unstubAllGlobals()
   })
 
   it('restores initial workspace, tree, editor layout, git context, and explorer view on startup', async () => {
@@ -475,9 +549,9 @@ describe('MainWindowSession', () => {
       expect(harness.session.getSnapshot().isAutoSavePaused).toBe(false)
     })
 
-    harness.session.setFrameDialogOpen(true)
+    harness.setFrameDialogOpen(true)
     expect(harness.session.getSnapshot().isAutoSavePaused).toBe(true)
-    harness.session.setFrameDialogOpen(false)
+    harness.setFrameDialogOpen(false)
     expect(harness.session.getSnapshot().isAutoSavePaused).toBe(false)
 
     stop()
@@ -538,5 +612,401 @@ describe('MainWindowSession', () => {
 
     stop()
     expect(harness.wikiApi.workspace.unwatch).toHaveBeenCalled()
+  })
+
+  it('owns CompareSession, provides cached ordered diff navigation, invalidates on filter changes, and resets on workspace switch', async () => {
+    const rootAlpha = '/ws-alpha'
+    const rootBeta = '/ws-beta'
+    const compareFiles: GitCompareChangedFile[] = [
+      { path: 'src/b.ts', status: 'M', additions: 3, deletions: 1, isBinary: false },
+      { path: 'src/a.ts', status: 'M', additions: 2, deletions: 0, isBinary: false },
+      { path: 'docs/readme.md', status: 'A', additions: 5, deletions: 0, isBinary: false }
+    ]
+    const compareSummary: GitCompareSummary = {
+      baseRef: 'main',
+      compareRef: 'feature/compare',
+      mode: 'three-dot',
+      mergeBaseHash: 'base123',
+      totalAdditions: 10,
+      totalDeletions: 1,
+      files: compareFiles,
+      commits: []
+    }
+
+    const harness = createSessionHarness({
+      initContext: {
+        role: 'main',
+        initialWorkspacePath: rootAlpha,
+        initialTabs: []
+      },
+      workspaces: {
+        [rootAlpha]: {
+          entries: { [rootAlpha]: [] },
+          gitStatus: createGitStatus({ repoRoot: rootAlpha }),
+          compareRefs: {
+            defaultBaseRef: 'main',
+            currentRef: 'feature/compare',
+            worktrees: [],
+            localBranches: [
+              { id: 'local:main', kind: 'local-branch', ref: 'main', displayName: 'main' },
+              {
+                id: 'local:feature/compare',
+                kind: 'local-branch',
+                ref: 'feature/compare',
+                displayName: 'feature/compare',
+                isCurrent: true
+              }
+            ],
+            remoteBranches: []
+          },
+          compareSummary
+        },
+        [rootBeta]: {
+          entries: { [rootBeta]: [] },
+          gitStatus: createGitStatus({ repoRoot: rootBeta, isRepo: false })
+        }
+      }
+    })
+    sessions.push(harness.session)
+
+    const stop = harness.session.start()
+    harness.session.handleInitialConfigLoaded(cloneAppConfig(DEFAULT_APP_CONFIG))
+
+    await vi.waitFor(() => {
+      expect(harness.session.getSnapshot().compare.summary?.files).toHaveLength(3)
+      expect(harness.session.getSnapshot().activeGitIsRepo).toBe(true)
+    })
+
+    // Compressed tree order: directories before files, sorted alphabetically (docs/readme.md, src/a.ts, src/b.ts)
+    const reqForA = {
+      kind: 'branch-compare' as const,
+      baseRef: 'main',
+      compareRef: 'feature/compare',
+      mode: 'three-dot' as const,
+      path: 'src/a.ts',
+      status: 'M' as const
+    }
+    const navA = harness.session.getDiffNavigation(reqForA)
+    expect(navA?.currentIndex).toBe(2)
+    expect(navA?.totalCount).toBe(3)
+    // Cached reference identity
+    expect(harness.session.getDiffNavigation(reqForA)).toBe(navA)
+
+    // Mismatched ref returns undefined
+    expect(
+      harness.session.getDiffNavigation({ ...reqForA, compareRef: 'other-branch' })
+    ).toBeUndefined()
+
+    // Navigate prev -> docs/readme.md, next -> src/b.ts
+    navA?.onPrevFile()
+    expect(harness.session.editorStores.tabStore.getActiveTab()).toMatchObject({
+      kind: 'diff',
+      diff: { request: { kind: 'branch-compare', path: 'docs/readme.md' } }
+    })
+    const navFirst = harness.session.getDiffNavigation({
+      ...reqForA,
+      path: 'docs/readme.md',
+      status: 'A'
+    })
+    expect(navFirst?.currentIndex).toBe(1)
+    navFirst?.onPrevFile()
+    // No-op at start boundary
+    expect(harness.session.editorStores.tabStore.getActiveTab()).toMatchObject({
+      kind: 'diff',
+      diff: { request: { kind: 'branch-compare', path: 'docs/readme.md' } }
+    })
+
+    navA?.onNextFile()
+    expect(harness.session.editorStores.tabStore.getActiveTab()).toMatchObject({
+      kind: 'diff',
+      diff: { request: { kind: 'branch-compare', path: 'src/b.ts' } }
+    })
+    const navLast = harness.session.getDiffNavigation({ ...reqForA, path: 'src/b.ts' })
+    expect(navLast?.currentIndex).toBe(3)
+    navLast?.onNextFile()
+    // No-op at end boundary
+    expect(harness.session.editorStores.tabStore.getActiveTab()).toMatchObject({
+      kind: 'diff',
+      diff: { request: { kind: 'branch-compare', path: 'src/b.ts' } }
+    })
+
+    // Filter updates ordered list and invalidates cache
+    harness.session.compare.actions.setFileFilter('src/')
+    const filteredNavA = harness.session.getDiffNavigation(reqForA)
+    expect(filteredNavA?.currentIndex).toBe(1)
+    expect(filteredNavA?.totalCount).toBe(2)
+    expect(filteredNavA).not.toBe(navA)
+    expect(
+      harness.session.getDiffNavigation({ ...reqForA, path: 'docs/readme.md', status: 'A' })
+    ).toBeUndefined()
+
+    // Switching to a non-repo workspace resets compare state and clears navigation
+    await harness.session.workspaceLifecycle.switchWorkspace(rootBeta)
+    await vi.waitFor(() => {
+      expect(harness.session.getSnapshot().activeWorkspaceRoot).toBe(rootBeta)
+      expect(harness.session.getSnapshot().compare.summary).toBeNull()
+      expect(harness.session.getSnapshot().activeGitIsRepo).toBe(false)
+    })
+    expect(harness.session.getDiffNavigation(reqForA)).toBeUndefined()
+
+    stop()
+  })
+
+  it('resolves active diff changed files across compare, commit, stash, unstaged, and staged sources for symbol palette priority', async () => {
+    const rootAlpha = '/ws-alpha'
+    const commitHash = 'commit1111111111111111111111111111111111'
+    const stashHash = 'stash22222222222222222222222222222222222'
+
+    const harness = createSessionHarness({
+      initContext: {
+        role: 'main',
+        initialWorkspacePath: rootAlpha,
+        initialTabs: []
+      },
+      workspaces: {
+        [rootAlpha]: {
+          entries: { [rootAlpha]: [] },
+          gitStatus: createGitStatus({
+            repoRoot: rootAlpha,
+            unstaged: [
+              { path: 'src/u1.ts', status: 'M' },
+              { path: 'src/u2.ts', status: 'M' }
+            ],
+            staged: [
+              { path: 'src/s1.ts', status: 'M' },
+              { path: 'src/s2.ts', status: 'A' }
+            ]
+          }),
+          compareRefs: {
+            defaultBaseRef: 'main',
+            currentRef: 'feature/x',
+            worktrees: [],
+            localBranches: [
+              { id: 'local:main', kind: 'local-branch', ref: 'main', displayName: 'main' },
+              {
+                id: 'local:feature/x',
+                kind: 'local-branch',
+                ref: 'feature/x',
+                displayName: 'feature/x',
+                isCurrent: true
+              }
+            ],
+            remoteBranches: []
+          },
+          compareSummary: {
+            baseRef: 'main',
+            compareRef: 'feature/x',
+            mode: 'three-dot',
+            mergeBaseHash: 'base123',
+            totalAdditions: 4,
+            totalDeletions: 0,
+            files: [
+              { path: 'src/cmp-a.ts', status: 'M', additions: 2, deletions: 0, isBinary: false },
+              { path: 'src/cmp-b.ts', status: 'A', additions: 2, deletions: 0, isBinary: false }
+            ],
+            commits: []
+          },
+          commitDetail: {
+            hash: commitHash,
+            shortHash: 'commit1',
+            parents: [],
+            subject: 'feat: test commit',
+            body: '',
+            authorName: 'Alice',
+            authorEmail: 'alice@example.com',
+            committedAt: '2026-01-01T00:00:00Z',
+            files: [
+              { path: 'src/c1.ts', status: 'M' },
+              { path: 'src/c2.ts', status: 'A' }
+            ]
+          },
+          stashDetail: {
+            ref: 'stash@{0}',
+            hash: stashHash,
+            branch: 'main',
+            message: 'wip',
+            createdAt: '2026-01-01T00:00:00Z',
+            files: [
+              { path: 'src/st1.ts', status: 'M' },
+              { path: 'src/st2.ts', status: 'M' }
+            ]
+          }
+        }
+      }
+    })
+    sessions.push(harness.session)
+
+    const stop = harness.session.start()
+    harness.session.handleInitialConfigLoaded(cloneAppConfig(DEFAULT_APP_CONFIG))
+
+    await vi.waitFor(() => {
+      expect(harness.session.getSnapshot().compare.summary?.files).toHaveLength(2)
+      expect(harness.session.getSnapshot().git.panelState.status?.unstaged).toHaveLength(2)
+    })
+
+    const { tabStore, navigation } = harness.session.editorStores
+
+    // 1. branch-compare matching active compare refs/mode
+    tabStore.openDiffTab(
+      {
+        kind: 'branch-compare',
+        baseRef: 'main',
+        compareRef: 'feature/x',
+        mode: 'three-dot',
+        path: 'src/cmp-a.ts',
+        status: 'M'
+      },
+      { paneId: 'primary', workspaceRootPath: rootAlpha }
+    )
+    expect(navigation.resolveActivePaletteScope().changedFilePaths).toEqual(
+      new Set(['src/cmp-a.ts', 'src/cmp-b.ts'])
+    )
+
+    // 2. commit detail (loaded matching hash)
+    harness.session.git.actions.toggleCommitDetail(commitHash)
+    await vi.waitFor(() => {
+      expect(harness.session.getSnapshot().git.panelState.graphState.commitDetail.status).toBe(
+        'loaded'
+      )
+    })
+    tabStore.openDiffTab(
+      {
+        kind: 'commit',
+        commitHash,
+        shortHash: 'commit1',
+        path: 'src/c1.ts',
+        status: 'M'
+      },
+      { paneId: 'primary', workspaceRootPath: rootAlpha }
+    )
+    expect(navigation.resolveActivePaletteScope().changedFilePaths).toEqual(
+      new Set(['src/c1.ts', 'src/c2.ts'])
+    )
+
+    // 3. stash detail (loaded matching hash)
+    harness.session.git.actions.toggleStashDetail({
+      ref: 'stash@{0}',
+      hash: stashHash,
+      branch: 'main',
+      message: 'wip',
+      createdAt: '2026-01-01T00:00:00Z'
+    })
+    await vi.waitFor(() => {
+      expect(harness.session.getSnapshot().git.panelState.stashDetail.status).toBe('loaded')
+    })
+    tabStore.openDiffTab(
+      {
+        kind: 'stash',
+        stashRef: 'stash@{0}',
+        stashHash,
+        path: 'src/st1.ts',
+        status: 'M'
+      },
+      { paneId: 'primary', workspaceRootPath: rootAlpha }
+    )
+    expect(navigation.resolveActivePaletteScope().changedFilePaths).toEqual(
+      new Set(['src/st1.ts', 'src/st2.ts'])
+    )
+
+    // 4. unstaged git status
+    tabStore.openDiffTab(
+      { kind: 'unstaged', path: 'src/u1.ts', status: 'M' },
+      { paneId: 'primary', workspaceRootPath: rootAlpha }
+    )
+    expect(navigation.resolveActivePaletteScope().changedFilePaths).toEqual(
+      new Set(['src/u1.ts', 'src/u2.ts'])
+    )
+
+    // 5. staged git status
+    tabStore.openDiffTab(
+      { kind: 'staged', path: 'src/s1.ts', status: 'M' },
+      { paneId: 'primary', workspaceRootPath: rootAlpha }
+    )
+    expect(navigation.resolveActivePaletteScope().changedFilePaths).toEqual(
+      new Set(['src/s1.ts', 'src/s2.ts'])
+    )
+
+    // 6. branch-compare with mismatched ref falls back to only the tab's own file
+    tabStore.openDiffTab(
+      {
+        kind: 'branch-compare',
+        baseRef: 'main',
+        compareRef: 'other-ref',
+        mode: 'three-dot',
+        path: 'src/cmp-a.ts',
+        status: 'M'
+      },
+      { paneId: 'primary', workspaceRootPath: rootAlpha }
+    )
+    expect(navigation.resolveActivePaletteScope().changedFilePaths).toEqual(
+      new Set(['src/cmp-a.ts'])
+    )
+
+    stop()
+  })
+
+  it('synchronizes external config auto-fetch settings and window visibility/focus events without React effects and cleans up on dispose', async () => {
+    const rootAlpha = '/ws-alpha'
+    const docTarget = new EventTarget()
+    const winTarget = new EventTarget()
+    Object.defineProperty(docTarget, 'visibilityState', { value: 'visible', writable: true })
+    vi.stubGlobal('document', docTarget)
+    vi.stubGlobal('window', winTarget)
+
+    const harness = createSessionHarness({
+      initContext: {
+        role: 'main',
+        initialWorkspacePath: rootAlpha,
+        initialTabs: []
+      },
+      workspaces: {
+        [rootAlpha]: {
+          entries: { [rootAlpha]: [] },
+          gitStatus: createGitStatus({ repoRoot: rootAlpha })
+        }
+      }
+    })
+    sessions.push(harness.session)
+    const boundAutoFetchSpy = vi.spyOn(harness.session.git, 'setAutoFetchConfig')
+    const boundVisibleSpy = vi.spyOn(harness.session.git, 'setWindowVisible')
+    const boundFocusSpy = vi.spyOn(harness.session.git, 'onWindowFocus')
+
+    const stop = harness.session.start()
+
+    expect(boundAutoFetchSpy).toHaveBeenCalledWith({ enabled: true, intervalMs: 60_000 })
+    expect(boundVisibleSpy).toHaveBeenCalledWith(true)
+
+    harness.setConfig({
+      ...cloneAppConfig(DEFAULT_APP_CONFIG),
+      gitAutoFetch: false,
+      gitAutoFetchIntervalMs: 180_000
+    })
+    expect(boundAutoFetchSpy).toHaveBeenLastCalledWith({ enabled: false, intervalMs: 180_000 })
+
+    Object.defineProperty(docTarget, 'visibilityState', { value: 'hidden', writable: true })
+    docTarget.dispatchEvent(new Event('visibilitychange'))
+    expect(boundVisibleSpy).toHaveBeenLastCalledWith(false)
+
+    winTarget.dispatchEvent(new Event('focus'))
+    expect(boundFocusSpy).toHaveBeenCalledTimes(1)
+
+    stop()
+
+    expect(harness.configListeners.size).toBe(0)
+    boundFocusSpy.mockClear()
+    boundVisibleSpy.mockClear()
+    boundAutoFetchSpy.mockClear()
+
+    harness.setConfig({
+      ...cloneAppConfig(DEFAULT_APP_CONFIG),
+      gitAutoFetch: true,
+      gitAutoFetchIntervalMs: 60_000
+    })
+    docTarget.dispatchEvent(new Event('visibilitychange'))
+    winTarget.dispatchEvent(new Event('focus'))
+
+    expect(boundAutoFetchSpy).not.toHaveBeenCalled()
+    expect(boundVisibleSpy).not.toHaveBeenCalled()
+    expect(boundFocusSpy).not.toHaveBeenCalled()
   })
 })

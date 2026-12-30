@@ -4,7 +4,7 @@ import type {
   ConfirmDialogTone,
   UnsavedChangesPromptRequest
 } from '../utils/confirmPrompts'
-import type { DirtyTabCloseRequest } from './useEditorWorkspace'
+import type { DirtyTabClosePrompt } from '../stores/RendererBufferSyncClient'
 
 export type { ConfirmDialogTone }
 
@@ -29,12 +29,27 @@ export interface UnsavedChangesDialogRequest extends UnsavedChangesPromptRequest
 export function useConfirmDialog() {
   const [pendingDialog, setPendingDialogState] = useState<ConfirmDialogState | null>(null)
   const isDialogOpenRef = useRef<boolean>(false)
+  const dialogOpenListenersRef = useRef<Set<() => void>>(new Set())
   const activeSettledCancelRef = useRef<(() => void) | null>(null)
   isDialogOpenRef.current = pendingDialog !== null
 
   const updatePendingDialog = useCallback((next: ConfirmDialogState | null): void => {
-    isDialogOpenRef.current = next !== null
+    const prevOpen = isDialogOpenRef.current
+    const nextOpen = next !== null
+    isDialogOpenRef.current = nextOpen
     setPendingDialogState(next)
+    if (prevOpen !== nextOpen) {
+      for (const listener of dialogOpenListenersRef.current) {
+        listener()
+      }
+    }
+  }, [])
+
+  const subscribeDialogOpen = useCallback((listener: () => void): (() => void) => {
+    dialogOpenListenersRef.current.add(listener)
+    return () => {
+      dialogOpenListenersRef.current.delete(listener)
+    }
   }, [])
 
   const setPendingDialog = useCallback(
@@ -86,7 +101,7 @@ export function useConfirmDialog() {
   )
 
   const confirmCloseDirtyTab = useCallback(
-    (request: DirtyTabCloseRequest): void => {
+    (request: DirtyTabClosePrompt): void => {
       const isBatch = (request.dirtyCount ?? 1) > 1
       const summary = request.dirtySummary ?? request.buffer.name
       setPendingDialog({
@@ -193,6 +208,7 @@ export function useConfirmDialog() {
     setPendingDialog,
     dismissDialog,
     isDialogOpenRef,
+    subscribeDialogOpen,
     confirmCloseDirtyTab,
     confirmUnsavedChanges,
     requestUnsavedChanges,
