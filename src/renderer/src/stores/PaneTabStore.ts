@@ -393,7 +393,7 @@ export interface ReconcileBranchCompareDiffTabsParams {
   mergeBaseHash?: string | null
 }
 
-function sanitizeDiffViewMode(filePath: string, viewMode: GitDiffViewMode): GitDiffViewMode {
+export function sanitizeDiffViewMode(filePath: string, viewMode: GitDiffViewMode): GitDiffViewMode {
   return !isMarkdownFileName(filePath) && viewMode === 'rendered' ? 'side-by-side' : viewMode
 }
 

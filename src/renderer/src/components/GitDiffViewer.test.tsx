@@ -1716,4 +1716,136 @@ describe('GitDiffViewer', () => {
       Element.prototype.scrollIntoView = originalScrollIntoView
     }
   })
+
+  it('falls back to side-by-side source patch, virtual scroll, search, and split divider when a non-markdown diff receives viewMode="rendered"', async () => {
+    const user = userEvent.setup()
+    const onChangeSplitRatio = vi.fn()
+    const lines = ['diff --git a/src/fallback.ts b/src/fallback.ts', '--- a/src/fallback.ts', '+++ b/src/fallback.ts', '@@ -1,260 +1,260 @@']
+    lines.push('-const legacyNeedle = 1')
+    lines.push('+const currentNeedle = 2')
+    for (let i = 2; i <= 250; i += 1) {
+      lines.push(` const filler_${i} = ${i}`)
+    }
+    lines.push('+const distantNeedle = currentNeedle')
+
+    const { container } = render(
+      <GitDiffViewer
+        request={{ kind: 'unstaged', path: 'src/fallback.ts', status: 'M' }}
+        viewMode="rendered"
+        state={{
+          status: 'loaded',
+          diff: makeDiff({ path: 'src/fallback.ts', rawPatch: lines.join('\n') })
+        }}
+        onChangeSplitRatio={onChangeSplitRatio}
+        onChangeViewMode={vi.fn()}
+        isActive
+      />
+    )
+
+    // Header reflects effective side-by-side source mode without rendered button
+    expect(screen.getByRole('button', { name: '좌우 비교' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '인라인' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('button', { name: '렌더링 비교' })).toBeNull()
+
+    // Renders side-by-side source table (not blank screen, not diff-inline)
+    expect(screen.getByTestId('diff-side-by-side')).toBeTruthy()
+    expect(screen.queryByTestId('diff-inline')).toBeNull()
+    expect(screen.queryByTestId('diff-rendered')).toBeNull()
+    expect(screen.getByText(matchDiffLineText('const legacyNeedle = 1'))).toBeTruthy()
+    expect(screen.getByText(matchDiffLineText('const currentNeedle = 2'))).toBeTruthy()
+
+    // Virtual scroll spacers are active for large source patch
+    expect(container.querySelectorAll('tr.git-diff-spacer-row').length).toBeGreaterThan(0)
+
+    // Split divider is rendered and interactive
+    const resizer = screen.getByRole('separator', { name: 'Diff 좌우 비교 비율 조절' })
+    fireEvent.keyDown(resizer, { key: 'ArrowRight' })
+    expect(onChangeSplitRatio).toHaveBeenLastCalledWith(0.55)
+
+    // Find Bar searches the source patch and scrolls to a distant match
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    const findInput = screen.getByLabelText('문서 내 검색어 입력') as HTMLInputElement
+    await user.type(findInput, 'currentNeedle')
+    expect(screen.getByText('1 / 2')).toBeTruthy()
+
+    fireEvent.keyDown(findInput, { key: 'Enter' })
+    expect(screen.getByText('2 / 2')).toBeTruthy()
+    expect(screen.getByTestId('diff-side-by-side').scrollTop).toBeGreaterThan(0)
+    expect(screen.getByText(/distantNeedle/)).toBeTruthy()
+  })
+
+  it('preserves uncontrolled Find Bar query and open state when switching between source and rendered markdown modes', async () => {
+    const user = userEvent.setup()
+    const mdRequest: GitDiffRequest = { kind: 'staged', path: 'docs/guide.md', status: 'M' }
+    const diff = makeDiff({
+      rawPatch: [
+        'diff --git a/docs/guide.md b/docs/guide.md',
+        '--- a/docs/guide.md',
+        '+++ b/docs/guide.md',
+        '@@ -1,2 +1,2 @@',
+        '-alpha old',
+        '+alpha new',
+        ' alpha shared'
+      ].join('\n')
+    })
+    const contentsState = {
+      status: 'loaded' as const,
+      contents: {
+        oldContent: '# Guide\n\nalpha old\n\nalpha shared',
+        newContent: '# Guide\n\nalpha new\n\nalpha shared',
+        oldLabel: 'HEAD',
+        newLabel: 'Staged',
+        isBinary: false,
+        isTruncated: false
+      }
+    }
+
+    const { rerender } = render(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="side-by-side"
+        state={{ status: 'loaded', diff }}
+        contentsState={contentsState}
+        onChangeViewMode={vi.fn()}
+        isActive
+      />
+    )
+
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    const findInput = screen.getByLabelText('문서 내 검색어 입력') as HTMLInputElement
+    await user.type(findInput, 'alpha')
+    // side-by-side: old delete (1) + new add (1) + shared old/new (2) = 4
+    expect(screen.getByText('1 / 4')).toBeTruthy()
+
+    // Switch to rendered mode without external findControl: Find Bar stays open with recalculated matches
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="rendered"
+        state={{ status: 'loaded', diff }}
+        contentsState={contentsState}
+        onChangeViewMode={vi.fn()}
+        isActive
+      />
+    )
+    expect((screen.getByLabelText('문서 내 검색어 입력') as HTMLInputElement).value).toBe('alpha')
+    // rendered: 2 in old + 2 in new = 4
+    expect(screen.getByText('1 / 4')).toBeTruthy()
+    expect(screen.getByTestId('diff-rendered-old').querySelectorAll('mark[data-search-match-index]')).toHaveLength(2)
+    expect(screen.getByTestId('diff-rendered-new').querySelectorAll('mark[data-search-match-index]')).toHaveLength(2)
+
+    // Switch back to inline mode: Find Bar stays open and matches recalculate for inline (3)
+    rerender(
+      <GitDiffViewer
+        request={mdRequest}
+        viewMode="inline"
+        state={{ status: 'loaded', diff }}
+        contentsState={contentsState}
+        onChangeViewMode={vi.fn()}
+        isActive
+      />
+    )
+    expect((screen.getByLabelText('문서 내 검색어 입력') as HTMLInputElement).value).toBe('alpha')
+    expect(screen.getByText('1 / 3')).toBeTruthy()
+  })
 })

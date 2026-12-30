@@ -75,6 +75,76 @@ export function readPaneControlSelection(control: PaneFindControl): string | nul
 }
 
 /**
+ * Creates a self-contained local `PaneFindControl` for standalone viewers or shells
+ * that need Find Bar state continuity across child mode swaps without an external controller.
+ */
+export function useLocalPaneFindControl(): PaneFindControl {
+  const localNonceRef = useRef(0)
+  const localFocusTrackerRef = useRef(createFocusNonceTracker())
+  const [localState, setLocalState] = useState<DocumentFindState>(createDefaultDocumentFindState)
+
+  const localActions = useMemo(
+    () =>
+      createDocumentFindActions(() => {
+        localNonceRef.current += 1
+        return localNonceRef.current
+      }, setLocalState),
+    []
+  )
+
+  return useMemo<PaneFindControl>(
+    () => ({
+      state: localState,
+      ...localActions,
+      onConsumeFocusNonce: (nonce) => localFocusTrackerRef.current.consume(nonce)
+    }),
+    [localActions, localState]
+  )
+}
+
+/**
+ * Registers a window-level `Ctrl+F`/`Cmd+F` shortcut for standalone (uncontrolled) viewers.
+ */
+export function useStandaloneFindShortcut({
+  enabled,
+  isActive,
+  onOpen,
+  readSelection
+}: {
+  enabled: boolean
+  isActive: boolean
+  onOpen: (initialQuery: string | null) => void
+  readSelection: () => string | null
+}): void {
+  const isActiveRef = useRef(enabled && isActive)
+  isActiveRef.current = enabled && isActive
+  const onOpenRef = useRef(onOpen)
+  onOpenRef.current = onOpen
+  const readSelectionRef = useRef(readSelection)
+  readSelectionRef.current = readSelection
+
+  useEffect(() => {
+    if (!enabled) {
+      return
+    }
+    const handleWindowKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || !isActiveRef.current) {
+        return
+      }
+      if (!isDocumentFindShortcut(event)) {
+        return
+      }
+      event.preventDefault()
+      onOpenRef.current(isEventFromFindBar(event.target) ? null : readSelectionRef.current())
+    }
+    window.addEventListener('keydown', handleWindowKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleWindowKeyDown)
+    }
+  }, [enabled])
+}
+
+/**
  * Unified Find Bar session hook for `DocumentEditor`, `GitDiffViewer`, and `SnapshotViewer`.
  * Coordinates controlled pane sessions or local fallback state, match cursor clamping/stepping,
  * focus nonce consumption, and `Ctrl+F`/`F3`/`Escape` shortcuts.
@@ -90,27 +160,7 @@ export function usePaneFindSession<TMatchResult extends PaneFindMatchResultBase>
   onCloseFocus,
   onScrollToMatch
 }: UsePaneFindSessionOptions<TMatchResult>): UsePaneFindSessionResult<TMatchResult> {
-  const localNonceRef = useRef(0)
-  const localFocusTrackerRef = useRef(createFocusNonceTracker())
-  const [localState, setLocalState] = useState<DocumentFindState>(createDefaultDocumentFindState)
-
-  const localActions = useMemo(
-    () =>
-      createDocumentFindActions(() => {
-        localNonceRef.current += 1
-        return localNonceRef.current
-      }, setLocalState),
-    []
-  )
-
-  const localControl = useMemo<PaneFindControl>(
-    () => ({
-      state: localState,
-      ...localActions,
-      onConsumeFocusNonce: (nonce) => localFocusTrackerRef.current.consume(nonce)
-    }),
-    [localActions, localState]
-  )
+  const localControl = useLocalPaneFindControl()
 
   const activeControl = findControl ?? localControl
   const effectiveState = activeControl.state
@@ -132,31 +182,12 @@ export function usePaneFindSession<TMatchResult extends PaneFindMatchResultBase>
     }
   }, [findControl])
 
-  const isStandaloneWindowShortcutActiveRef = useRef(
-    !findControl && enableWindowShortcut && isActive && !isDisabled && !isShortcutDisabled
-  )
-  isStandaloneWindowShortcutActiveRef.current =
-    !findControl && enableWindowShortcut && isActive && !isDisabled && !isShortcutDisabled
-
-  useEffect(() => {
-    if (findControl || !enableWindowShortcut) {
-      return
-    }
-    const handleWindowKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || !isStandaloneWindowShortcutActiveRef.current) {
-        return
-      }
-      if (!isDocumentFindShortcut(event)) {
-        return
-      }
-      event.preventDefault()
-      localActions.onOpen(isEventFromFindBar(event.target) ? null : readSelectionRef.current())
-    }
-    window.addEventListener('keydown', handleWindowKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleWindowKeyDown)
-    }
-  }, [enableWindowShortcut, findControl, localActions])
+  useStandaloneFindShortcut({
+    enabled: !findControl && enableWindowShortcut,
+    isActive: isActive && !isDisabled && !isShortcutDisabled,
+    onOpen: activeControl.onOpen,
+    readSelection
+  })
 
   const criteria = useMemo<DocumentFindCriteria>(
     () => ({
